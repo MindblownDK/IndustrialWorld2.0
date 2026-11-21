@@ -1,0 +1,181 @@
+# IndustrialCrusaders — Active Systems Map
+
+**Branch:** `Dev` · **Audit version:** `18.17.4-dev` · **Scope audited:** `Scripts/` — 1,004 files, 351,006 lines, 339 per-frame `Update`/`FixedUpdate`/`LateUpdate` bodies (13,947 lines of them).
+
+This file is the one-page answer to "what owns what". Keep it current: one row per system, the script that owns the state, and what it must not start doing. If a system is not in this table, it is either editor-only or it has been deleted — there is no third case.
+
+---
+
+## 1. Who owns what
+
+| System | Owning script(s) | Owns | Must not |
+| :--- | :--- | :--- | :--- |
+| **Boot / world build** | `Cosmos/CosmosBootstrap`, `Cosmos/CosmicRegistry`, `Menu/WorldSession` | scene graph, body spawning, registry of bodies | allocate per frame; it is a builder |
+| **Session / authority** | `Networking/NetworkSession`, `Networking/NetworkBootstrap` | host vs client, all `*Broadcast` wire structs, replication | hold gameplay state that the host also holds |
+| **Player body** | `Player/PlayerController`, `Player/PlayerStats` | movement, camera, vitals, `PlayerStats.Instance` | be the place where a *tool* decides what a click means |
+| **Player tools** | `Player/PlayerInteractionTool` (LMB/RMB router), `Player/PickaxeTool`, `Building/RoadPaver`, `Items/RailLayerTool`, `GridSystem/GridBuilder` | what the crosshair does | re-resolve the same target more than once per aim change |
+| **Legacy block building** | `Building/BuildSystem` | voxel-block placement, ghosts, `PlacementOptions` patterns | duplicate `GridBuilder`'s pattern state |
+| **Tiered building** | `Building/Tiered/BuildSystemV2`, `Building/Tiered/*` | tiered pieces, upgrade path | duplicate `BuildSystem` ghost code |
+| **Grid (ship/vehicle) building** | `GridSystem/GridBuilder`, `GridSystem/GridGhostOrientation`, `UI/GridBuildWheel`, `UI/GridShapeWheel` | grid cell placement, rotation, LED stretch, precision attachments | scan the scene per frame |
+| **Grid entity / physics** | `GridSystem/GridEntity`, `GridSystem/UnifiedGridTopology`, `GridSystem/GridColliderMerger` | ship hull, mass, buoyancy input, colliders | put simulation rules in `FixedUpdate` |
+| **Grid blocks** | `GridSystem/GridBlock` (base) + 60 block scripts, `Simulation/GridLightBlock`, `GridSystem/GridContainmentVault` | per-block behaviour and visuals | write native renderer/light state every frame |
+| **Machine simulation** | `Simulation/SimulationTickManager` + `Simulation/IMachine` (7 implementers: `Crusher`, `OreWasher`, `Assembler`, `MetallurgicalFoundry`, `BiomassPress`, `ReceivingChute`, `Farming/AutoTreeFarm`) | the fixed tick all processing runs on | be bypassed by a new machine; register, never `Update` |
+| **Recipes / processing** | `Simulation/MachineRecipe`, `Simulation/MachineDefinition`, `Crafting/ProcessingExecutor`, `Crafting/RecipeRegistry` | what a machine consumes and produces | be read per frame |
+| **Power** | `Power/PowerNetwork`, `Power/PowerNode`, `Power/PowerNetworkManager`, `Simulation/VoltageSystemConfig` + `VoltageStationBase` | watts, voltage tiers, bottlenecks | run on the render frame |
+| **Liquids / gas / pressure / heat** | `Fluids/FluidNetworkManager`, `Gas/GasNetwork`, `Pressure/GridPressureSystem` + `RoomAtmosphereService`, `Thermal/ThermalService` | fluid, gas, room and heat fields | each own a private tick clock |
+| **Voxel world** | `Cosmos/SphereWorld`, `GpuVoxel/GpuPlanetEngine`, `Core/Chunk`, `Meshing/*`, `Persistence/ChunkStorage` | chunk stream, meshing, colliders, save data | sweep every loaded chunk per frame |
+| **Water** | `WaterSim/*` (`FluidManager`, `ConservativeFluidSolver`, `WaterMeshBuilder`) | liquid simulation and water meshes | rebuild a mesh per frame |
+| **Farming** | `Farming/FarmPlot`, `PlantBox`, `CropPlanter`, `TreeFarmPlot`, `Sprinkler`, `GridFarmPlotBase` | crop growth, water, irrigation | search the scene for sprinklers per bed per check |
+| **Fauna / hostiles** | `Fauna/PassiveAnimalSpawner`, `Combat/EnemySpawner`, `Combat/HostileSleepManager`, `Combat/EnemyRigAnimator` | spawn, cull, sleep, pose | run a full ecology sample per frame per spawner |
+| **Ecology / pollution** | `Environment/Pollution/PollutionService`, `PollutionEmitter`, `EcologyPressure` | the authoritative pollution field and its readings | be sampled by more than the systems that need it |
+| **Weather** | `Weather/WeatherManager`, `WeatherParticles`, `WeatherLighting`, `WeatherClimateProfile` | state machine, particles, sky | allocate a profile per frame |
+| **Item identity** | `Items/ItemDefinition`, `ItemContainer`, `Inventory`, `Persistence/WorldStatePersistence` (`FindItemById`), `Items/ItemPersistenceCatalog`, `Items/ItemIdAliases` | item ids, stacks, **the one id → asset table** | be re-derived by `Resources.FindObjectsOfTypeAll` |
+| **Storage / logistics** | `Storage/StorageNetwork`, `StorageUI`, `Transport/LogisticsNetwork`, `Transport/ItemPortRouting` | racks, disks, ports, drone dispatch | scan for peers per frame |
+| **Navigation** | `Navigation/GridRoutePlanner`, `RoadRoutePlanner`, `NavFlightAutopilot`, `RoadWheelAutopilot` | routes, autopilot, waymarks | raycast per frame per agent |
+| **UI shell** | `UI/GameUIController` (mount owner), `UI/UIState` (the block gate), `UI/UITheme`, `UI/RadialWheelController` | which panel is up, **who owns the mouse** | let two layers own the same key |
+| **HUD layers** | `UI/InteractionHud`, `BuildCostHud`, `VitalsHud`, `PingMarkerHud`, `TeamLocatorHud`, `CockpitAlertHud`, … | contextual prompts and markers | rebuild a string when nothing changed |
+| **Persistence** | `Persistence/WorldStatePersistence` (7,027 lines — the single save authority) | world, player, grid and machine saves | be a second place that resolves item ids |
+| **Editor / authoring** | `Editor/Core/VoxelEngineSetupWindow` (17,585 lines), `Editor/**` | every prefab, item, recipe and research node | run at runtime; `#if UNITY_EDITOR` only |
+
+**Rules the map exists to enforce**
+
+1. One owner per piece of state. Above, the second column is that owner.
+2. Anything that ticks is either `SimulationTickManager`, `FixedUpdate`, or a throttled timer — never a bare `Update` doing factory work.
+3. There is exactly **one** item-id table (`WorldStatePersistence.FindItemById`) and **one** "is the mouse mine" gate (`UIState`).
+
+---
+
+## 2. Dead code — verified
+
+**This section replaces the 18.17.2 first pass, which was wrong, and it has since had its own §2c corrected once.** That pass tested only whether *the first public type declared in a file* was named elsewhere, and it never checked scenes, prefabs or assets at all. Nine of its twenty-eight entries were live files, and following the list broke the build. Do not trust a code-only search in this project: most systems here are wired by a prefab, not by a call site.
+
+**Method used now, per file.** A file is a deletion candidate only when both hold:
+
+1. no other `.cs` in the tree names **any** type it declares (not just the first one), and
+2. its `.cs.meta` GUID appears in **none** of the 1,644 prefabs, 42 scenes and 1,611 assets on `Dev`.
+
+350 of the 1,004 scripts are referenced from a prefab or scene asset, so test 2 is not a formality — it is the test that matters. There are no `.uxml` files in the project, so UI Toolkit's bind-by-element-name cannot hide a component either.
+
+### 2a. Wrong in 18.17.2 — keep these files
+
+| File | Why it is alive |
+| :--- | :--- |
+| `Networks/PowerNetwork.cs` | declares `PowerNetworkNew` (**badly named, not dead**); used by `Networks/SimulationManager.cs:93` and `NetworkVisualController` |
+| `Power/PowerNetwork.cs` | `PowerNetwork` is used by `PowerNetworkManager`, `PowerNode`, `HighVoltagePole`, `StepUpTransformer`, `StepDownTransformer` |
+| `Simulation/CompactVoltageStations.cs` | declares `CompactVoltageStation`; used by four station scripts plus `PowerNode` and `PowerNetworkManager` |
+| `Combat/DefenseLogistics.cs` | also declares `IDefenseFirePolicy` + `IDefenseEngagement`, used by eleven turret/defence files. Only the two ammo-sink types inside it are unused (§2c) |
+| `Environment/SurfaceSampler.cs` | used by `GridWheel.cs:458` and the setup window |
+| `Items/LiquidType.cs` | `LiquidType` is used by 69 files — it is the most-referenced enum in the project |
+| `Maritime/MaritimeMeshBuilder.cs` | used by the setup window and by `MaritimePortFacing` / `MaritimeVariablePorts` |
+| `Farming/FarmAutomation.cs` | `FarmHarvestYield` is used by `FarmPlot`, `CropPlanter`, `PlantBox` and `TreeFarmPlot` |
+| `Simulation/ITransportTickable.cs` | referenced by `SimulationTickManager` (and it is the contract conveyors should adopt — §5) |
+
+### 2b. Deleted — 18.17.4-dev (32 scripts)
+
+`git rm`'d by Thomas on 21-11-2026 and kept here as the record of what went and why. Every one passed both tests: no other `.cs` names **any** type it declares, its `.cs.meta` GUID was in none of the 1,644 prefabs / 42 scenes / 1,611 assets, and — checked before the deletion — none of them declared an extension method that could be called without naming the type. Editor windows and `[InitializeOnLoad]` tools were **excluded on purpose**: Unity invokes those through `[MenuItem]`, so a zero reference count means nothing for them.
+
+| File | Declares | Note |
+| :--- | :--- | :--- |
+| `GridSystem/GridManager.cs` | `GridManager` | legacy grid singleton; grids are created by `GridEntity.Create` |
+| `GridSystem/GridUIManager.cs` | `GridUIManager` | three openers that only `Debug.Log` |
+| `GridSystem/GridCockpitUI.cs` | `GridCockpitUI` | `GridCockpit` + `GridPilotHud` own the cockpit UI |
+| `GridSystem/GridColliderMerger.cs` | `GridColliderMerger` | superseded by `UnifiedGridTopology` |
+| `GridSystem/GridItemDragDrop.cs` | `GridItemDragDrop` | |
+| `GridSystem/GridBlockInfoPanel.cs` | `GridBlockInfoPanel` | `[UxmlElement]` with no `.uxml` in the project to bind it |
+| `Industrial/StationaryRefinery.cs` | `StationaryRefinery` | the grid refinery path replaced it |
+| `Networks/ConnectionRenderer.cs` | `ConnectionRenderer` | |
+| `Networks/DataNetworkParticipant.cs` | `DataNetworkParticipant` | |
+| `Networks/NetworkVisualController.cs` | `NetworkVisualController`, `VisualMode` | only mentions `PowerNetworkNew`, is itself mentioned nowhere |
+| `Performance/PerformanceThrottle.cs` | `PerformanceThrottle` | **nobody reads it.** Its header claims "all subsystems check PerformanceThrottle"; none do, so its budgets are decorative |
+| `Player/WaterLensEffect.cs` | `WaterLensEffect` | |
+| `Power/FluidGenerator.cs` | `FluidGenerator` | |
+| `Power/Wireless/PowerTransmitter.cs` | `PowerTransmitter` | wireless power ships as the receiver only |
+| `WaterSim/WaterSurfaceLodController.cs` | `WaterSurfaceLodController` | |
+| `Weather/RainFogEffect.cs` | `RainFogEffect` | |
+| `Simulation/ConveyorSnapSystem.cs` | `ConveyorSnapSystem` | confirmed by Thomas: adding and removing it changed no conveyor behaviour |
+| `Simulation/SharedMachinePanel.cs` | `SharedMachinePanel` | superseded by `UI/MachineUIs` |
+| `Simulation/RecipeSelectionPanel.cs` | `RecipeSelectionPanel` | same |
+| `Simulation/HighVoltageWireItem.cs` | `HighVoltageWireItem` | |
+| `Simulation/MachineVisualAnimators.cs` | `MachineVisualAnimators` | the per-machine animators it wraps are used directly |
+| `Simulation/VoltageItemDescriptions.cs` | `VoltageItemDescriptions` | |
+| `Simulation/IPowerProducer.cs` | `IPowerProducer` | contract with no implementers |
+| `UI/CustomThemeEditorUI.cs` | `CustomThemeEditorUI` | |
+| `UI/LightingControlUI.cs` | `LightingControlUI` | `LightingManager` owns the lights |
+| `UI/JoinProgressHud.cs` | `JoinProgressHud` | self-instantiating, but nothing ever calls its `Instance`/`Ensure` |
+| `FX/MusicManager.cs` | `MusicManager` | `AudioManager` owns music |
+| `Cosmos/CosmosDensityPreview.cs` | `CosmosDensityPreview` | `[ExecuteAlways]`, on nothing |
+| `Items/ContainmentCanister.cs` | `ContainmentCanister`, `CanisterTickHost` | |
+| `Settings/SettingsBootstrap.cs` | `SettingsBootstrap` | |
+| `Rendering/VolumetricWaterRenderFeature.cs` | `VolumetricWaterRenderFeature` | a `ScriptableRendererFeature` that is not in any URP renderer asset |
+| `Research/GridSystemResearchNode.cs` | `GridSystemResearchNode` | `[CreateAssetMenu]` with no asset of that type in the project |
+
+### 2c. Trimmed — 18.17.4-dev (one file; four entries retracted)
+
+**Only one of the five §2c entries was real.** The other four were the same mistake in a new place, so they are recorded here with the proof that kills them.
+
+| File | Removed | Proof it was dead |
+| :--- | :--- | :--- |
+| `Combat/DefenseLogistics.cs` | `IDefenseAmmoSink`, `DefenseAmmoSinkUtil` (30 lines) | no implementer anywhere; `DefenseAmmoSinkUtil` has no call site; `DefenseMagazine` appears in no other file. The file stays for `IDefenseFirePolicy` / `IDefenseEngagement` (11 turrets) |
+
+**Retracted — all four are alive:**
+
+| §2c claim | Reality |
+| :--- | :--- |
+| `Items/LiquidType.cs` → `LiquidTypeExt` unused | **extension class.** 32 call sites of `.DisplayName()`, `.Color()`, `.DensityKgPerL()`, `.BurnEnergyMJPerL()`, `.FreezingPointC()`, `.IsCombustible()` across 12 files. Deleting it breaks every liquid gauge, tooltip and tank panel |
+| `Maritime/MaritimeMeshBuilder.cs` → `StringExt` unused | **extension class.** Used at `MaritimeMeshBuilder.cs:170` as `n.ContainsAny(...)` |
+| `Simulation/VoltageStationBase.cs` → `OverheatedManualWire` unused | an `internal` component, `AddComponent`'d at `VoltageStationBase.cs:142` by `BeginManualWireOverload` |
+| `Farming/FarmAutomation.cs` → `FarmBedAccess`, `FarmWorkOutcome` unused | `FarmHarvestService.WorkBed` returns `FarmWorkOutcome` and is called from `Harvester.cs:168, 175, 182` |
+
+### The three traps that broke both passes
+
+Any future dead-code sweep on this project must survive these, because all three defeat name-based search:
+
+1. **Extension methods are called without naming their class.** `liquid.DisplayName()` never mentions `LiquidTypeExt`. Search for `.<method>(` on the *parameter* type, not for the class name.
+2. **`internal` runtime components are added from inside their own file.** `AddComponent<OverheatedManualWire>()` in the same file that declares it leaves zero external references by construction.
+3. **A file is not a type.** One file can hold a live contract and a dead helper (`DefenseLogistics.cs` held both). Decide at type level, deliver at file level, and never delete a file because one of its types is unused.
+
+Only test 2 (§2b's GUID test against scenes, prefabs and assets) can prove a *file* is unused. Tests 1 and 3 need the file read line by line plus a grep of each member.
+
+**Deletion order that cannot break the build:** delete the §2c types first (one file at a time, compile), then §2b files (one at a time, compile, and let Unity remove the `.meta` with the script — never touch another script's `.meta`). If a `[MenuItem]`-less component turns out to be on a scene object by hand, the compiler will tell you before the editor does.
+
+## 3. Top lag causes found, ranked
+
+Ranked by (cost per frame) × (how often it is replicated).
+
+| # | Cause | Where | State |
+| :--- | :--- | :--- | :--- |
+| 1 | One 1,925-line `Update` per player, with ~150 `GetComponentInParent` walks and 40 string builds a frame | `Player/PlayerInteractionTool.cs:168` | **open** — see backlog |
+| 2 | Per-frame scene searches: `FindObjectsByType` / `Resources.FindObjectsOfTypeAll` on timers that are far shorter than the data changes | `Storage/*`, `Farming/*`, `Simulation/GridLightBlock`, `Simulation/LEDStrip` | partly fixed (`DiskManipulator`) |
+| 3 | Every farm bed scanning the whole scene for `Sprinkler` on its own 2 s timer | `FarmPlot:463`, `CropPlanter:386`, `PlantBox:689`, `TreeFarmPlot:269` | **open** — needs a `Sprinkler.Active` registry |
+| 4 | Per-frame heap allocation in `Update` (`new List` + `ToArray`, interpolated status strings) | `GridContainmentVault:97`, `DiskManipulator`, `WeatherParticles` | **fixed** |
+| 5 | Native renderer/light state rewritten every frame on every placed block | `GridLightBlock.ApplyLightSettings`, `GridContainmentVault` (`renderer.material`) | **fixed** |
+| 6 | The tick manager itself searching the scene and repaying hitches as tick bursts | `Simulation/SimulationTickManager` | **fixed** |
+| 7 | Weather profile allocated per frame when a body has none authored | `Weather/WeatherClimateProfile.Default()` | **fixed** |
+| 8 | Conveyors, chutes and funnels still run their own `Update`, not `ITransportTickable` | `Simulation/ConveyorBelt`, `ConveyorChute`, `Funnel` | **open** |
+| 9 | `Camera.main` polled in `Update` (a tagged-object search) in 12 scripts | `Cosmos/*`, `Weather/WeatherManager`, `Power/Wind/WindSystem`, `Combat/CreatureHealthBar` | **open** — cache the transform |
+| 10 | Seven near-identical radial-wheel scripts each building a prompt string per frame | `UI/GridShapeWheel`, `PlacementWheel`, `EnergyPipeShapeWheel`, `DataPipeShapeWheel`, `GridBuildWheel`, `Simulation/ConveyorShapeWheel`, `RoadSurfaceWheel` | **1 of 7 fixed** (`ConveyorShapeWheel`); the other six still rebuild every frame |
+
+---
+
+## 4. Clunky mechanics found (the feel, not the frame time)
+
+| # | Symptom | Cause |
+| :--- | :--- | :--- |
+| 1 | A click sometimes does nothing, or two things happen | three independent ownership gates are polled by every tool: `UIState.WorldToolsBlocked`, `GridCockpit.AnyPilotSeatActive`, `Artillery.ActiveArtilleryCockpit`. There is no single "input owner" |
+| 2 | The same key means six things depending on what you look at | `InteractionHud` resolves cockpit → horse → damageable → drawbridge → turret in one nested `if/else` inside `PlayerInteractionTool.Update` |
+| 3 | Build ghosts can disagree with each other | `BuildSystem`, `BuildSystemV2` and `GridBuilder` each keep their own rotation, pattern and ghost state and each poll `BuildWheel` / `PlacementWheel` every frame |
+| 4 | Item ids resolve three ways | `Resources.LoadAll`, `Resources.FindObjectsOfTypeAll`, `ItemPersistenceCatalog` — one authority exists (`FindItemById`) and is now the one used by the fixed paths |
+| 5 | Farm irrigation answers disagree between beds | each bed type runs its own sampling radius and interval (`irrigationCheckInterval` vs `environmentCheckInterval`) |
+| 6 | The conveyor shape wheel accepts RAMP / VERTICAL and then places straight belts | a multi-cell gesture commits through `CommitPlacement(..., hasHitContext: false)` → `ResolveRunBeltShape`, which only honours the wheel when `PlacementOptions.Pattern == Pillar`. Deliberate (a diagonal belt inside a straight run leaves a gap), but the prompt used to keep saying RAMP. **Fixed 18.17.3-dev**: the prompt now says "runs lay flat · PILLAR pattern to climb" |
+
+---
+
+## 5. Backlog this audit produced (not done)
+
+1. `PlayerInteractionTool`: resolve the crosshair target once per **collider change**, not per frame; rebuild a prompt only when the target or the key changes.
+2. `Sprinkler.Active` static registry (`OnEnable`/`OnDisable`), then the four bed types iterate it instead of `FindObjectsByType<Sprinkler>`.
+3. Cache one `Camera.main` transform in `GameUIController`/`PlayerStats` and have the 12 `Camera.main` pollers read it.
+4. Migrate `ConveyorBelt`, `ConveyorChute`, `Funnel` to `ITransportTickable`; only then does the transport half of the tick manager stop being speculative.
+5. Collapse the seven radial wheels onto one base class (they already share `RadialWheelController`).
+6. One `InputOwnership` static (resolved once per frame in `PlayerController`) replacing the three gates every tool re-checks.
+7. ~~Delete the dead-code list in §2 once each file is confirmed unused in the editor.~~ **Done 18.17.4-dev** — 32 scripts removed, one type pair trimmed.

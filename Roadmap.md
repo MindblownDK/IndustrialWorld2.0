@@ -1,9 +1,9 @@
 # 🏭 IndustrialCrusaders — Factory-Forward Development Roadmap
 
 **Branch:** `Dev`  
-**Current Version:** `18.17.1-dev`
-**Roadmap Version:** `18.17.1-dev`
-**Date:** 12-11-2026
+**Current Version:** `18.17.4-dev`
+**Roadmap Version:** `18.17.4-dev`
+**Date:** 21-11-2026
 **Status:** Working dev version.
 **Release Notes:** [`Changelog.md`](Changelog.md)
 
@@ -2302,6 +2302,8 @@ Statuses are evidence-based and move forward only after code/content review and 
 These improvements run parallel to feature work and raise the quality floor of every release.
 
 ### 7.1 Performance
+
+> **Audit:** the live system map, the dead-code list and the ranked cost table live in [`SYSTEMS.md`](SYSTEMS.md) *(18.17.2-dev, corrected 18.17.3-dev, dead code retired 18.17.4-dev)*. Read it before adding a script: it names the owner of every system and the six open items the audit left.
 
 1. **Object Pooling Everywhere**
    - Items on belts, projectiles, particles, drones.

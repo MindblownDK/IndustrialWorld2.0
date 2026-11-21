@@ -7,14 +7,11 @@
 
 using UnityEngine;
 using VoxelEngine.Items;
-using VoxelEngine.Simulation;
-using VoxelEngine.Transport;
 
 namespace VoxelEngine.Combat
 {
     /// <summary>
-    /// Static helpers used by every placeable defense piece that implements
-    /// <see cref="IItemConsumer"/> / <see cref="IDirectItemPortEndpoint"/>.
+    /// Static helpers used by every placeable defense piece with a magazine.
     /// </summary>
     public static class DefenseLogistics
     {
@@ -68,36 +65,6 @@ namespace VoxelEngine.Combat
             ammo += got;
             return got;
         }
-    }
-
-    /// <summary>
-    /// Mixin-style logistics surface every magazine-based defense piece shares.
-    /// Implementors expose their magazine; the default methods handle belts + pipes.
-    /// </summary>
-    public interface IDefenseAmmoSink : IItemConsumer, IDirectItemPortEndpoint, IInventoryInterface
-    {
-        ItemContainer DefenseMagazine { get; }
-    }
-
-    /// <summary>Extension-style default implementations via static helpers (C# no default interface bodies on older Unity — call these).</summary>
-    public static class DefenseAmmoSinkUtil
-    {
-        public static int GetInputCapacity(IDefenseAmmoSink sink, ItemDefinition item)
-            => DefenseLogistics.GetMagazineCapacity(sink?.DefenseMagazine, item);
-
-        public static int TryInsert(IDefenseAmmoSink sink, ItemDefinition item, int count)
-            => DefenseLogistics.InsertIntoMagazine(sink?.DefenseMagazine, item, count);
-
-        public static bool IsFaceConnectable(Vector3 _) => true;
-
-        public static int TryAcceptFromPipe(IDefenseAmmoSink sink, Vector3 _, ItemDefinition item, int count)
-            => TryInsert(sink, item, count);
-
-        public static ItemContainer GetInputContainer(IDefenseAmmoSink sink) => sink?.DefenseMagazine;
-        public static ItemContainer GetOutputContainer() => null;
-        public static bool HasOutputReady => false;
-        public static bool CanAcceptInput(IDefenseAmmoSink sink)
-            => sink?.DefenseMagazine != null;
     }
 
     /// <summary>

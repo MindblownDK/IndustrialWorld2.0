@@ -8,9 +8,26 @@
 // ║  for performance. Transport blocks (conveyors, chutes, funnels) ║
 // ║  use the lighter ITransportTickable contract.                    ║
 // ╚══════════════════════════════════════════════════════════════════╝
+//
+// 18.17.2-dev audit pass. The manager itself was one of the steady costs it was
+// built to remove, in four places:
+//
+//   * the player was looked up with GameObject.FindGameObjectWithTag every tick,
+//     and the "is there a player" test read Camera.main - two scene searches per
+//     tick, on a manager whose whole job is to avoid scene searches;
+//   * the catch-up loop paid back a hitch as a burst of ticks, so one long frame
+//     (a chunk stream, a save) queued up to dozens of machine ticks into the next
+//     one and the hitch fed itself;
+//   * sleepCheckInterval was declared, documented and never read, so the distance
+//     test ran for every machine on every tick even though machine positions move
+//     by centimetres per second;
+//   * a destroyed block was tested with `machine == null` on an interface, which
+//     compares references and never sees a destroyed MonoBehaviour - the dead
+//     entries were ticked and never removed.
 
 using System.Collections.Generic;
 using UnityEngine;
+using VoxelEngine.Player;
 
 namespace VoxelEngine.Simulation
 {
@@ -21,8 +38,10 @@ namespace VoxelEngine.Simulation
     /// manager accumulates time and fires the appropriate tick callback at
     /// a fixed interval, avoiding Update() spam across hundreds of blocks.
     ///
-    /// Optional: blocks beyond <see cref="simulationRadius"/> meters from the
-    /// player are skipped (sleep) for performance.
+    /// Blocks beyond <see cref="simulationRadius"/> meters from the player sleep.
+    /// A sleeping block is re-tested every <see cref="sleepCheckInterval"/> ticks
+    /// rather than every tick, because a machine that is out of range stays out of
+    /// range for far longer than one tick.
     /// </summary>
     public class SimulationTickManager : MonoBehaviour
     {
@@ -39,16 +58,31 @@ namespace VoxelEngine.Simulation
         [Tooltip("Minimum ticks before a sleeping machine is checked for range again.")]
         public int sleepCheckInterval = 50;
 
-        // Registered machines keyed by their MonoBehaviour for distance checks.
-        private readonly List<IMachine> _machines = new(256);
-        private readonly Dictionary<IMachine, MonoBehaviour> _machineOwners = new(256);
+        [Tooltip("Most ticks one frame may run to repay a hitch. A longer stall is dropped " +
+                 "rather than paid back as a burst, so a bad frame cannot cascade.")]
+        public int maxCatchUpTicks = 4;
 
-        // Registered transport blocks (conveyors, chutes, funnels).
-        private readonly List<ITransportTickable> _transports = new(512);
-        private readonly Dictionary<ITransportTickable, MonoBehaviour> _transportOwners = new(512);
+        /// <summary>One registered block: a machine, a transport, or both callbacks.</summary>
+        private sealed class Entry
+        {
+            public MonoBehaviour Owner;
+            public IMachine Machine;
+            public ITransportTickable Transport;
+            public bool Asleep;
+            public int NextRangeCheckTick;
+        }
+
+        private readonly List<Entry> _entries = new List<Entry>(768);
+        private readonly Dictionary<IMachine, Entry> _machineByContract = new(256);
+        private readonly Dictionary<ITransportTickable, Entry> _transportByContract = new(512);
 
         private float _tickAccum;
         private int _tickCount;
+
+        // Cached player transform. Resolved through PlayerStats (already the single
+        // player authority) and only re-searched once a second while it is missing.
+        private Transform _player;
+        private float _nextPlayerResolveAt;
 
         // ── Lifecycle ─────────────────────────────────────────────────
 
@@ -73,48 +107,38 @@ namespace VoxelEngine.Simulation
 
         // ── Registration ──────────────────────────────────────────────
 
-        /// <summary>
-        /// Register a machine for simulation ticks. Call from OnEnable().
-        /// </summary>
+        /// <summary>Register a machine for simulation ticks. Call from OnEnable().</summary>
         public void Register(IMachine machine, MonoBehaviour owner)
         {
-            if (machine == null || owner == null) return;
-            if (!_machines.Contains(machine))
-            {
-                _machines.Add(machine);
-                _machineOwners[machine] = owner;
-            }
+            if (machine == null || owner == null || _machineByContract.ContainsKey(machine)) return;
+            var entry = new Entry { Owner = owner, Machine = machine };
+            _entries.Add(entry);
+            _machineByContract[machine] = entry;
         }
 
-        /// <summary>
-        /// Unregister a machine. Call from OnDisable().
-        /// </summary>
+        /// <summary>Unregister a machine. Call from OnDisable().</summary>
         public void Unregister(IMachine machine)
         {
-            _machines.Remove(machine);
-            _machineOwners.Remove(machine);
+            if (machine == null || !_machineByContract.TryGetValue(machine, out var entry)) return;
+            _machineByContract.Remove(machine);
+            _entries.Remove(entry);
         }
 
-        /// <summary>
-        /// Register a transport block for simulation ticks. Call from OnEnable().
-        /// </summary>
+        /// <summary>Register a transport block for simulation ticks. Call from OnEnable().</summary>
         public void RegisterTransport(ITransportTickable transport, MonoBehaviour owner)
         {
-            if (transport == null || owner == null) return;
-            if (!_transports.Contains(transport))
-            {
-                _transports.Add(transport);
-                _transportOwners[transport] = owner;
-            }
+            if (transport == null || owner == null || _transportByContract.ContainsKey(transport)) return;
+            var entry = new Entry { Owner = owner, Transport = transport };
+            _entries.Add(entry);
+            _transportByContract[transport] = entry;
         }
 
-        /// <summary>
-        /// Unregister a transport block. Call from OnDisable().
-        /// </summary>
+        /// <summary>Unregister a transport block. Call from OnDisable().</summary>
         public void UnregisterTransport(ITransportTickable transport)
         {
-            _transports.Remove(transport);
-            _transportOwners.Remove(transport);
+            if (transport == null || !_transportByContract.TryGetValue(transport, out var entry)) return;
+            _transportByContract.Remove(transport);
+            _entries.Remove(entry);
         }
 
         // ── Tick Loop ─────────────────────────────────────────────────
@@ -123,8 +147,13 @@ namespace VoxelEngine.Simulation
         {
             if (tickRate <= 0f) return;
 
-            _tickAccum += Time.deltaTime;
             float interval = 1f / tickRate;
+            _tickAccum += Mathf.Min(Time.deltaTime, 0.5f);
+
+            // Drop the debt rather than repay it: a hitch of half a second is not a
+            // reason to run fifty machine ticks inside the next frame.
+            float ceiling = interval * Mathf.Max(1, maxCatchUpTicks);
+            if (_tickAccum > ceiling) _tickAccum = ceiling;
 
             while (_tickAccum >= interval)
             {
@@ -136,62 +165,70 @@ namespace VoxelEngine.Simulation
 
         private void TickAll(float dt)
         {
-            // Player position for distance culling. Null-safe — if no player
-            // exists (main menu, loading), all machines tick regardless.
-            Vector3 playerPos = GetPlayerPosition();
-            bool hasPlayer = playerPos != Vector3.zero || Camera.main != null;
-            float radiusSqr = simulationRadius > 0f ? simulationRadius * simulationRadius : float.MaxValue;
-
-            // ── Tick machines (Crusher, Assembler, etc.) ──
-            for (int i = _machines.Count - 1; i >= 0; i--)
+            bool culling = simulationRadius > 0f;
+            Vector3 playerPos = Vector3.zero;
+            float radiusSqr = float.MaxValue;
+            if (culling)
             {
-                var machine = _machines[i];
-                if (machine == null)
-                {
-                    _machines.RemoveAt(i);
-                    continue;
-                }
-
-                if (hasPlayer && simulationRadius > 0f)
-                {
-                    if (_machineOwners.TryGetValue(machine, out var owner) && owner != null)
-                    {
-                        float distSqr = (owner.transform.position - playerPos).sqrMagnitude;
-                        if (distSqr > radiusSqr) continue;
-                    }
-                }
-
-                machine.SimulationTick(dt);
+                radiusSqr = simulationRadius * simulationRadius;
+                Transform player = ResolvePlayer();
+                // No player yet (main menu, loading, dedicated host): everything ticks.
+                if (player == null) culling = false;
+                else playerPos = player.position;
             }
 
-            // ── Tick transports (ConveyorBelt, ConveyorChute, Funnel) ──
-            for (int i = _transports.Count - 1; i >= 0; i--)
+            for (int i = _entries.Count - 1; i >= 0; i--)
             {
-                var transport = _transports[i];
-                if (transport == null)
+                Entry entry = _entries[i];
+
+                // Unity's == is a liveness test; the interface reference is not.
+                if (entry.Owner == null)
                 {
-                    _transports.RemoveAt(i);
+                    RemoveEntryAt(i, entry);
                     continue;
                 }
 
-                if (hasPlayer && simulationRadius > 0f)
+                if (culling)
                 {
-                    if (_transportOwners.TryGetValue(transport, out var owner) && owner != null)
+                    if (_tickCount >= entry.NextRangeCheckTick)
                     {
-                        float distSqr = (owner.transform.position - playerPos).sqrMagnitude;
-                        if (distSqr > radiusSqr) continue;
+                        entry.Asleep = (entry.Owner.transform.position - playerPos).sqrMagnitude > radiusSqr;
+                        entry.NextRangeCheckTick = _tickCount + Mathf.Max(1, sleepCheckInterval);
                     }
+                    if (entry.Asleep) continue;
                 }
 
-                transport.TransportTick(dt);
+                entry.Machine?.SimulationTick(dt);
+                entry.Transport?.TransportTick(dt);
             }
         }
 
-        private static Vector3 GetPlayerPosition()
+        private void RemoveEntryAt(int index, Entry entry)
         {
-            // Try to find the player via tag — cheap enough at 10 Hz.
-            var player = GameObject.FindGameObjectWithTag("Player");
-            return player != null ? player.transform.position : Vector3.zero;
+            _entries.RemoveAt(index);
+            if (entry.Machine != null) _machineByContract.Remove(entry.Machine);
+            if (entry.Transport != null) _transportByContract.Remove(entry.Transport);
+        }
+
+        /// <summary>
+        /// The player transform, cached. One tag search a second while nothing has
+        /// spawned is cheap; one per tick, forever, is what this manager exists to stop.
+        /// </summary>
+        private Transform ResolvePlayer()
+        {
+            if (_player != null) return _player;
+            float now = Time.unscaledTime;
+            if (now < _nextPlayerResolveAt) return null;
+            _nextPlayerResolveAt = now + 1f;
+
+            var stats = PlayerStats.Instance;
+            _player = stats != null ? stats.transform : null;
+            if (_player == null)
+            {
+                var go = GameObject.FindGameObjectWithTag("Player");
+                if (go != null) _player = go.transform;
+            }
+            return _player;
         }
 
         // ── Timing / Diagnostics ──────────────────────────────────────
@@ -217,10 +254,10 @@ namespace VoxelEngine.Simulation
         }
 
         /// <summary>Total registered machines (including sleeping ones).</summary>
-        public int MachineCount => _machines.Count;
+        public int MachineCount => _machineByContract.Count;
 
         /// <summary>Total registered transport blocks (including sleeping ones).</summary>
-        public int TransportCount => _transports.Count;
+        public int TransportCount => _transportByContract.Count;
 
         /// <summary>Total ticks elapsed since scene load.</summary>
         public int TickCount => _tickCount;

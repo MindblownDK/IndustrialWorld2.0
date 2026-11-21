@@ -80,8 +80,14 @@ namespace VoxelEngine.GridSystem
         private Transform _coreDisc, _ringA, _ringB;
         private Renderer _statusLight;
         private Renderer[] _pylonTips;
+        private MaterialPropertyBlock _tintBlock;
+        private bool _visualsResolved;
         private float _warnTimer;
         private float _annihilateAccumulator;
+
+        // Shader property ids for the field-colour push (Standard _Color, URP Lit _BaseColor).
+        private static readonly int TintColorId = Shader.PropertyToID("_Color");
+        private static readonly int TintBaseColorId = Shader.PropertyToID("_BaseColor");
 
         public override void OnPlaced()
         {
@@ -97,24 +103,15 @@ namespace VoxelEngine.GridSystem
         private void Update()
         {
             // ── Runtime visual drive (animation only while the field has power) ──
-            if (_coreDisc == null) _coreDisc = transform.Find("CoreDisc");
-            if (_ringA == null) _ringA = transform.Find("ContainmentRingA");
-            if (_ringB == null) _ringB = transform.Find("ContainmentRingB");
-            if (_statusLight == null)
+            // 18.17.2-dev: resolved ONCE. The old guard re-ran the whole visual
+            // resolve - four transform.Find walks plus a List<Renderer> and a
+            // ToArray() - on every frame, and on a prefab that ships no PylonTip
+            // children the "found nothing" state made it repeat forever. That is a
+            // permanent per-frame garbage allocation on an ordinary placed vault.
+            if (!_visualsResolved)
             {
-                var sl = transform.Find("StatusLight");
-                if (sl != null) _statusLight = sl.GetComponent<Renderer>();
-            }
-            if (_pylonTips == null || _pylonTips.Length == 0)
-            {
-                var tips = new System.Collections.Generic.List<Renderer>();
-                foreach (Transform child in transform)
-                    if (child.name == "PylonTip")
-                    {
-                        var r = child.GetComponent<Renderer>();
-                        if (r != null) tips.Add(r);
-                    }
-                _pylonTips = tips.ToArray();
+                ResolveVisuals();
+                _visualsResolved = true;
             }
 
             bool powered = Enabled && Grid != null && Grid.HasPower;
@@ -124,17 +121,49 @@ namespace VoxelEngine.GridSystem
             if (_coreDisc != null) _coreDisc.Rotate(0f, discSpinDegPerSecond * dt * spinScale, 0f, Space.Self);
             if (_ringA != null) _ringA.Rotate(0f, -ringSpinDegPerSecond * dt * spinScale, 0f, Space.Self);
             if (_ringB != null) _ringB.Rotate(0f, ringSpinDegPerSecond * dt * spinScale, 0f, Space.Self);
-            if (_statusLight != null && _statusLight.material != null)
-                _statusLight.material.color = FieldLightColor();
+
+            // Colour goes through a property block, not renderer.material: touching
+            // .material clones that vault's material on first frame and takes every
+            // vault out of SRP batching for the rest of the session.
+            Color fieldColor = FieldLightColor();
+            if (_statusLight != null) TintRenderer(_statusLight, fieldColor);
 
             // Pylon tips breathe violet while powered, dim when the field is down.
             float pulse = powered ? 1.35f + 0.45f * Mathf.Sin(Time.unscaledTime * 3.1f) : 0.30f;
             Color pylonC = new Color(0.55f, 0.30f, 0.95f) * pulse;
             for (int i = 0; i < _pylonTips.Length; i++)
-            {
-                if (_pylonTips[i] == null || _pylonTips[i].material == null) continue;
-                _pylonTips[i].material.color = pylonC;
-            }
+                if (_pylonTips[i] != null) TintRenderer(_pylonTips[i], pylonC);
+        }
+
+        /// <summary>One-time lookup of the prefab's animated parts. Safe to call again after a reskin.</summary>
+        private void ResolveVisuals()
+        {
+            _coreDisc = transform.Find("CoreDisc");
+            _ringA = transform.Find("ContainmentRingA");
+            _ringB = transform.Find("ContainmentRingB");
+
+            var statusNode = transform.Find("StatusLight");
+            _statusLight = statusNode != null ? statusNode.GetComponent<Renderer>() : null;
+
+            var tips = new System.Collections.Generic.List<Renderer>(4);
+            foreach (Transform child in transform)
+                if (child.name == "PylonTip")
+                {
+                    var r = child.GetComponent<Renderer>();
+                    if (r != null) tips.Add(r);
+                }
+            _pylonTips = tips.Count > 0 ? tips.ToArray() : System.Array.Empty<Renderer>();
+
+            _tintBlock ??= new MaterialPropertyBlock();
+        }
+
+        /// <summary>Tints one renderer without instancing its material.</summary>
+        private void TintRenderer(Renderer target, Color color)
+        {
+            target.GetPropertyBlock(_tintBlock);
+            _tintBlock.SetColor(TintColorId, color);
+            _tintBlock.SetColor(TintBaseColorId, color);
+            target.SetPropertyBlock(_tintBlock);
         }
 
         private void FixedUpdate()

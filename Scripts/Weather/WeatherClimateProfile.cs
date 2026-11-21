@@ -73,8 +73,18 @@ namespace VoxelEngine.Weather
 
         // ── Curated presets (used by Step 58 to author themed worlds non-destructively) ──
 
-        /// <summary>Default Earth-like temperate profile (also the deserialization default).</summary>
-        public static WeatherClimateProfile Default() => new WeatherClimateProfile
+        /// <summary>
+        /// Default Earth-like temperate profile (also the deserialization default).
+        ///
+        /// 18.17.2-dev: this is a SHARED instance, built once. Callers use it as a
+        /// read-only fallback on the per-frame weather path (WeatherParticles and
+        /// WeatherManager both do `Profile ?? Default()`), and returning a fresh
+        /// object each time turned a null profile - a body with no authored weather,
+        /// or a frame before the first body resolves - into one heap allocation per
+        /// frame. Treat the result as read-only; clone it if a caller ever needs to
+        /// mutate a copy.
+        /// </summary>
+        public static WeatherClimateProfile Default() => _default ??= new WeatherClimateProfile
         {
             weatherEnabled     = true,
             precipitation      = Precipitation.Auto,
@@ -87,6 +97,8 @@ namespace VoxelEngine.Weather
             thunderFrequency   = 0.6f,
             profileVersion     = 0,
         };
+
+        private static WeatherClimateProfile _default;
 
         /// <summary>Hot desert world — wind & dust, no rain, rare sandstorm-grade winds.</summary>
         public static WeatherClimateProfile Desert() => new WeatherClimateProfile

@@ -53,9 +53,19 @@ namespace VoxelEngine.Simulation
         private readonly List<Light> _lights = new();
         private Renderer _indicatorRenderer;
         private MaterialPropertyBlock _indicatorBlock;
-        private bool _lastOnState;
+        // -1 = nothing pushed yet, so the first Update always applies the real state.
+        private int _lastOnState = -1;
         private float _motionCheckTimer;
         private float _lastMotionTime = -999f;
+        private bool _lightsReady;
+
+        // 18.17.2-dev: last values pushed into the Light components. A light block had
+        // no change detection at all - every placed lamp rewrote six native Light
+        // properties on every frame, forever, whether anything had moved or not.
+        private bool _settingsApplied;
+        private Color _appliedColor;
+        private float _appliedRange, _appliedIntensity, _appliedSpotAngle;
+        private LightType _appliedType;
 
         /// <summary>Power consumed while the light is enabled. It is still counted when the
         /// grid is under-powered so total current loss remains visible in Power displays.</summary>
@@ -88,6 +98,7 @@ namespace VoxelEngine.Simulation
             if (string.IsNullOrWhiteSpace(blockName) || blockName == "Armor Block")
                 blockName = "Grid Light Block";
             CreateLight();
+            _lightsReady = true;
         }
 
         private void CreateLight()
@@ -157,25 +168,26 @@ namespace VoxelEngine.Simulation
 
         private void Update()
         {
-            if (_lights.Count == 0) CreateLight();
+            // One lookup, once. `_lights.Count == 0` is a live test, so the old line
+            // re-ran CacheLights (GetComponentsInChildren, which allocates) every frame
+            // on any block whose beam light had been removed.
+            if (!_lightsReady)
+            {
+                CreateLight();
+                _lightsReady = true;
+            }
 
             TickMotionSensor();
             ApplyLightSettings();
 
-            bool shouldBeOn = IsIlluminating;
+            // Only touch the lights and the indicator when the answer actually changed.
+            int onState = IsIlluminating ? 1 : 0;
+            if (onState == _lastOnState) return;
+
+            _lastOnState = onState;
             for (int i = 0; i < _lights.Count; i++)
-            {
-                if (_lights[i] != null) _lights[i].enabled = shouldBeOn;
-            }
-            if (shouldBeOn != _lastOnState)
-            {
-                _lastOnState = shouldBeOn;
-                UpdateIndicator(shouldBeOn);
-            }
-            else
-            {
-                UpdateIndicator(shouldBeOn);
-            }
+                if (_lights[i] != null) _lights[i].enabled = onState == 1;
+            UpdateIndicator(onState == 1);
         }
 
         private void TickMotionSensor()
@@ -198,18 +210,42 @@ namespace VoxelEngine.Simulation
             }
         }
 
+        /// <summary>
+        /// Pushes the authored settings into the Light components, but only when one of
+        /// them has actually moved. Reading the fields it is about to write is cheaper
+        /// than six native property writes per light per frame, and it keeps the runtime
+        /// setters (SetColor / SetRange / SetIntensity) working without extra plumbing.
+        /// </summary>
         private void ApplyLightSettings()
         {
             if (_lights.Count == 0) return;
+            if (_settingsApplied
+                && lightColor == _appliedColor
+                && lightType == _appliedType
+                && Mathf.Approximately(range, _appliedRange)
+                && Mathf.Approximately(intensity, _appliedIntensity)
+                && Mathf.Approximately(spotAngle, _appliedSpotAngle))
+                return;
+
+            _settingsApplied = true;
+            _appliedColor = lightColor;
+            _appliedType = lightType;
+            _appliedRange = range;
+            _appliedIntensity = intensity;
+            _appliedSpotAngle = spotAngle;
+
+            float litRange = Mathf.Max(0f, range);
+            float litIntensity = Mathf.Max(0f, intensity);
+            float litAngle = Mathf.Clamp(spotAngle, 10f, 170f);
             for (int i = 0; i < _lights.Count; i++)
             {
                 var light = _lights[i];
                 if (light == null) continue;
                 light.type = lightType;
                 light.color = lightColor;
-                light.range = Mathf.Max(0f, range);
-                light.intensity = Mathf.Max(0f, intensity);
-                light.spotAngle = Mathf.Clamp(spotAngle, 10f, 170f);
+                light.range = litRange;
+                light.intensity = litIntensity;
+                light.spotAngle = litAngle;
                 light.shadows = LightShadows.Soft;
             }
         }

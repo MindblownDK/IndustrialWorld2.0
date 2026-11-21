@@ -6,6 +6,7 @@
 using UnityEngine;
 using VoxelEngine.Building;
 using VoxelEngine.Items;
+using VoxelEngine.Persistence;
 
 namespace VoxelEngine.Storage
 {
@@ -24,6 +25,7 @@ namespace VoxelEngine.Storage
         private float _timer;
         private int _totalToTransfer;
         private int _transferred;
+        private int _shownPercent = -1;
 
         private void Awake()
         {
@@ -104,10 +106,14 @@ namespace VoxelEngine.Storage
                 int amount = Mathf.Min(entry.count, _dstDisk.FreeSpace);
                 if (amount > 0)
                 {
-                    // Find the ItemDefinition.
-                    var allItems = Resources.FindObjectsOfTypeAll<ItemDefinition>();
-                    ItemDefinition itemDef = null;
-                    foreach (var it in allItems) if (it.itemId == entry.itemId) { itemDef = it; break; }
+                    // 18.17.2-dev: the item definition comes from the persistence layer's
+                    // cached id -> asset table. This used to call
+                    // Resources.FindObjectsOfTypeAll<ItemDefinition>() here, which walks every
+                    // loaded object and allocates the whole asset array - ten times a second,
+                    // on every manipulator in the base, to answer a question that never changes.
+                    ItemDefinition itemDef = WorldStatePersistence.Instance != null
+                        ? WorldStatePersistence.Instance.FindItemById(entry.itemId)
+                        : null;
 
                     if (itemDef != null)
                     {
@@ -119,7 +125,15 @@ namespace VoxelEngine.Storage
             }
 
             Progress01 = _totalToTransfer > 0 ? (float)_transferred / _totalToTransfer : 0;
-            StatusText = $"Transferring... {Progress01 * 100f:0}%";
+
+            // Only rebuild the label when the number it prints moves. The old line built a
+            // fresh interpolated string every frame for a percentage that changes once a tick.
+            int percent = Mathf.Clamp(Mathf.FloorToInt(Progress01 * 100f), 0, 100);
+            if (percent != _shownPercent)
+            {
+                _shownPercent = percent;
+                StatusText = $"Transferring... {percent}%";
+            }
 
             if (_srcDisk.totalStored == 0)
             {

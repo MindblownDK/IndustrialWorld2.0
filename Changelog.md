@@ -1,9 +1,87 @@
 # IndustrialCrusaders — Changelog
 
 **Branch:** `Dev`  
-**Current Version:** `18.17.1-dev`
+**Current Version:** `18.17.4-dev`
 
 All release notes are maintained here so `Roadmap.md` remains focused on planned work and execution status.
+
+### [18.17.4-dev] 32 Unused Scripts Retired, Defense Ammo-Sink Contract Trimmed, Four False Trims Retracted
+
+**Type:** PATCH - dead code removal plus one documentation correction. No new feature, no behaviour change, no save, network or chunk schema change: every deleted file was unreferenced from code *and* absent from every prefab, scene and asset, so an existing world cannot notice it.
+
+**GitHub title:** `[18.17.4-dev] Delete 32 unused scripts and the defense ammo-sink contract; retract four false trims`
+
+#### Removed
+
+- **The 32 scripts from `SYSTEMS.md` §2b are gone.** `GridManager`, `GridUIManager`, `GridCockpitUI`, `GridColliderMerger`, `GridItemDragDrop`, `GridBlockInfoPanel`, `StationaryRefinery`, `ConnectionRenderer`, `DataNetworkParticipant`, `NetworkVisualController`, `PerformanceThrottle`, `WaterLensEffect`, `FluidGenerator`, `PowerTransmitter`, `WaterSurfaceLodController`, `RainFogEffect`, `ConveyorSnapSystem`, `SharedMachinePanel`, `RecipeSelectionPanel`, `HighVoltageWireItem`, `MachineVisualAnimators`, `VoltageItemDescriptions`, `IPowerProducer`, `CustomThemeEditorUI`, `LightingControlUI`, `JoinProgressHud`, `MusicManager`, `CosmosDensityPreview`, `ContainmentCanister`, `SettingsBootstrap`, `VolumetricWaterRenderFeature`, `GridSystemResearchNode`. Each one had passed both tests: no other script named any type it declared, and its GUID appeared in none of the 1,644 prefabs, 42 scenes and 1,611 assets on `Dev`. Each was additionally checked for extension methods before deletion, which none had.
+- **`IDefenseAmmoSink` and `DefenseAmmoSinkUtil` out of `Combat/DefenseLogistics.cs`** (202 → 169 lines), along with the two `using` lines that only that pair needed. No class ever implemented the interface and no call site ever used the helper: it described a magazine-logistics surface that the defence pieces solve through `DefenseLogistics` directly. The file itself stays - `IDefenseFirePolicy` and `IDefenseEngagement` in the same file are implemented by eleven turret scripts.
+
+#### Fixed
+
+- **Four of the five `18.17.3-dev` §2c "dead type" claims were wrong, and deleting any of them would have broken the build.** They are retracted in `SYSTEMS.md` §2c with the proof that kills each one: `LiquidTypeExt` is an **extension class** with 32 call sites of `.DisplayName()` / `.Color()` / `.DensityKgPerL()` / `.BurnEnergyMJPerL()` / `.FreezingPointC()` / `.IsCombustible()` across twelve files; `StringExt` is an extension class used at `MaritimeMeshBuilder.cs:170`; `OverheatedManualWire` is an `internal` component `AddComponent`'d from inside `VoltageStationBase.cs` itself; and `FarmHarvestService.WorkBed` — which returns `FarmWorkOutcome` and uses `FarmBedAccess` — is called from three places in `Harvester.cs`.
+- **The reason both passes failed is now written down, so the third one cannot repeat it.** `SYSTEMS.md` §2 ends with the three traps that defeat name-based reference counting on this project: extension methods are called without naming their class, `internal` runtime components are added from the file that declares them, and a file is not a type. Only the GUID test against scenes, prefabs and assets can prove a *file* is unused; a *type* needs the file read and its members grepped.
+
+#### Changed
+
+- **`SYSTEMS.md` §2b is now a record rather than a to-do**, §2c carries the one real trim plus the four retractions, and the audit version moves to `18.17.4-dev`. `Roadmap.md` follows.
+- **`PerformanceThrottle` is worth a note in the obituary.** It was the only file in the project whose own header claimed a system-wide contract - "all subsystems check PerformanceThrottle" - and not one did. It was removed rather than wired up because `SimulationTickManager` already owns the job it described, with real sleep and real culling.
+
+#### Manual Unity steps
+
+- None. The 32 deletions were done by Thomas in the editor; this delivery contains no deletion instructions and touches no `.meta` file. If the project reports one of the 32 as missing a script on a scene object, that object was wired by hand rather than by the setup window - `git checkout -- <path>` that single file and tell me which one, and it goes back on the keep list.
+
+### [18.17.3-dev] Dead-Code List Corrected Against Scenes and Prefabs
+
+**Type:** PATCH - one documentation file rewritten, one HUD prompt made honest, one per-frame prompt string cached. No schema, API, save or network change, and no file is deleted by this delivery.
+
+**GitHub title:** `[18.17.3-dev] Correct the dead-code list with a prefab-and-scene GUID check; make the conveyor shape prompt honest`
+
+#### Fixed
+
+- **The `18.17.2-dev` dead-code list was wrong, and it broke the build.** Nine of its twenty-eight entries were live files. The pass tested only whether *the first public type declared in a file* was named in another script, and it never looked at a scene, a prefab or an asset at all. Removing `Networks/PowerNetwork.cs`, `Power/PowerNetwork.cs`, `Simulation/CompactVoltageStations.cs`, `Combat/DefenseLogistics.cs`, `Environment/SurfaceSampler.cs`, `Items/LiquidType.cs`, `Maritime/MaritimeMeshBuilder.cs`, `Farming/FarmAutomation.cs` or `Simulation/ITransportTickable.cs` produces `CS0246` in 30+ files, and in the `LiquidType` case in 69. Every one of them is now recorded in `SYSTEMS.md` §2a with the reference that keeps it alive, so the mistake cannot be repeated by the next pass.
+- **The list was rebuilt with the test that actually decides it.** For each file: (1) no other `.cs` in the tree names *any* type it declares, and (2) the script's `.cs.meta` GUID appears in none of the **1,644 prefabs, 42 scenes and 1,611 assets** on `Dev`. 350 of the 1,004 scripts are referenced from a prefab or scene asset, which is why a code-only search cannot answer this question in this project. The result is 31 verified runtime candidates, listed in `SYSTEMS.md` §2b, plus five files where only a *nested type* is dead (§2c) - those are trimmed by type, never by file. Editor windows are excluded on purpose: Unity invokes them through `[MenuItem]` and `[InitializeOnLoad]`, so a zero reference count means nothing for them.
+- **`ConveyorSnapSystem` was correctly identified and Thomas confirmed it behaviourally** - adding it back and removing it again changed no conveyor behaviour. It stays on the §2b list.
+- **The conveyor shape wheel accepted RAMP and VERTICAL and then placed straight belts.** Not a bug in the wheel and not in `ConveyorSnapSystem`: a multi-cell gesture commits through `CommitPlacement(..., hasHitContext: false)`, which resolves the belt shape through `ResolveRunBeltShape`, and that honours the wheel only when `PlacementOptions.Pattern == Pillar`. The rule is deliberate - a diagonal belt inside a straight run leaves a gap in the line - but the prompt printed "RAMP" regardless, so the wheel looked broken. The prompt now appends "runs lay flat · PILLAR pattern to climb" whenever the picked shape cannot be laid, and stays quiet when it can.
+
+#### Changed
+
+- **`ConveyorShapeWheel` no longer builds its prompt string every frame.** It now caches the composed prompt and rebuilds it only when one of its inputs changes - the shape, the pattern, or either keybind - so a rebind still shows immediately. One of the seven radial wheels is done; the other six are named in `SYSTEMS.md` §3 row 10.
+- **Version bookkeeping:** `SYSTEMS.md` and this file move to `18.17.3-dev`. The `18.17.2-dev` entry above is left as written apart from one parenthetical, because an audit that quietly rewrites its own earlier claims is worth less than one that names them.
+
+#### Manual Unity steps
+
+- None. Nothing is deleted by this delivery: `SYSTEMS.md` §2b is a list to work through one file at a time, and the deletion order at the end of §2 is the one that cannot break the build.
+
+### [18.17.2-dev] Audit Pass - System Map, Dead-Code List, Five Throttle Fixes
+
+**Type:** PATCH - no new feature, no API removal, no save, network or chunk schema change. Every edit is inside an existing method body or is a new documentation file, and an existing world loads and runs exactly as it did. The one behavioural change a player can feel is that nothing hitches when a factory, a farm or a vault is on screen.
+
+**GitHub title:** `[18.17.2-dev] Audit the Scripts tree: publish the Active Systems Map and fix five per-frame costs`
+
+#### Added
+
+- **`SYSTEMS.md` - the Active Systems Map this repository did not have.** One page, five tables: who owns what (22 systems, one owning script per system, and the one thing each must not start doing), a first-pass dead-code list of twenty-eight files (that pass was wrong - corrected in `18.17.3-dev`), the ten highest-cost per-frame paths found by the audit, the five mechanics that read as clunky, and the backlog those two lists produced. The map is written as a rule sheet rather than a description: one owner per piece of state, everything that ticks goes through `SimulationTickManager`, `FixedUpdate` or a throttled timer, and there is exactly one item-id table and one "is the mouse mine" gate.
+- **The audit numbers that produced it**, recorded in `SYSTEMS.md` so the next pass starts from a measurement instead of from a hunch: 1,004 files and 351,006 lines; 339 `Update`/`FixedUpdate`/`LateUpdate` bodies carrying 13,947 lines between them; inside those bodies 256 `LINQ` call sites, 214 `GetComponent`/`GetComponentInParent` calls, 16 `Camera.main` reads and 12 `FindAnyObjectByType` searches; and across the whole tree 284 full-scene searches and 65 `Camera.main` reads.
+
+#### Fixed
+
+- **`Simulation/SimulationTickManager` was one of the steady costs it exists to remove.** Four separate problems in a 228-line file. The player was found with `GameObject.FindGameObjectWithTag("Player")` on **every tick**, and the "is there a player" test read `Camera.main` - two scene searches per tick on the manager whose entire job is to stop scene searches; it now resolves through `PlayerStats.Instance`, caches the transform and re-searches at most once a second. The catch-up loop repaid a hitch as a burst of ticks, so one long frame queued dozens of machine ticks into the next one and the hitch fed itself; `maxCatchUpTicks` (4) now caps the debt and the excess is dropped. `sleepCheckInterval` was declared, documented and never read, so the distance test ran for every machine on every tick even though a machine moves centimetres per second; it now gates the range re-check. And a destroyed block was detected with `machine == null` on an **interface**, which compares references and never sees a destroyed `MonoBehaviour` - dead entries were ticked and never removed; the liveness test is now on the owning component.
+- **`GridSystem/GridContainmentVault` allocated garbage on every frame of its life.** Its visual resolve - four `transform.Find` walks plus a `List<Renderer>` and a `ToArray()` - was re-run whenever `_pylonTips` was empty, and a prefab that ships no `PylonTip` children is empty *forever*, so the allocation repeated every frame on an ordinary placed vault. The resolve now runs once behind a flag. The field colour also stopped going through `renderer.material`, which clones a material per vault on first touch and takes every vault in the base out of SRP batching for the rest of the session; it writes a shared `MaterialPropertyBlock` instead.
+- **`Simulation/GridLightBlock` rewrote six native light properties per light per frame, forever.** There was no change detection at all: `light.type`, `color`, `range`, `intensity`, `spotAngle` and `shadows` were pushed on every frame of every placed lamp, and the indicator property block was rebuilt in both branches of a test whose two branches did the same thing. The settings are now compared against what was last applied and pushed only when one of them moves, which keeps the runtime setters (`SetColor`, `SetRange`, `SetIntensity`) working without extra plumbing, and the light and indicator are touched only when the on/off answer changes.
+- **`Storage/DiskManipulator` walked every loaded object ten times a second.** To resolve one item id it called `Resources.FindObjectsOfTypeAll<ItemDefinition>()` - a full object scan that allocates the whole asset array - on every 100 ms transfer tick, on every manipulator in the base, to answer a question whose answer never changes. It now asks `WorldStatePersistence.FindItemById`, the project's one cached id-to-asset table. Its `"Transferring... N%"` label was also rebuilt as an interpolated string **every frame** for a number that moves once a tick; it is now rebuilt only when the integer percent changes.
+- **`Weather/WeatherClimateProfile.Default()` returned a fresh object on the per-frame weather path.** `WeatherParticles.Update` and `WeatherManager.CoverageForDirection` both do `Profile ?? Default()`, which is a per-frame heap allocation for any body with no authored weather and for every frame before the first body resolves. `Default()` now returns one shared instance built once, documented as read-only. No caller mutates a climate profile, so no call site changed.
+
+#### Changed
+
+- **Version bookkeeping only.** `Roadmap.md` gains a pointer to `SYSTEMS.md` under section 7.1 Performance; `Recently Done` is deliberately untouched because this round is an audit, not a feature ship. The versions in both files move to `18.17.2-dev`.
+
+#### Not done (named so it cannot be lost)
+
+- The six open items in `SYSTEMS.md` §5, in the order the audit ranked them: the 1,925-line `PlayerInteractionTool.Update`, a `Sprinkler.Active` registry for the four farm bed types, caching one camera transform for the twelve `Camera.main` pollers, migrating conveyors to `ITransportTickable`, collapsing the seven radial wheels, and one resolved-per-frame input-ownership gate.
+
+#### Manual Unity steps
+
+- None. No prefab, item, recipe, research node or scene reference is touched: every changed file is a runtime script whose component already exists in the scene, plus two markdown files.
 
 ### [18.17.1-dev] Off-Screen Marker Arrows Pointed 90 Degrees Wide
 

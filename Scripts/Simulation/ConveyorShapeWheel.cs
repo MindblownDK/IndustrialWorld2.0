@@ -12,6 +12,7 @@
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UIElements;
+using VoxelEngine.Building;
 using VoxelEngine.Items;
 using VoxelEngine.Settings;
 using VoxelEngine.UI;
@@ -58,6 +59,12 @@ namespace VoxelEngine.Simulation
         private VisualElement _host;
         private ConveyorSpeed _activeTier;
 
+        // Prompt cache. The string is rebuilt when any input to it changes - mode,
+        // pattern, or a keybind - and not on every frame.
+        private string _prompt, _promptWheelKey, _promptPatternKey, _promptTail;
+        private ConveyorBuildMode _promptMode;
+        private bool _promptClimb;
+
         public static ConveyorBuildMode GetMode(ConveyorSpeed tier)
             => SelectedByTier[Mathf.Clamp((int)tier, 0, SelectedByTier.Length - 1)];
 
@@ -93,10 +100,33 @@ namespace VoxelEngine.Simulation
             _wheel.Tick(InputAction.BuildWheel, holding);
 
             if (holding && !RadialWheelController.AnyOpen && !UIState.IsBlocking)
-                _wheel.ShowPrompt($"[{GameSettings.GetKey(InputAction.BuildWheel)}]  CONVEYOR SHAPE  ·  " +
-                                  GetMode(_activeTier).ToString().ToUpperInvariant() +
-                                  $"   ·   [{GameSettings.GetKey(InputAction.PlacementWheel)}]  BUILD PATTERN  ·  " +
-                                  VoxelEngine.UI.PlacementModeRing.PromptTail());
+            {
+                // 18.17.3-dev: the prompt is rebuilt only when what it says changes, and it
+                // now says the truth. A multi-cell gesture places through ResolveRunBeltShape,
+                // which lays flat belt unless the pattern is PILLAR - so picking RAMP used to
+                // leave the prompt reading RAMP while every belt came out straight.
+                var mode = GetMode(_activeTier);
+                bool climbNeedsPillar = mode != ConveyorBuildMode.Straight
+                                        && PlacementOptions.Pattern != PlacementPattern.Pillar;
+                string wheelKey = GameSettings.GetKey(InputAction.BuildWheel);
+                string patternKey = GameSettings.GetKey(InputAction.PlacementWheel);
+                string tail = VoxelEngine.UI.PlacementModeRing.PromptTail();
+
+                if (_prompt == null || mode != _promptMode || climbNeedsPillar != _promptClimb
+                    || wheelKey != _promptWheelKey || patternKey != _promptPatternKey
+                    || tail != _promptTail)
+                {
+                    _promptMode = mode;
+                    _promptClimb = climbNeedsPillar;
+                    _promptWheelKey = wheelKey;
+                    _promptPatternKey = patternKey;
+                    _promptTail = tail;
+                    _prompt = "[" + wheelKey + "]  CONVEYOR SHAPE  ·  " + mode.ToString().ToUpperInvariant()
+                              + (climbNeedsPillar ? "   (runs lay flat · PILLAR pattern to climb)" : string.Empty)
+                              + "   ·   [" + patternKey + "]  BUILD PATTERN  ·  " + tail;
+                }
+                _wheel.ShowPrompt(_prompt);
+            }
             else
                 _wheel.HidePrompt();
         }
