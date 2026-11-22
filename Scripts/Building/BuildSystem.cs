@@ -61,6 +61,7 @@ namespace VoxelEngine.Building
         // Runtime
         private GameObject _ghost;
         private BlockItem  _ghostItem;
+        private VoxelEngine.Simulation.ConveyorBelt _ghostConveyor;
         private Material   _ghostMaterialValid;
         private Material   _ghostMaterialInvalid;
         // 17.27.0-dev: amber means "no target yet" - the crosshair is not on a surface
@@ -111,6 +112,7 @@ namespace VoxelEngine.Building
         // ── Placement patterns, lock and juice (17.44.0-dev) ──────────
         private readonly System.Collections.Generic.List<PlacementCell> _plannedCells = new(PlacementOptions.MaxCells);
         private readonly System.Collections.Generic.List<GameObject> _patternGhosts = new(12);
+        private readonly System.Collections.Generic.List<VoxelEngine.Simulation.ConveyorBelt> _patternGhostBelts = new(12);
         private BlockItem _patternGhostItem;
         private bool _plannedValid = true;
         private bool _patternActive;
@@ -590,6 +592,12 @@ namespace VoxelEngine.Building
                 }
                 _ghost.name = "BuildGhost";
                 _ghostItem = block;
+                _ghostConveyor = _ghost.GetComponentInChildren<VoxelEngine.Simulation.ConveyorBelt>(true);
+                if (_ghostConveyor != null)
+                {
+                    var mode = VoxelEngine.Simulation.ConveyorShapeWheel.GetMode(_ghostConveyor.speed);
+                    _ghostConveyor.SetBuildShape(InitialConveyorGhostShape(mode));
+                }
                 PlacementOptions.ApplyItemDefaultPattern(block != null ? block.defaultPlacementPattern : -1);   // 18.14.0-dev
                 _rotationManual = false;
                 _pipeGhostVisual = null;
@@ -599,7 +607,7 @@ namespace VoxelEngine.Building
                 _appliedGhostMaterial = null;
                 EnsureGhostVisual(_ghost, block);
                 StripGhost(_ghost, _ghostMaterialValid);
-                _appliedGhostMaterial = _ghostMaterialValid;
+                _appliedGhostMaterial = null;
                 TraceGhost("showing '" + block.displayName + "'");
             }
 
@@ -636,6 +644,13 @@ namespace VoxelEngine.Building
 
             if (!TryRaycastIgnoringSelf(ray, out var hit, reach))
             {
+                if (_ghostConveyor != null)
+                {
+                    var mode = VoxelEngine.Simulation.ConveyorShapeWheel.GetMode(_ghostConveyor.speed);
+                    SetConveyorGhostShape(_ghost, _ghostConveyor, InitialConveyorGhostShape(mode),
+                        _appliedGhostMaterial ?? _ghostMaterialValid);
+                }
+
                 // Aiming at the sky is a normal flicker in and out of this
                 // state; a ray that NEVER finds ground while placement still
                 // works is the silent-ghost signature, so only the persistent
@@ -806,9 +821,10 @@ namespace VoxelEngine.Building
             }
             HidePrecisionLattice();
 
-            var ghostBelt = _ghost.GetComponentInChildren<VoxelEngine.Simulation.ConveyorBelt>(true);
-            if (ghostBelt != null)
-                ghostBelt.SetBuildShape(ResolveConveyorBuildShape(ghostBelt, hit));
+            if (_ghostConveyor != null)
+                SetConveyorGhostShape(_ghost, _ghostConveyor,
+                    ResolveConveyorBuildShape(_ghostConveyor, hit),
+                    _appliedGhostMaterial ?? _ghostMaterialValid);
 
             // The raw aim, published before anything snaps it: a deck filling a wall face
             // needs the height of the crosshair, which every snap below discards.
@@ -854,6 +870,7 @@ namespace VoxelEngine.Building
             HoldingBlock = false;
             HeldBlockName = string.Empty;
             if (_ghost != null) { Destroy(_ghost); _ghost = null; _ghostItem = null; }
+            _ghostConveyor = null;
             PlacementOptions.ApplyItemDefaultPattern(-1);   // 18.14.0-dev: nothing held, no item default
             _appliedGhostMaterial = null;
             HidePrecisionLattice();
@@ -884,6 +901,7 @@ namespace VoxelEngine.Building
             for (int i = 0; i < _patternGhosts.Count; i++)
                 if (_patternGhosts[i] != null) Destroy(_patternGhosts[i]);
             _patternGhosts.Clear();
+            _patternGhostBelts.Clear();
             PlacementLock.Unlock();
             if (_ghostPortRing != null) Destroy(_ghostPortRing.gameObject);
             if (_staticSurfaceLattice != null) Destroy(_staticSurfaceLattice.gameObject);
@@ -2203,6 +2221,10 @@ namespace VoxelEngine.Building
                 return;
             }
 
+            if (_ghostConveyor != null)
+                SetConveyorGhostShape(_ghost, _ghostConveyor, ResolveRunBeltShape(_ghostConveyor),
+                    _appliedGhostMaterial ?? _ghostMaterialValid);
+
             bool held = GameSettings.IsHeld(InputAction.Build);
 
             if (!_patternActive)
@@ -2399,6 +2421,7 @@ namespace VoxelEngine.Building
                 for (int i = 0; i < _patternGhosts.Count; i++)
                     if (_patternGhosts[i] != null) Destroy(_patternGhosts[i]);
                 _patternGhosts.Clear();
+                _patternGhostBelts.Clear();
                 _patternGhostItem = block;
                 _patternSignature = -1;
             }
@@ -2410,6 +2433,10 @@ namespace VoxelEngine.Building
             for (int i = 0; i < wanted; i++)
                 signature = signature * 31 + Mathf.RoundToInt(
                     cells[i].position.x * 10f + cells[i].position.y * 97f + cells[i].position.z * 769f);
+            var runShape = _ghostConveyor != null
+                ? ResolveRunBeltShape(_ghostConveyor)
+                : VoxelEngine.Simulation.ConveyorShape.Straight;
+            if (_ghostConveyor != null) signature = signature * 31 + (int)runShape;
             if (signature == _patternSignature) return;
             _patternSignature = signature;
 
@@ -2441,9 +2468,11 @@ namespace VoxelEngine.Building
                 }
                 if (preview == null) break;
                 preview.name = "BuildRunGhost";
+                _patternGhosts.Add(preview);
+                _patternGhostBelts.Add(_ghostConveyor != null
+                    ? preview.GetComponentInChildren<VoxelEngine.Simulation.ConveyorBelt>(true) : null);
                 EnsureGhostVisual(preview, block);
                 StripGhost(preview, _ghostMaterialValid);
-                _patternGhosts.Add(preview);
             }
 
             for (int i = 0; i < _patternGhosts.Count; i++)
@@ -2453,6 +2482,9 @@ namespace VoxelEngine.Building
                 bool used = i < wanted;
                 if (ghost.activeSelf != used) ghost.SetActive(used);
                 if (!used) continue;
+                if (_ghostConveyor != null)
+                    SetConveyorGhostShape(ghost, _patternGhostBelts[i], runShape,
+                        _plannedValid ? _ghostMaterialValid : _ghostMaterialInvalid);
                 ghost.transform.SetPositionAndRotation(cells[i].position, cells[i].rotation);
                 ApplyGhostMaterialIfChangedTo(ghost, _plannedValid ? _ghostMaterialValid : _ghostMaterialInvalid);
             }
@@ -4748,11 +4780,27 @@ namespace VoxelEngine.Building
             return true;
         }
 
+        private static VoxelEngine.Simulation.ConveyorShape InitialConveyorGhostShape(
+            VoxelEngine.Simulation.ConveyorBuildMode mode) => mode switch
+        {
+            VoxelEngine.Simulation.ConveyorBuildMode.Ramp => VoxelEngine.Simulation.ConveyorShape.RampUp,
+            VoxelEngine.Simulation.ConveyorBuildMode.Vertical => VoxelEngine.Simulation.ConveyorShape.VerticalUp,
+            _ => VoxelEngine.Simulation.ConveyorShape.Straight
+        };
+
+        private void SetConveyorGhostShape(GameObject ghost, VoxelEngine.Simulation.ConveyorBelt belt,
+            VoxelEngine.Simulation.ConveyorShape shape, Material material)
+        {
+            bool automatic = shape == VoxelEngine.Simulation.ConveyorShape.Straight;
+            if (ghost == null || belt == null || (belt.shape == shape && belt.autoShape == automatic)) return;
+            belt.SetBuildShape(shape);
+            StripGhost(ghost, material);
+            if (ghost == _ghost) _appliedGhostMaterial = null;
+        }
+
         /// <summary>
-        /// 17.44.0-dev: the shape a belt takes inside a run. A run is laid along one axis
-        /// of the lattice, so there is no aimed face to read: a flat run is straight and a
-        /// PILLAR run climbs. A diagonal belt inside a straight run would leave a gap in
-        /// the line, so the wheel's Ramp/Vertical choice is honoured only for climbing.
+        /// 17.44.0-dev: a run is laid along one axis of the lattice, so flat runs stay straight
+        /// and PILLAR runs climb; a diagonal inside a straight run would leave a gap.
         /// </summary>
         private static VoxelEngine.Simulation.ConveyorShape ResolveRunBeltShape(
             VoxelEngine.Simulation.ConveyorBelt belt)

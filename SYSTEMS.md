@@ -1,6 +1,6 @@
 # IndustrialCrusaders — Active Systems Map
 
-**Branch:** `Dev` · **Audit version:** `18.17.8-dev` · **Scope audited:** `Scripts/` — 1,004 files, 351,006 lines, 339 per-frame `Update`/`FixedUpdate`/`LateUpdate` bodies (13,947 lines of them).
+**Branch:** `Dev` · **Audit version:** `18.17.9-dev` · **Scope audited:** `Scripts/` — 1,004 files, 351,006 lines, 339 per-frame `Update`/`FixedUpdate`/`LateUpdate` bodies (13,947 lines of them).
 
 This file is the one-page answer to "what owns what". Keep it current: one row per system, the script that owns the state, and what it must not start doing. If a system is not in this table, it is either editor-only or it has been deleted — there is no third case.
 
@@ -166,7 +166,7 @@ Ranked by (cost per frame) × (how often it is replicated).
 | 3 | Build ghosts can disagree with each other | **fixed 18.17.8-dev** — all builders read `PlacementOptions` rotation/pattern state; each hides its previews when its item/tool is no longer active, and disable paths clear ghost state |
 | 4 | Item ids resolve three ways | `Resources.LoadAll`, `Resources.FindObjectsOfTypeAll`, `ItemPersistenceCatalog` — one authority exists (`FindItemById`) and is now the one used by the fixed paths |
 | 5 | Farm irrigation answers disagree between beds | **fixed 18.17.8-dev** — all four bed types sample the active sprinkler registry through `Sprinkler.Irrigates`, using each sprinkler's authored radius and the shared two-second interval |
-| 6 | The conveyor shape wheel accepts RAMP / VERTICAL and then places straight belts | a multi-cell gesture commits through `CommitPlacement(..., hasHitContext: false)` → `ResolveRunBeltShape`, which only honours the wheel when `PlacementOptions.Pattern == Pillar`. Deliberate (a diagonal belt inside a straight run leaves a gap), but the prompt used to keep saying RAMP. **Fixed 18.17.3-dev**: the prompt now says "runs lay flat · PILLAR pattern to climb" |
+| 6 | Conveyor ghosts show solid/default geometry on placement start or after a shape switch | **Fixed 18.17.9-dev** — `BuildSystem` initializes the selected shape, re-strips rebuilt meshes and invalidates the material cache for same-update validity tinting; run-preview signatures and pooled conveyor ghosts follow `ResolveRunBeltShape` too. The multi-cell rule remains: RAMP / VERTICAL are honoured only for PILLAR runs (fixed prompt in 18.17.3-dev). |
 
 ---
 

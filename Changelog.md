@@ -1,9 +1,26 @@
 # IndustrialCrusaders — Changelog
 
 **Branch:** `Dev`  
-**Current Version:** `18.17.8-dev`
+**Current Version:** `18.17.9-dev`
 
 All release notes are maintained here so `Roadmap.md` remains focused on planned work and execution status.
+
+### [18.17.9-dev] Fix Conveyor Ghost Material and Shape Sync
+
+**Type:** PATCH - conveyor preview initialization, shape synchronization, and ghost-material refresh. No save, network, or chunk schema changes.
+
+**GitHub title:** `[18.17.9] Fix conveyor ghost material and shape sync`
+
+#### Fixed
+
+- **Conveyor previews initialize from the selected wheel shape before ghost setup.** Single placement uses the aimed up/down variant when available; empty-aim previews still show the selected mode.
+- **Shape rebuilds re-run `StripGhost` and invalidate the material cache.** The current valid, invalid, or pending tint is then applied to the rebuilt mesh in the same update.
+- **Multi-cell previews track the committed run shape.** Their pool signature includes the resolved conveyor shape, so pooled ghosts refresh on wheel changes and use the same ghost-material path as the single-placement preview.
+- **`SYSTEMS.md` moves to `18.17.9-dev`** and records the single-placement and run-preview fix.
+
+#### Manual Unity steps
+
+- None. No prefab, asset, or `.meta` files were changed.
 
 ### [18.17.8-dev] Unify Build Placement State and Farm Irrigation Sampling
 
