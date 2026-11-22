@@ -1,9 +1,83 @@
 # IndustrialCrusaders — Changelog
 
 **Branch:** `Dev`  
-**Current Version:** `18.17.4-dev`
+**Current Version:** `18.17.8-dev`
 
 All release notes are maintained here so `Roadmap.md` remains focused on planned work and execution status.
+
+### [18.17.8-dev] Unify Build Placement State and Farm Irrigation Sampling
+
+**Type:** PATCH - build ghost/rotation consistency and irrigation sampling fixes. No save, network, or chunk schema changes.
+
+**GitHub title:** `[18.17.8] Unify build placement state and farm irrigation sampling`
+
+#### Fixed
+
+- **`BuildSystem`, `BuildSystemV2`, and `GridBuilder` now read shared quarter-turn and pattern state from `PlacementOptions`.** Rotation input is handled by the active placement tool, previews hide when their held item/tool is no longer active, and disable paths clear stale ghosts.
+- **`FarmPlot`, `PlantBox`, `CropPlanter`, and `TreeFarmPlot` use `Sprinkler.Irrigates` over `Sprinkler.Active`.** Sprinkler-authored coverage radius is authoritative and each bed samples on the same two-second interval; legacy per-bed radius/interval fields remain serialized for existing prefabs but no longer override the shared rule.
+- **`SYSTEMS.md` moves to `18.17.8-dev`** and marks clunky-mechanics items #3 and #5 fixed.
+
+#### Manual Unity steps
+
+- None. No prefab, asset, or `.meta` files were changed.
+
+### [18.17.7-dev] Tick Transport Centrally and Share Radial Wheel Base
+
+**Type:** PATCH - transport simulation scheduling and radial-wheel prompt allocation fixes. No save, network, or chunk schema changes.
+
+**GitHub title:** `[18.17.7] Move transport to simulation ticks and unify radial wheel prompts`
+
+#### Fixed
+
+- **Conveyors, chutes, and funnels now register with `SimulationTickManager` and implement `ITransportTickable`.** Movement, transfer, and connection-scan logic runs on manager ticks instead of per-frame `Update` loops. Conveyor and chute item visuals interpolate from the current tick using `TimeSinceLastTick`, preserving smooth motion and the existing speed/progress rates; the belt texture animation remains visual-only.
+- **All seven radial wheels share `RadialWheelBase` and `RadialWheelController`.** The six remaining wheels and `ConveyorShapeWheel` use the common controller/prompt cache. Prompt text is composed only when relevant selection state or key bindings change; unchanged prompts remain visible without rewriting their label. The controller already refreshes the hovered slice only when its selection changes.
+
+#### Changed
+
+- **`SYSTEMS.md` moves to `18.17.7-dev`.** Backlog items #4 and #5 are marked done, and the simulation and radial-wheel ownership rows reflect the shared implementations.
+
+#### Manual Unity steps
+
+- None. No prefab, asset, or `.meta` files were changed.
+
+### [18.17.6-dev] Register Active Sprinklers and Cache the Main Camera
+
+**Type:** PATCH - remove repeated sprinkler scene scans and centralize main-camera resolution. No save, network, or chunk schema changes.
+
+**GitHub title:** `[18.17.6] Register active sprinklers and cache the main camera`
+
+#### Fixed
+
+- **Farm irrigation no longer searches the scene for sprinklers.** `Sprinkler.Active` tracks enabled instances through `OnEnable` and `OnDisable`; `FarmPlot`, `CropPlanter`, `PlantBox`, and `TreeFarmPlot` iterate that collection. The registry resets at subsystem registration to avoid stale static entries between play sessions.
+- **Migrated camera consumers share `PlayerStats`' camera cache.** Their `Camera.main` lookup is resolved at most once per frame; the cached transform follows main-camera changes, and an absent main camera is represented as `null`. The affected Cosmos, weather, wind, voxel, ambience, and health-bar paths use the shared reference; WeatherManager and camera-following visuals also refresh their local camera reference safely.
+
+#### Changed
+
+- **`SYSTEMS.md` moves to `18.17.6-dev`.** Backlog items #2 and #3 are marked done, and the farming/camera audit entries now describe their completed fixes.
+
+#### Manual Unity steps
+
+- None. No prefab, asset, or `.meta` files were changed.
+
+### [18.17.5-dev] Unify World Input Ownership and Cache Interaction Targets
+
+**Type:** PATCH - input conflict and per-frame interaction lookup fixes. No save, network, or chunk schema changes.
+
+**GitHub title:** `[18.17.5] Unify world input ownership and cache interaction targets`
+
+#### Fixed
+
+- **World tools now share one input-owner snapshot.** `UIState.WorldInputBlocked` resolves the UI blocker, pilot-seat state and artillery-cockpit state once per frame. The player interaction tool, pickaxe, grid builder, wire tool and shield gate read the same state, preventing competing world actions from consuming the same click. Cockpit-owned grid controls and artillery firing remain available to their owning cockpit.
+- **The crosshair target is resolved once per collider change.** `PlayerInteractionTool` gathers the hit collider's parent-component chain only when the ray hits a different collider, then caches typed component resolutions for that target. A stable aim no longer repeats `GetComponentInParent` hierarchy walks each frame.
+- **Interaction prompts are dirty-checked.** Prompt state is compared by target, keybinding and target state before a prompt is rebuilt; `InteractionHud` only reformats and writes its labels when their text changes. Drawbridge prompt composition is skipped until its mode, desired open state, automation label, shift state or binding changes.
+
+#### Changed
+
+- **`SYSTEMS.md` moves to `18.17.5-dev`.** Backlog items #1 and #6 are marked done, and their lag/clunky-mechanics entries now describe the completed fix.
+
+#### Manual Unity steps
+
+- None. No prefabs, assets, or script `.meta` files were changed.
 
 ### [18.17.4-dev] 32 Unused Scripts Retired, Defense Ammo-Sink Contract Trimmed, Four False Trims Retracted
 

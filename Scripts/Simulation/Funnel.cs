@@ -28,7 +28,7 @@ namespace VoxelEngine.Simulation
     /// the belt into the inventory. In Export mode it pulls from the inventory
     /// and pushes directly onto the belt.
     /// </summary>
-    public class Funnel : MonoBehaviour, IItemConsumer, IItemProvider
+    public class Funnel : MonoBehaviour, IItemConsumer, IItemProvider, ITransportTickable
     {
         [Header("Funnel Configuration")]
         public FunnelMode mode = FunnelMode.Import;
@@ -93,27 +93,30 @@ namespace VoxelEngine.Simulation
 
         // ── Lifecycle ─────────────────────────────────────────────────
 
-        private void Awake()
+        private void Awake() => EnsureBuffer();
+
+        private void OnEnable()
         {
-            EnsureBuffer();
+            SimulationTickManager.EnsureInstance();
+            SimulationTickManager.Instance?.RegisterTransport(this, this);
         }
 
-        private void Update()
+        private void OnDisable() => SimulationTickManager.Instance?.UnregisterTransport(this);
+
+        public void TransportTick(float dt)
         {
             EnsureBuffer();
-            float dt = Time.deltaTime;
-
             _scanTimer += dt;
             if (_scanTimer >= 0.35f)
             {
-                _scanTimer = 0f;
+                _scanTimer -= 0.35f;
                 ScanConnections();
             }
 
             _transferTimer += dt;
-            if (_transferTimer >= transferInterval)
+            if (transferInterval <= 0f || _transferTimer >= transferInterval)
             {
-                _transferTimer -= transferInterval;
+                _transferTimer = transferInterval > 0f ? _transferTimer - transferInterval : 0f;
                 TransferTick();
             }
         }

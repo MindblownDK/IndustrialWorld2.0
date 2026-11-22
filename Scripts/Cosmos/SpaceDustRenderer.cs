@@ -89,7 +89,7 @@ namespace VoxelEngine.Cosmos
 
         private void ResolveCamera()
         {
-            Camera candidate = Camera.main;
+            Camera candidate = VoxelEngine.Player.PlayerStats.MainCamera;
             if (candidate == null)
             {
                 var player = FindAnyObjectByType<VoxelEngine.Player.PlayerController>();

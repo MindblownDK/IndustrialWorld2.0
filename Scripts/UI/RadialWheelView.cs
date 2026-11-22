@@ -593,7 +593,7 @@ namespace VoxelEngine.UI
 
             if (_prompt.parent == null) _host.Add(_prompt);
             _prompt.style.display = DisplayStyle.Flex;
-            _promptLabel.text = text;
+            if (_promptLabel.text != text) _promptLabel.text = text;
         }
 
         public void HidePrompt()

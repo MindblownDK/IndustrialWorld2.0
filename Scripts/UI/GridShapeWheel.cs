@@ -30,7 +30,7 @@ namespace VoxelEngine.UI
         InvertedSlope
     }
 
-    public sealed class GridShapeWheel : MonoBehaviour
+    public sealed class GridShapeWheel : RadialWheelBase
     {
         private static readonly GridShapeVariant[] Variants =
         {
@@ -60,7 +60,6 @@ namespace VoxelEngine.UI
         private static GridShapeVariant _current = GridShapeVariant.Cube;
         public static GridShapeVariant CurrentShape => _current;
 
-        private readonly RadialWheelController _wheel = new();
         private Inventory _inventory;
         private VisualElement _host;
 
@@ -81,8 +80,8 @@ namespace VoxelEngine.UI
             if (_inventory == null) _inventory = FindAnyObjectByType<Inventory>();
         }
 
-        private void OnDisable() => _wheel.Dispose();
-        private void OnDestroy() => _wheel.Dispose();
+        private void OnDisable() => DisposeWheel();
+        private void OnDestroy() => DisposeWheel();
 
         private void Update()
         {
@@ -93,16 +92,19 @@ namespace VoxelEngine.UI
 
             if (holding && !RadialWheelController.AnyOpen && !UIState.IsBlocking)
             {
-                string prompt = $"[{GameSettings.GetKey(InputAction.BuildWheel)}]  ARMOUR SHAPE  ·  "
-                    + Titles[Mathf.Clamp(System.Array.IndexOf(Variants, _current), 0, Titles.Length - 1)]
-                    + $"   ·   [{GameSettings.GetKey(InputAction.PlacementWheel)}]  BUILD PATTERN  ·  "
-                    + PlacementOptions.PatternName(PlacementOptions.Pattern);
-                _wheel.ShowPrompt(prompt);
+                string buildKey = GameSettings.GetKey(InputAction.BuildWheel);
+                string patternKey = GameSettings.GetKey(InputAction.PlacementWheel);
+                int state = (int)_current * 397 ^ (int)PlacementOptions.Pattern;
+                if (PromptChanged(state, buildKey, patternKey))
+                {
+                    string title = Titles[Mathf.Clamp(System.Array.IndexOf(Variants, _current), 0, Titles.Length - 1)];
+                    CachePrompt("[" + buildKey + "]  ARMOUR SHAPE  ·  " + title
+                        + "   ·   [" + patternKey + "]  BUILD PATTERN  ·  "
+                        + PlacementOptions.PatternName(PlacementOptions.Pattern));
+                }
+                ShowCachedPrompt();
             }
-            else
-            {
-                _wheel.HidePrompt();
-            }
+            else HideCachedPrompt();
         }
 
         private VisualElement ResolveHost()

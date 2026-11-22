@@ -289,7 +289,7 @@ namespace VoxelEngine.GpuVoxel
             // and - far worse - no node colliders. That is how a ship flew straight
             // through a rendered planet. The main camera rides the player on foot
             // and in every seat, so it is always the right eye to track.
-            if (viewer == null && Camera.main != null) viewer = Camera.main.transform;
+            if (viewer == null) viewer = VoxelEngine.Player.PlayerStats.MainCameraTransform;
 
             if (IsFarFromViewer())
             {
@@ -448,8 +448,7 @@ namespace VoxelEngine.GpuVoxel
             if (body.genParams.isAsteroidBelt == 1) return false;
             if (viewer == null)
             {
-                var cam = Camera.main;
-                if (cam != null) viewer = cam.transform;
+                viewer = VoxelEngine.Player.PlayerStats.MainCameraTransform;
                 if (viewer == null) return false;
             }
 

@@ -18,6 +18,7 @@
 // Beds read `IsActive` exactly as before, so nothing downstream changed: a bed
 // that sees an active sprinkler inside its radius is irrigated, full stop.
 
+using System.Collections.Generic;
 using UnityEngine;
 using VoxelEngine.Building;
 using VoxelEngine.Items;
@@ -32,6 +33,27 @@ namespace VoxelEngine.Farming
     [RequireComponent(typeof(PlacedBlock))]
     public class Sprinkler : MonoBehaviour
     {
+        public static readonly List<Sprinkler> Active = new();
+        public const float IrrigationCheckInterval = 2f;
+
+        public static bool Irrigates(Vector3 position)
+        {
+            for (int i = 0; i < Active.Count; i++)
+            {
+                var sprinkler = Active[i];
+                if (sprinkler != null && sprinkler.IsActive
+                    && (sprinkler.transform.position - position).sqrMagnitude <= sprinkler.radius * sprinkler.radius)
+                    return true;
+            }
+            return false;
+        }
+
+        private void OnEnable() => Active.Add(this);
+        private void OnDisable() => Active.Remove(this);
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetActive() => Active.Clear();
+
         [Header("Coverage")]
         [Tooltip("Radius in metres this sprinkler irrigates.")]
         public float radius = 8f;

@@ -131,7 +131,7 @@ namespace VoxelEngine.Farming
         private void Update()
         {
             _irrigCheckTimer += Time.deltaTime;
-            if (_irrigCheckTimer >= 2.0f)
+            if (_irrigCheckTimer >= Sprinkler.IrrigationCheckInterval)
             {
                 _irrigCheckTimer = 0f;
                 CheckIrrigation();
@@ -265,17 +265,11 @@ namespace VoxelEngine.Farming
         {
             isIrrigated = false;
 
-            // 1. Check nearby Sprinklers.
-            var sprinklers = FindObjectsByType<Sprinkler>(FindObjectsInactive.Exclude);
-            for (int i = 0; i < sprinklers.Length; i++)
+            // 1. Use the same active-sprinkler coverage contract as every other bed.
+            if (Sprinkler.Irrigates(transform.position))
             {
-                var s = sprinklers[i];
-                if (s == null || !s.IsActive) continue;
-                if ((s.transform.position - transform.position).sqrMagnitude <= s.radius * s.radius)
-                {
-                    isIrrigated = true;
-                    return;
-                }
+                isIrrigated = true;
+                return;
             }
 
             // 2. Check nearby WaterPipe / WaterTank nodes or AutoTreeFarm within 5m.

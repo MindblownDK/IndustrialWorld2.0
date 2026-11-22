@@ -15,6 +15,25 @@ namespace VoxelEngine.UI
         private static int _worldToolBlocks;
         // World selectors can own tool clicks without freezing movement or camera look.
         public static bool WorldToolsBlocked => IsBlocking || _worldToolBlocks > 0;
+        private static int _inputOwnershipFrame = -1;
+        private static bool _worldInputBlocked;
+
+        /// <summary>One per-frame snapshot for world-tool input ownership.</summary>
+        public static bool WorldInputBlocked
+        {
+            get
+            {
+                if (_inputOwnershipFrame != Time.frameCount)
+                {
+                    _inputOwnershipFrame = Time.frameCount;
+                    _worldInputBlocked = WorldToolsBlocked
+                        || VoxelEngine.GridSystem.GridCockpit.AnyPilotSeatActive
+                        || VoxelEngine.Combat.Artillery.ActiveArtilleryCockpit != null;
+                }
+                return _worldInputBlocked;
+            }
+        }
+
         public static void PushWorldToolBlock() => _worldToolBlocks++;
         public static void PopWorldToolBlock() => _worldToolBlocks = System.Math.Max(0, _worldToolBlocks - 1);
 

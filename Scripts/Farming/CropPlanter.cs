@@ -62,9 +62,9 @@ namespace VoxelEngine.Farming
         public bool isDead;
 
         [Header("Settings")]
-        [Tooltip("Radius in metres to look for a working Sprinkler.")]
+        [Tooltip("Legacy serialized setting; sprinkler coverage uses each active Sprinkler radius.")]
         public float irrigationCheckRadius = 6f;
-        [Tooltip("Seconds between water checks. Cheap enough to keep small, slow enough to stay free.")]
+        [Tooltip("Legacy serialized setting; all farm beds sample irrigation every two seconds.")]
         public float irrigationCheckInterval = 2f;
         [Tooltip("Growth multiplier while the tray is fertilized.")]
         public float fertilizedSpeedMultiplier = 1.5f;
@@ -153,7 +153,7 @@ namespace VoxelEngine.Farming
         private void Update()
         {
             _irrigationTimer += Time.deltaTime;
-            if (_irrigationTimer >= Mathf.Max(0.25f, irrigationCheckInterval))
+            if (_irrigationTimer >= Sprinkler.IrrigationCheckInterval)
             {
                 _irrigationTimer = 0f;
                 isIrrigated = SampleIrrigation();
@@ -383,14 +383,7 @@ namespace VoxelEngine.Farming
 
         private bool SampleIrrigation()
         {
-            var sprinklers = FindObjectsByType<Sprinkler>(FindObjectsInactive.Exclude);
-            float radiusSq = irrigationCheckRadius * irrigationCheckRadius;
-            for (int i = 0; i < sprinklers.Length; i++)
-            {
-                var s = sprinklers[i];
-                if (s == null || !s.IsActive) continue;
-                if (Vector3.SqrMagnitude(s.transform.position - transform.position) <= radiusSq) return true;
-            }
+            if (Sprinkler.Irrigates(transform.position)) return true;
 
             var world = VoxelEngine.Core.ActiveWorld.Current;
             if (world == null) return false;

@@ -127,6 +127,28 @@ namespace VoxelEngine.Building
             get { EnsureLoaded(); return _seat; }
         }
 
+        /// <summary>Quarter-turn state shared by every placement ghost.</summary>
+        public static Vector3Int RotationSteps { get; private set; }
+
+        public static void SetRotationSteps(Vector3Int steps)
+        {
+            RotationSteps = new Vector3Int((steps.x % 4 + 4) % 4,
+                (steps.y % 4 + 4) % 4, (steps.z % 4 + 4) % 4);
+        }
+
+        public static void Rotate(int axis, int direction)
+        {
+            Vector3Int steps = RotationSteps;
+            int value = ((axis == 0 ? steps.x : axis == 1 ? steps.y : steps.z)
+                + (direction >= 0 ? 1 : -1) + 4) % 4;
+            if (axis == 0) steps.x = value;
+            else if (axis == 1) steps.y = value;
+            else steps.z = value;
+            SetRotationSteps(steps);
+        }
+
+        public static void ResetRotation() => SetRotationSteps(Vector3Int.zero);
+
         /// <summary>True when a click should lay a run instead of a single block.</summary>
         public static bool IsMultiPlace => Pattern != PlacementPattern.Single;
 

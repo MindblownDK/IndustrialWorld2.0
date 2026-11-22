@@ -18,6 +18,8 @@ namespace VoxelEngine.UI
         private static Label         _keyLabel, _actionLabel;
         private static bool          _isVisible;
         private static int           _lastFrame;
+        private static string        _lastKey, _lastAction;
+        public static bool IsVisible => _isVisible;
 
         public static void EnsureMounted(VisualElement uiRoot)
         {
@@ -33,6 +35,7 @@ namespace VoxelEngine.UI
             }
 
             _root = uiRoot;
+            _lastKey = _lastAction = null;
             if (_box != null) _box.RemoveFromHierarchy();
 
             // Container — centered horizontally, slightly below screen center.
@@ -91,13 +94,19 @@ namespace VoxelEngine.UI
             if (_box == null) return;
             _lastFrame = Time.frameCount;
             
-            // Format key string (e.g. "Digit1" -> "1").
-            string displayKey = key;
-            if (displayKey.StartsWith("Digit")) displayKey = displayKey.Substring(5);
-            else if (displayKey.StartsWith("Alpha")) displayKey = displayKey.Substring(5);
-            
-            _keyLabel.text = displayKey.ToUpper();
-            _actionLabel.text = action.ToUpper();
+            if (!string.Equals(_lastKey, key, System.StringComparison.Ordinal))
+            {
+                _lastKey = key;
+                string displayKey = key;
+                if (displayKey.StartsWith("Digit")) displayKey = displayKey.Substring(5);
+                else if (displayKey.StartsWith("Alpha")) displayKey = displayKey.Substring(5);
+                _keyLabel.text = displayKey.ToUpper();
+            }
+            if (!string.Equals(_lastAction, action, System.StringComparison.Ordinal))
+            {
+                _lastAction = action;
+                _actionLabel.text = action.ToUpper();
+            }
             
             if (!_isVisible)
             {

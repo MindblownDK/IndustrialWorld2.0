@@ -75,7 +75,7 @@ namespace VoxelEngine.Building
         // the active ghost tint so a stable valid/invalid preview does not rebuild
         // those arrays every frame.
         private Material   _appliedGhostMaterial;
-        private Vector3Int _rotSteps;
+        private Vector3Int _rotSteps { get => PlacementOptions.RotationSteps; set => PlacementOptions.SetRotationSteps(value); }
         private GridPrecisionLatticePreview _precisionLattice;
         private StaticSurfaceLatticePreview _staticSurfaceLattice;
         private PlacedBlock _surfaceAttachmentHost;
@@ -235,7 +235,7 @@ namespace VoxelEngine.Building
 
         public static bool HoldingBlock { get; private set; }
         public static string HeldBlockName { get; private set; } = string.Empty;
-        public static Vector3Int RotationSteps { get; private set; }
+        public static Vector3Int RotationSteps => PlacementOptions.RotationSteps;
 
         // ── Placement assist state (17.44.0-dev) ─────────────────────────
         // Read by the top-right card. These mirror what the hologram is doing RIGHT
@@ -361,7 +361,9 @@ namespace VoxelEngine.Building
                 gridSnap = !gridSnap;
             GridSnapActive = gridSnap;
 
-            HandleRotationInput();
+            if (inventory != null && !inventory.ActiveStack.IsEmpty
+                && inventory.ActiveStack.item is BlockItem)
+                HandleRotationInput();
             PulseGhostMaterials();
 
             UpdateGhost();
@@ -851,7 +853,6 @@ namespace VoxelEngine.Building
         {
             HoldingBlock = false;
             HeldBlockName = string.Empty;
-            RotationSteps = _rotSteps;
             if (_ghost != null) { Destroy(_ghost); _ghost = null; _ghostItem = null; }
             PlacementOptions.ApplyItemDefaultPattern(-1);   // 18.14.0-dev: nothing held, no item default
             _appliedGhostMaterial = null;
@@ -869,6 +870,13 @@ namespace VoxelEngine.Building
             GhostFrame = default;
             GhostFrameLabel = string.Empty;
             PatternPreviewCount = 0;
+        }
+
+        private void OnDisable()
+        {
+            HoldingBlock = false;
+            HeldBlockName = string.Empty;
+            HideGhost();
         }
 
         private void OnDestroy()
@@ -904,15 +912,14 @@ namespace VoxelEngine.Building
                 else
                 {
                     int step = back ? -1 : 1;
-                    _rotSteps.y = (_rotSteps.y + step + 4) % 4;
+                    PlacementOptions.Rotate(1, step);
                     _rotationManual = true;
                     // A frozen hologram turns in place: the lock owns the pose now.
                     if (PlacementLock.IsLocked)
                         PlacementLock.Rotate(Quaternion.Euler(0f, step * 90f, 0f));
                     PlacementFeedback.Snap(PlacementLock.IsLocked ? PlacementLock.Position : GhostPosition, 1);
                 }
-                RotationSteps = _rotSteps;
-            }
+                }
 
             float scroll = GridInput.Scroll;
             bool ctrl = GridInput.Ctrl;
@@ -921,10 +928,9 @@ namespace VoxelEngine.Building
             if (!ctrl && !shift) return;
 
             int dir = scroll > 0 ? 1 : -1;
-            if (ctrl && shift) _rotSteps.z = (_rotSteps.z + dir + 4) % 4;
-            else if (ctrl) _rotSteps.y = (_rotSteps.y + dir + 4) % 4;
-            else if (shift) _rotSteps.x = (_rotSteps.x + dir + 4) % 4;
-            RotationSteps = _rotSteps;
+            if (ctrl && shift) PlacementOptions.Rotate(2, dir);
+            else if (ctrl) PlacementOptions.Rotate(1, dir);
+            else if (shift) PlacementOptions.Rotate(0, dir);
             _rotationManual = true;
             // A wheel turn is a rotation step like any other: it clicks, throttled by
             // PlacementFeedback itself, so pitch and roll are audible steps (17.50.0-dev).

@@ -71,7 +71,8 @@ namespace VoxelEngine.Power.Wind
 
             // Predictable planet-locked prevailing wind at the observer's position, with only
             // a tiny ±2.5° micro-sway so players can reliably design factories around wind & pollution.
-            Vector3 refPos = Camera.main != null ? Camera.main.transform.position : Vector3.zero;
+            var cameraTransform = VoxelEngine.Player.PlayerStats.MainCameraTransform;
+            Vector3 refPos = cameraTransform != null ? cameraTransform.position : Vector3.zero;
             Vector3 prevailing = GetPrevailingWorldDirection(refPos, out Vector3 surfaceUp);
             float microSway = Mathf.Sin(_timer * 0.25f) * 2.5f;
             _currentWindDir = (Quaternion.AngleAxis(microSway, surfaceUp) * prevailing).normalized;

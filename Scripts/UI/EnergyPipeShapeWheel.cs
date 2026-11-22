@@ -24,7 +24,7 @@ using InputAction = VoxelEngine.Settings.InputAction;
 
 namespace VoxelEngine.UI
 {
-    public sealed class EnergyPipeShapeWheel : MonoBehaviour
+    public sealed class EnergyPipeShapeWheel : RadialWheelBase
     {
         private struct VariantDescriptor
         {
@@ -46,7 +46,6 @@ namespace VoxelEngine.UI
             new() { Variant = EnergyPipeVariant.Junction6Way,  Title = "6-WAY HUB",     Blurb = "Omni-directional three-dimensional six-way hub." }
         };
 
-        private readonly RadialWheelController _wheel = new();
         private Inventory _inventory;
         private VisualElement _host;
 
@@ -67,8 +66,8 @@ namespace VoxelEngine.UI
             if (_inventory == null) _inventory = FindAnyObjectByType<Inventory>();
         }
 
-        private void OnDisable() => _wheel.Dispose();
-        private void OnDestroy() => _wheel.Dispose();
+        private void OnDisable() => DisposeWheel();
+        private void OnDestroy() => DisposeWheel();
 
         private void Update()
         {
@@ -81,12 +80,18 @@ namespace VoxelEngine.UI
 
             if (holding && !_wheel.IsOpen && !UIState.IsBlocking)
             {
-                string variantName = EnergyPipeSelection.GetVariantDisplayName(EnergyPipeSelection.Variant);
-                string vHint = EnergyPipeSelection.Variant == EnergyPipeVariant.Straight
-                    ? "  ·  HOLD V + SCROLL TO RESIZE" : string.Empty;
-                _wheel.ShowPrompt($"[{GameSettings.GetKey(InputAction.BuildWheel)}]  ENERGY PIPES  ·  {variantName}{vHint}");
+                string key = GameSettings.GetKey(InputAction.BuildWheel);
+                int state = (int)EnergyPipeSelection.Variant;
+                if (PromptChanged(state, key))
+                {
+                    string variantName = EnergyPipeSelection.GetVariantDisplayName(EnergyPipeSelection.Variant);
+                    string vHint = EnergyPipeSelection.Variant == EnergyPipeVariant.Straight
+                        ? "  ·  HOLD V + SCROLL TO RESIZE" : string.Empty;
+                    CachePrompt("[" + key + "]  ENERGY PIPES  ·  " + variantName + vHint);
+                }
+                ShowCachedPrompt();
             }
-            else _wheel.HidePrompt();
+            else HideCachedPrompt();
         }
 
         /// <summary>V plus scroll resizes the straight run. Ctrl is reserved for rotation.</summary>

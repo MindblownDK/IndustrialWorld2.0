@@ -69,13 +69,12 @@ namespace VoxelEngine.Cosmos
 
         private void ResolveCamera()
         {
-            if (_camera != null) return;
-            _camera = Camera.main;
-            if (_camera == null)
-            {
-                var player = FindAnyObjectByType<VoxelEngine.Player.PlayerController>();
-                if (player != null) _camera = player.playerCamera;
-            }
+            var main = VoxelEngine.Player.PlayerStats.MainCamera;
+            if (main != null) { _camera = main; return; }
+            if (_camera != null && _camera.isActiveAndEnabled) return;
+            _camera = null;
+            var player = FindAnyObjectByType<VoxelEngine.Player.PlayerController>();
+            if (player != null) _camera = player.playerCamera;
         }
 
         private void EnsureStarfield()

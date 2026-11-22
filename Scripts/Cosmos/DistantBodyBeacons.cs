@@ -80,14 +80,11 @@ namespace VoxelEngine.Cosmos
 
             var registry = CosmicRegistry.Instance;
             if (registry == null || registry.SceneBodies == null) return;
-            if (_viewer == null)
-            {
-                var origin = SpaceOrigin.Instance;
-                _viewer = origin != null && origin.viewer != null
-                    ? origin.viewer
-                    : (Camera.main != null ? Camera.main.transform : null);
-                if (_viewer == null) return;
-            }
+            var origin = SpaceOrigin.Instance;
+            _viewer = origin != null && origin.viewer != null
+                ? origin.viewer
+                : VoxelEngine.Player.PlayerStats.MainCameraTransform;
+            if (_viewer == null) return;
 
             Vector3 viewerPos = _viewer.position;
             if (float.IsNaN(viewerPos.x) || float.IsNaN(viewerPos.y) || float.IsNaN(viewerPos.z)) return;

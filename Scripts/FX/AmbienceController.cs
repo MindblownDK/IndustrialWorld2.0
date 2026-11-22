@@ -88,11 +88,8 @@ namespace VoxelEngine.FX
 
         private void Update()
         {
-            if (_listener == null)
-            {
-                var cam = Camera.main;
-                if (cam != null) _listener = cam.transform;
-            }
+            var cameraTransform = VoxelEngine.Player.PlayerStats.MainCameraTransform;
+            if (_listener != cameraTransform) _listener = cameraTransform;
 
             // Re-evaluate the environment a few times a second (cheap, but no need per-frame).
             _envTimer += Time.deltaTime;

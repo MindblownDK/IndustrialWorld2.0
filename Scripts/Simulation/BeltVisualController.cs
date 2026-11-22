@@ -521,7 +521,7 @@ namespace VoxelEngine.Simulation
             rail.GetComponent<MeshRenderer>().sharedMaterial = _railMaterial;
         }
 
-        public void UpdateVisuals(IReadOnlyList<ConveyorItem> items)
+        public void UpdateVisuals(IReadOnlyList<ConveyorItem> items, float progressLead = 0f)
         {
             while (_itemVisuals.Count < items.Count)
             {
@@ -535,7 +535,7 @@ namespace VoxelEngine.Simulation
                 {
                     var item = items[i];
                     var visual = _itemVisuals[i];
-                    visual.position = _belt.GetWorldPosition(item.progress, item.lateralOffset);
+                    visual.position = _belt.GetWorldPosition(Mathf.Clamp01(item.progress + progressLead), item.lateralOffset);
                     visual.gameObject.SetActive(true);
                     _visualActive[i] = true;
                     UpdateItemVisualColor(visual, item.item);

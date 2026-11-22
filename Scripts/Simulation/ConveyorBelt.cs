@@ -36,7 +36,7 @@ namespace VoxelEngine.Simulation
         public float lateralOffset;
     }
 
-    public class ConveyorBelt : MonoBehaviour, IItemConsumer, IItemProvider
+    public class ConveyorBelt : MonoBehaviour, IItemConsumer, IItemProvider, ITransportTickable
     {
         private static readonly Vector3[] LocalSocketDirections =
         {
@@ -135,6 +135,8 @@ namespace VoxelEngine.Simulation
 
         private void OnEnable()
         {
+            SimulationTickManager.EnsureInstance();
+            SimulationTickManager.Instance?.RegisterTransport(this, this);
             ConveyorNetwork.EnsureInstance();
             ConveyorNetwork.Instance?.Register(this);
             RefreshNearby();
@@ -144,6 +146,7 @@ namespace VoxelEngine.Simulation
         private void OnDisable()
         {
             CancelInvoke(nameof(RefreshNearby));
+            SimulationTickManager.Instance?.UnregisterTransport(this);
             ConveyorNetwork.Instance?.Unregister(this);
 
             // Do not rebuild this belt's visuals while Unity is disabling the
@@ -192,10 +195,9 @@ namespace VoxelEngine.Simulation
             }
         }
 
-        private void Update()
+        public void TransportTick(float dt)
         {
-            // Advance items along the belt.
-            float dt = Time.deltaTime;
+            // Advance items along the belt at the original world-space rate.
             float moveStep = BeltSpeed * dt;
 
             for (int i = _items.Count - 1; i >= 0; i--)
@@ -220,9 +222,9 @@ namespace VoxelEngine.Simulation
 
             // Periodically scan for upstream/downstream connections.
             _scanTimer += dt;
-            if (_scanTimer >= 0.5f)
+            while (_scanTimer >= 0.5f)
             {
-                _scanTimer = 0f;
+                _scanTimer -= 0.5f;
                 ScanConnections();
             }
 
@@ -232,8 +234,14 @@ namespace VoxelEngine.Simulation
                 TryPullFromUpstream();
             }
 
-            // Update visuals.
-            if (_visuals != null) _visuals.UpdateVisuals(_items);
+        }
+
+        private void LateUpdate()
+        {
+            if (_visuals == null) return;
+            var ticks = SimulationTickManager.Instance;
+            float lead = ticks != null ? BeltSpeed * ticks.TimeSinceLastTick : 0f;
+            _visuals.UpdateVisuals(_items, lead);
         }
 
         private void UpdateTravelDirection()

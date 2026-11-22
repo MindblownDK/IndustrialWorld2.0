@@ -21,7 +21,7 @@ namespace VoxelEngine.Simulation
         public float slideProgress;
     }
 
-    public class ConveyorChute : MonoBehaviour, IItemConsumer, IItemProvider
+    public class ConveyorChute : MonoBehaviour, IItemConsumer, IItemProvider, ITransportTickable
     {
         [Header("Chute Configuration")]
         public ChuteShape shape = ChuteShape.Straight;
@@ -78,12 +78,15 @@ namespace VoxelEngine.Simulation
 
         private void OnEnable()
         {
+            SimulationTickManager.EnsureInstance();
+            SimulationTickManager.Instance?.RegisterTransport(this, this);
             ScanConnections();
         }
 
-        private void Update()
+        private void OnDisable() => SimulationTickManager.Instance?.UnregisterTransport(this);
+
+        public void TransportTick(float dt)
         {
-            float dt = Time.deltaTime;
 
             for (int i = _items.Count - 1; i >= 0; i--)
             {
@@ -103,9 +106,9 @@ namespace VoxelEngine.Simulation
             }
 
             _scanTimer += dt;
-            if (_scanTimer >= 0.5f)
+            while (_scanTimer >= 0.5f)
             {
-                _scanTimer = 0f;
+                _scanTimer -= 0.5f;
                 ScanConnections();
             }
 
@@ -115,8 +118,12 @@ namespace VoxelEngine.Simulation
                 _pullTimer = 0f;
                 TryPullFromUpstream();
             }
+        }
 
-            UpdateItemVisuals();
+        private void LateUpdate()
+        {
+            var ticks = SimulationTickManager.Instance;
+            UpdateItemVisuals(ticks != null ? slideSpeed * ticks.TimeSinceLastTick : 0f);
         }
 
         public int GetInputCapacity(ItemDefinition item)
@@ -363,7 +370,7 @@ namespace VoxelEngine.Simulation
             channel.GetComponent<MeshRenderer>().sharedMaterial = GetFallbackChannelMaterial();
         }
 
-        private void UpdateItemVisuals()
+        private void UpdateItemVisuals(float progressLead = 0f)
         {
             while (_itemVisuals.Count < _items.Count)
             {
@@ -377,7 +384,7 @@ namespace VoxelEngine.Simulation
                 {
                     var chuteItem = _items[i];
                     var visual = _itemVisuals[i];
-                    visual.position = GetWorldPosition(chuteItem.slideProgress);
+                    visual.position = GetWorldPosition(Mathf.Clamp01(chuteItem.slideProgress + progressLead));
                     visual.gameObject.SetActive(true);
                     _visualActive[i] = true;
                     SetItemColor(visual, chuteItem.item);

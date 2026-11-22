@@ -14,16 +14,18 @@ using InputAction = VoxelEngine.Settings.InputAction;
 namespace VoxelEngine.UI
 {
     /// <summary>Shows cockpit-shell or Grid Window options only while the matching item is held.</summary>
-    public sealed class GridBuildWheel : MonoBehaviour
+    public sealed class GridBuildWheel : RadialWheelBase
     {
         private enum VariantKind { None, Cockpit, Window }
         private enum WindowWheelMode { Shape, Pane }
 
-        private readonly RadialWheelController _wheel = new();
         private Inventory _inventory;
         private VisualElement _host;
         private VariantKind _variantKind;
         private WindowWheelMode _windowMode = WindowWheelMode.Shape;
+        private VariantKind _captionKind = (VariantKind)(-1);
+        private WindowWheelMode _captionMode;
+        private int _captionState = int.MinValue;
 
         private void Awake()
         {
@@ -41,8 +43,8 @@ namespace VoxelEngine.UI
             if (_inventory == null) _inventory = FindAnyObjectByType<Inventory>();
         }
 
-        private void OnDisable() => _wheel.Dispose();
-        private void OnDestroy() => _wheel.Dispose();
+        private void OnDisable() => DisposeWheel();
+        private void OnDestroy() => DisposeWheel();
 
         private void Update()
         {
@@ -56,10 +58,15 @@ namespace VoxelEngine.UI
             if (_variantKind == VariantKind.Cockpit)
             {
                 int style = CockpitShellBuilder.SelectedStyle;
-                _wheel.GroupLabel = "COCKPIT";
-                _wheel.IdleIcon = CockpitShellIcons.For(style);
-                _wheel.IdleTitle = CockpitShellBuilder.NameOf(style).ToUpperInvariant();
-                _wheel.IdleDescription = "Armed. Release here to keep this cockpit shell.";
+                if (_captionKind != VariantKind.Cockpit || _captionState != style)
+                {
+                    _captionKind = VariantKind.Cockpit;
+                    _captionState = style;
+                    _wheel.GroupLabel = "COCKPIT";
+                    _wheel.IdleIcon = CockpitShellIcons.For(style);
+                    _wheel.IdleTitle = CockpitShellBuilder.NameOf(style).ToUpperInvariant();
+                    _wheel.IdleDescription = "Armed. Release here to keep this cockpit shell.";
+                }
                 _wheel.SwapGroup = null;
                 _wheel.SwapHint = string.Empty;
             }
@@ -71,6 +78,7 @@ namespace VoxelEngine.UI
             }
             else
             {
+                _captionKind = VariantKind.None;
                 _wheel.SwapGroup = null;
                 _wheel.SwapHint = string.Empty;
             }
@@ -79,18 +87,35 @@ namespace VoxelEngine.UI
 
             if (context && !RadialWheelController.AnyOpen && !UIState.IsBlocking)
             {
-                string label = _variantKind == VariantKind.Cockpit
-                    ? "COCKPIT SHELL"
-                    : _windowMode == WindowWheelMode.Shape ? "WINDOW SHAPE" : "WINDOW GLASS";
-                string patternTail = $"   ·   [{GameSettings.GetKey(InputAction.PlacementWheel)}]  BUILD PATTERN  ·  "
-                    + VoxelEngine.Building.PlacementOptions.PatternName(VoxelEngine.Building.PlacementOptions.Pattern);
-                _wheel.ShowPrompt("[" + GameSettings.GetKey(InputAction.BuildWheel) + "]  " + label + patternTail);
+                string buildKey = GameSettings.GetKey(InputAction.BuildWheel);
+                string patternKey = GameSettings.GetKey(InputAction.PlacementWheel);
+                int selected = _variantKind == VariantKind.Cockpit ? CockpitShellBuilder.SelectedStyle
+                    : _windowMode == WindowWheelMode.Shape ? (int)GridWindowBlock.SelectedWindowShape
+                    : GridWindowBlock.SelectedPaneStyle;
+                int state = (((int)_variantKind * 397 ^ (int)_windowMode) * 397 ^ selected) * 397
+                    ^ (int)VoxelEngine.Building.PlacementOptions.Pattern;
+                if (PromptChanged(state, buildKey, patternKey))
+                {
+                    string label = _variantKind == VariantKind.Cockpit
+                        ? "COCKPIT SHELL"
+                        : _windowMode == WindowWheelMode.Shape ? "WINDOW SHAPE" : "WINDOW GLASS";
+                    CachePrompt("[" + buildKey + "]  " + label + "   ·   [" + patternKey
+                        + "]  BUILD PATTERN  ·  "
+                        + VoxelEngine.Building.PlacementOptions.PatternName(VoxelEngine.Building.PlacementOptions.Pattern));
+                }
+                ShowCachedPrompt();
             }
-            else _wheel.HidePrompt();
+            else HideCachedPrompt();
         }
 
         private void RefreshWindowCaptions()
         {
+            int selected = _windowMode == WindowWheelMode.Shape
+                ? (int)GridWindowBlock.SelectedWindowShape : GridWindowBlock.SelectedPaneStyle;
+            if (_captionKind == VariantKind.Window && _captionMode == _windowMode && _captionState == selected) return;
+            _captionKind = VariantKind.Window;
+            _captionMode = _windowMode;
+            _captionState = selected;
             if (_windowMode == WindowWheelMode.Shape)
             {
                 GridWindowShape shape = GridWindowBlock.SelectedWindowShape;

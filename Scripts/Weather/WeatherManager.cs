@@ -56,6 +56,7 @@ namespace VoxelEngine.Weather
         [Header("References")]
         [Tooltip("The player's camera transform (particles follow this). Auto-found if null.")]
         public Transform playerCamera;
+        private bool _followMainCamera;
 
         // Current state
         public WeatherState CurrentState { get; private set; } = WeatherState.Clear;
@@ -246,11 +247,8 @@ namespace VoxelEngine.Weather
 
         private void Start()
         {
-            if (playerCamera == null)
-            {
-                var cam = Camera.main;
-                if (cam != null) playerCamera = cam.transform;
-            }
+            _followMainCamera = playerCamera == null;
+            if (_followMainCamera) playerCamera = VoxelEngine.Player.PlayerStats.MainCameraTransform;
 
             // Create sub-systems (idempotent: reused if the setup step pre-added them for
             // inspector tuning, so we never stack duplicate particle/audio/lighting comps).
@@ -327,12 +325,9 @@ namespace VoxelEngine.Weather
             // explicit ApplyBody call) still gates weather correctly.
             ResolveActiveBody();
 
-            // Follow camera (re-resolve lazily in case it was not available at Start).
-            if (playerCamera == null)
-            {
-                var cam = Camera.main;
-                if (cam != null) playerCamera = cam.transform;
-            }
+            // Follow the cached main camera, reacquiring if an assigned camera is destroyed.
+            if (!_followMainCamera && playerCamera == null) _followMainCamera = true;
+            if (_followMainCamera) playerCamera = VoxelEngine.Player.PlayerStats.MainCameraTransform;
             if (playerCamera != null)
                 transform.position = playerCamera.position;
 

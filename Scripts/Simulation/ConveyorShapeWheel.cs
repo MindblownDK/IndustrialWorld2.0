@@ -27,7 +27,7 @@ namespace VoxelEngine.Simulation
         Vertical
     }
 
-    public sealed class ConveyorShapeWheel : MonoBehaviour
+    public sealed class ConveyorShapeWheel : RadialWheelBase
     {
         /// <summary>
         /// The choice is per speed tier and lives here rather than on the tool, so it
@@ -54,16 +54,9 @@ namespace VoxelEngine.Simulation
             "Vertical lift. Takes items straight up through a floor."
         };
 
-        private readonly RadialWheelController _wheel = new();
         private Inventory _inventory;
         private VisualElement _host;
         private ConveyorSpeed _activeTier;
-
-        // Prompt cache. The string is rebuilt when any input to it changes - mode,
-        // pattern, or a keybind - and not on every frame.
-        private string _prompt, _promptWheelKey, _promptPatternKey, _promptTail;
-        private ConveyorBuildMode _promptMode;
-        private bool _promptClimb;
 
         public static ConveyorBuildMode GetMode(ConveyorSpeed tier)
             => SelectedByTier[Mathf.Clamp((int)tier, 0, SelectedByTier.Length - 1)];
@@ -88,8 +81,8 @@ namespace VoxelEngine.Simulation
             if (_inventory == null) _inventory = FindAnyObjectByType<Inventory>();
         }
 
-        private void OnDisable() => _wheel.Dispose();
-        private void OnDestroy() => _wheel.Dispose();
+        private void OnDisable() => DisposeWheel();
+        private void OnDestroy() => DisposeWheel();
 
         private void Update()
         {
@@ -110,25 +103,17 @@ namespace VoxelEngine.Simulation
                                         && PlacementOptions.Pattern != PlacementPattern.Pillar;
                 string wheelKey = GameSettings.GetKey(InputAction.BuildWheel);
                 string patternKey = GameSettings.GetKey(InputAction.PlacementWheel);
-                string tail = VoxelEngine.UI.PlacementModeRing.PromptTail();
-
-                if (_prompt == null || mode != _promptMode || climbNeedsPillar != _promptClimb
-                    || wheelKey != _promptWheelKey || patternKey != _promptPatternKey
-                    || tail != _promptTail)
-                {
-                    _promptMode = mode;
-                    _promptClimb = climbNeedsPillar;
-                    _promptWheelKey = wheelKey;
-                    _promptPatternKey = patternKey;
-                    _promptTail = tail;
-                    _prompt = "[" + wheelKey + "]  CONVEYOR SHAPE  ·  " + mode.ToString().ToUpperInvariant()
-                              + (climbNeedsPillar ? "   (runs lay flat · PILLAR pattern to climb)" : string.Empty)
-                              + "   ·   [" + patternKey + "]  BUILD PATTERN  ·  " + tail;
-                }
-                _wheel.ShowPrompt(_prompt);
+                int patternState = ((int)PlacementOptions.Pattern * 397 ^ (int)PlacementOptions.Step) * 397
+                    ^ (int)PlacementOptions.Seat;
+                int state = (((int)mode * 397 ^ (climbNeedsPillar ? 1 : 0)) * 397) ^ patternState;
+                if (PromptChanged(state, wheelKey, patternKey))
+                    CachePrompt("[" + wheelKey + "]  CONVEYOR SHAPE  ·  " + mode.ToString().ToUpperInvariant()
+                        + (climbNeedsPillar ? "   (runs lay flat · PILLAR pattern to climb)" : string.Empty)
+                        + "   ·   [" + patternKey + "]  BUILD PATTERN  ·  "
+                        + VoxelEngine.UI.PlacementModeRing.PromptTail());
+                ShowCachedPrompt();
             }
-            else
-                _wheel.HidePrompt();
+            else HideCachedPrompt();
         }
 
         private VisualElement ResolveHost()

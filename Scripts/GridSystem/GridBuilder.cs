@@ -69,7 +69,7 @@ namespace VoxelEngine.GridSystem
         private GameObject _ledStretchGhost;
         private Material _ledStretchGhostMat;
 
-        private Vector3Int _rotSteps;
+        private Vector3Int _rotSteps { get => PlacementOptions.RotationSteps; set => PlacementOptions.SetRotationSteps(value); }
 
         private readonly List<Vector3Int> _gridPatternPlan = new(PlacementOptions.MaxCells);
         private readonly List<Vector3Int> _gridPatternDesiredPlan = new(PlacementOptions.MaxCells);
@@ -125,7 +125,7 @@ namespace VoxelEngine.GridSystem
 
         public static bool HoldingGridBlock { get; private set; }
         public static string HeldBlockName { get; private set; } = "";
-        public static Vector3Int RotationSteps { get; private set; }
+        public static Vector3Int RotationSteps => PlacementOptions.RotationSteps;
 
         /// <summary>What the local grid-block ghost shows right now - for the network mirror.</summary>
         public bool TryGetGhostState(out string itemId, out Vector3 position, out Quaternion rotation)
@@ -161,6 +161,9 @@ namespace VoxelEngine.GridSystem
         {
             PlacementOptions.Changed -= OnPlacementOptionsChanged;
             CancelGridPattern();
+            HideGhost();
+            HideLedStretchGhost();
+            HideGhostPortRing();
             if (Instance == this) Instance = null;
             HoldingGridBlock = false;
             HeldBlockName = string.Empty;
@@ -177,7 +180,7 @@ namespace VoxelEngine.GridSystem
 
         private void Update()
         {
-            if (VoxelEngine.UI.UIState.WorldToolsBlocked)
+            if (VoxelEngine.UI.UIState.WorldInputBlocked)
             {
                 CancelGridPattern();
                 HoldingGridBlock = false;
@@ -2915,10 +2918,9 @@ namespace VoxelEngine.GridSystem
             if (Mathf.Abs(scroll) < 0.01f) return;
             if (!ctrl && !shift) return;
             int dir = scroll > 0 ? 1 : -1;
-            if (ctrl && shift)      _rotSteps.z = (_rotSteps.z + dir + 4) % 4;
-            else if (ctrl)          _rotSteps.y = (_rotSteps.y + dir + 4) % 4;
-            else if (shift)         _rotSteps.x = (_rotSteps.x + dir + 4) % 4;
-            RotationSteps = _rotSteps;
+            if (ctrl && shift)      PlacementOptions.Rotate(2, dir);
+            else if (ctrl)          PlacementOptions.Rotate(1, dir);
+            else if (shift)         PlacementOptions.Rotate(0, dir);
         }
 
         private GridEntity FindNearbyGrid(Vector3 worldPoint, GridSize size, bool allowPatternAssist = false)

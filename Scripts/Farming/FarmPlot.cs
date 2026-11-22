@@ -28,7 +28,9 @@ namespace VoxelEngine.Farming
         public bool isDead;
 
         [Header("Settings")]
+        [Tooltip("Legacy serialized setting; sprinkler coverage uses each active Sprinkler radius.")]
         public float irrigationCheckRadius = 6f;
+        [Tooltip("Legacy serialized setting; all farm beds sample irrigation every two seconds.")]
         public float irrigationCheckInterval = 2f;
 
         [Header("Auto Farm Plot (18.3.0-dev)")]
@@ -239,7 +241,7 @@ namespace VoxelEngine.Farming
         {
             // Periodically check for water sources.
             _irrigCheckTimer += Time.deltaTime;
-            if (_irrigCheckTimer >= irrigationCheckInterval)
+            if (_irrigCheckTimer >= Sprinkler.IrrigationCheckInterval)
             {
                 _irrigCheckTimer = 0f;
                 CheckIrrigation();
@@ -453,23 +455,16 @@ namespace VoxelEngine.Farming
             if (waterCapacity > 0f && waterStored > 0.005f)
             {
                 if (plantedCrop != null)
-                    waterStored = Mathf.Max(0f, waterStored - litresPerSecond * Mathf.Max(1f, irrigationCheckInterval));
+                    waterStored = Mathf.Max(0f, waterStored - litresPerSecond * Sprinkler.IrrigationCheckInterval);
                 isIrrigated = true;
                 return;
             }
 
 
-            // Check for sprinklers in range.
-            var sprinklers = FindObjectsByType<Sprinkler>(FindObjectsInactive.Exclude);
-            foreach (var s in sprinklers)
+            if (Sprinkler.Irrigates(transform.position))
             {
-                if (s == null || !s.IsActive) continue;
-                if (Vector3.SqrMagnitude(s.transform.position - transform.position)
-                    <= s.radius * s.radius)
-                {
-                    isIrrigated = true;
-                    return;
-                }
+                isIrrigated = true;
+                return;
             }
 
             // Check for water in the fluid sim nearby.

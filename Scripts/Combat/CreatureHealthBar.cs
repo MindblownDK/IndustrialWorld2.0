@@ -86,7 +86,7 @@ namespace VoxelEngine.Combat
             _displayedFrac = Mathf.Lerp(_displayedFrac, frac, 1f - Mathf.Exp(-dt * 12f));
 
             // --- look-at + range gate ---
-            Camera cam = Camera.main;
+            Camera cam = VoxelEngine.Player.PlayerStats.MainCamera;
             if (cam == null) { _targetAlpha = 0f; }
             else
             {

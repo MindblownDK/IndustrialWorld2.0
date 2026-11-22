@@ -4,6 +4,7 @@
 // active hotbar slot AND what their crosshair is on.
 
 using UnityEngine;
+using System.Collections.Generic;
 using VoxelEngine.Building;
 using VoxelEngine.Building.Tiered;
 using VoxelEngine.Core;
@@ -38,6 +39,11 @@ namespace VoxelEngine.Player
 
         private float _nextHit;
         private ToolFeedback _feedback;
+        private Collider _targetCollider, _promptCollider;
+        private readonly List<Component> _targetComponents = new(32), _targetComponentsScratch = new(16);
+        private readonly Dictionary<System.Type, Component> _targetCache = new(32);
+        private string _promptKey, _drawbridgePromptAction;
+        private int _promptState;
 
         // Lazy-init wrench runtime — only created the first time the player swings a wrench.
         private WrenchInteraction _wrench;
@@ -165,17 +171,64 @@ namespace VoxelEngine.Player
             return float.IsNaN(value) || float.IsInfinity(value) ? 0f : Mathf.Max(0f, value);
         }
 
+        private void ResolveTarget(Collider collider)
+        {
+            if (_targetCollider == collider) return;
+            _targetCollider = collider;
+            _targetComponents.Clear();
+            _targetCache.Clear();
+            for (var t = collider != null ? collider.transform : null; t != null; t = t.parent)
+            {
+                _targetComponentsScratch.Clear();
+                t.GetComponents(_targetComponentsScratch);
+                _targetComponents.AddRange(_targetComponentsScratch);
+            }
+        }
+
+        private BridgeSpan GetAimedBridgeSpan()
+        {
+            var post = GetTarget<IndustrialWorld.Building.BridgeControlTarget>();
+            if (post != null && post.Span != null && post.Span.CanOpen) return post.Span;
+            var deck = GetTarget<AsphaltRoad>();
+            return deck != null ? deck.Span : null;
+        }
+
+        private T GetTarget<T>() where T : class
+        {
+            var type = typeof(T);
+            if (!_targetCache.TryGetValue(type, out var component))
+            {
+                component = null;
+                for (int i = 0; i < _targetComponents.Count; i++)
+                    if (_targetComponents[i] is T) { component = _targetComponents[i]; break; }
+                _targetCache.Add(type, component);
+            }
+            return component as T;
+        }
+
+        private bool PromptChanged(Collider target, string key, int state)
+        {
+            bool changed = _promptCollider != target || _promptState != state
+                || !string.Equals(_promptKey, key, System.StringComparison.Ordinal);
+            _promptCollider = target;
+            _promptKey = key;
+            _promptState = state;
+            return changed;
+        }
+
+        private void ShowPrompt(Collider target, string key, string action, int state = 0)
+        {
+            PromptChanged(target, key, state);
+            VoxelEngine.UI.InteractionHud.Show(key, action);
+        }
+
         private void Update()
         {
             // Shield blocking (14.37.0) resolves FIRST, before any early-out:
             // whatever stops the tool this frame must also lower the shield,
             // or a stale "blocking" would keep eating damage with a menu open.
             TickShieldBlock();
-            if (VoxelEngine.UI.UIState.WorldToolsBlocked) return;   // suppress mining/build while menus open
-            // While piloting a ship, the cockpit owns left-click (drill/weapon) — don't
-            // let the on-foot tool mine/break the world.
-            if (VoxelEngine.GridSystem.GridCockpit.AnyPilotSeatActive) return;
-            if (VoxelEngine.Combat.Artillery.ActiveArtilleryCockpit != null) return;   // artillery cockpit owns LMB
+            if (VoxelEngine.UI.UIState.WorldInputBlocked) return;
             IsGrinding = false; // reset each frame — HandleGrind sets it true when active
             SyncActiveWorld();
             if (inventory  == null) inventory  = GetComponentInParent<Inventory>();
@@ -214,6 +267,7 @@ namespace VoxelEngine.Player
                 && inventory.ActiveStack.item is BlockItem)
                 rayLength = Mathf.Max(reach, VoxelEngine.Building.BuildSystem.BuildReach);
             bool hasHit = TryRaycastIgnoringSelf(ray, out var hit, rayLength);
+            ResolveTarget(hasHit ? hit.collider : null);
 
             // ── ROAD PAVER — owns its per-frame tick ahead of every button early-out below,
             //    because between the two clicks NOTHING is held and the plan still has to redraw
@@ -232,11 +286,11 @@ namespace VoxelEngine.Player
             // ── INTERACTION HUD (Context Prompts) ──
             if (hasHit && !VoxelEngine.UI.UIState.IsBlocking)
             {
-                var cockpit = hit.collider.GetComponentInParent<VoxelEngine.GridSystem.GridCockpit>();
+                var cockpit = GetTarget<VoxelEngine.GridSystem.GridCockpit>();
                 if (cockpit != null && cockpit.Pilot == null)
                 {
                     string key = GameSettings.GetKey(InputAction.EnterCockpit);
-                    VoxelEngine.UI.InteractionHud.Show(key, "Enter Cockpit");
+                    ShowPrompt(hit.collider, key, "Enter Cockpit");
 
                     if (GameSettings.WasPressed(InputAction.EnterCockpit))
                     {
@@ -249,10 +303,10 @@ namespace VoxelEngine.Player
                 else
                 {
                     // Mountable creature (horse): look at it and press the cockpit key to ride.
-                    var horse = hit.collider.GetComponentInParent<VoxelEngine.Fauna.RideableAnimal>();
+                    var horse = GetTarget<VoxelEngine.Fauna.RideableAnimal>();
                     if (horse != null && horse.Rider == null)
                     {
-                        VoxelEngine.UI.InteractionHud.Show("H / RMB", "Mount Horse");
+                        ShowPrompt(hit.collider, "H / RMB", "Mount Horse");
                         if (GameSettings.WasPressed(InputAction.EnterCockpit))
                         {
                             var pc = GetComponentInParent<VoxelEngine.Player.PlayerController>();
@@ -263,19 +317,19 @@ namespace VoxelEngine.Player
                     {
                         // Defense pieces: look prompt + H opens the shared defense panel.
                         // Artillery also offers RMB cockpit entry (handled below).
-                        var defenseHit = hit.collider.GetComponentInParent<VoxelEngine.Combat.Damageable>();
+                        var defenseHit = GetTarget<VoxelEngine.Combat.Damageable>();
                         if (defenseHit != null &&
                             VoxelEngine.Combat.DefenseStatus.TryGetLookPrompt(defenseHit, out string defPrompt) &&
-                            VoxelEngine.Combat.Artillery.ActiveArtilleryCockpit == null)
+                            !VoxelEngine.UI.UIState.WorldInputBlocked)
                         {
                             bool isArtillery = defenseHit is VoxelEngine.Combat.Artillery ||
-                                               defenseHit.GetComponentInParent<VoxelEngine.Combat.Artillery>() != null;
+                                               GetTarget<VoxelEngine.Combat.Artillery>() != null;
                             string key = isArtillery ? "H" : "RMB";
-                            VoxelEngine.UI.InteractionHud.Show(key, defPrompt);
+                            ShowPrompt(hit.collider, key, defPrompt);
                             if (isArtillery && GameSettings.WasPressed(InputAction.EnterCockpit))
                             {
                                 var art = defenseHit as VoxelEngine.Combat.Artillery
-                                       ?? defenseHit.GetComponentInParent<VoxelEngine.Combat.Artillery>();
+                                       ?? GetTarget<VoxelEngine.Combat.Artillery>();
                                 if (art != null) VoxelEngine.UI.GameUIController.Instance?.OpenDefense(art);
                             }
                         }
@@ -288,15 +342,21 @@ namespace VoxelEngine.Player
                         // press, so the two paths can never double-handle one key.
                         else
                         {
-                            var aimedSpan = IndustrialWorld.Building.BridgeControlTarget.Resolve(hit.collider);
+                            var aimedSpan = GetAimedBridgeSpan();
                             if (aimedSpan != null && aimedSpan.CanOpen)
                             {
-                                VoxelEngine.UI.InteractionHud.Show(
-                                    GameSettings.GetKey(InputAction.Interact),
-                                    IsShiftHeld()
+                                string bridgeKey = GameSettings.GetKey(InputAction.Interact);
+                                bool shift = IsShiftHeld();
+                                int bridgeState = (shift ? 1 : 0) | (aimedSpan.AutomationEnabled ? 2 : 0)
+                                    | (aimedSpan.WantsOpen ? 4 : 0);
+                                string automationLabel = aimedSpan.AutomationLabel ?? string.Empty;
+                                bridgeState = unchecked(bridgeState * 397 ^ automationLabel.GetHashCode());
+                                if (PromptChanged(hit.collider, bridgeKey, bridgeState))
+                                    _drawbridgePromptAction = shift
                                         ? (aimedSpan.AutomationEnabled ? "Set Manual Control" : "Enable Automatic Control")
                                         : (aimedSpan.WantsOpen ? "Close Drawbridge" : "Open Drawbridge")
-                                          + " · " + aimedSpan.AutomationLabel + " · Shift: control mode");
+                                          + " · " + automationLabel + " · Shift: control mode";
+                                VoxelEngine.UI.InteractionHud.Show(bridgeKey, _drawbridgePromptAction);
                                 if (GameSettings.WasPressed(InputAction.Interact))
                                 {
                                     OperateDrawbridge(aimedSpan, null);
@@ -304,7 +364,7 @@ namespace VoxelEngine.Player
                             }
                             else
                             {
-                                VoxelEngine.UI.InteractionHud.Hide();
+                                _promptCollider = null; VoxelEngine.UI.InteractionHud.Hide();
                             }
                         }
                     }
@@ -312,7 +372,7 @@ namespace VoxelEngine.Player
             }
             else
             {
-                VoxelEngine.UI.InteractionHud.Hide();
+                _promptCollider = null; VoxelEngine.UI.InteractionHud.Hide();
             }
 
             if (!mineHeld && !buildHeld && !buildDown) return;
@@ -327,7 +387,7 @@ namespace VoxelEngine.Player
             // is not trying to build on that surface).
             if (buildDown && hasHit)
             {
-                var rmbHorse = hit.collider.GetComponentInParent<VoxelEngine.Fauna.RideableAnimal>();
+                var rmbHorse = GetTarget<VoxelEngine.Fauna.RideableAnimal>();
                 if (rmbHorse != null && rmbHorse.Rider == null)
                 {
                     var pc = GetComponentInParent<VoxelEngine.Player.PlayerController>();
@@ -339,44 +399,44 @@ namespace VoxelEngine.Player
             // RMB an artillery -> enter cockpit. RMB a turret / flamethrower -> open defense panel.
             if (buildDown && hasHit)
             {
-                var artRmb = hit.collider.GetComponentInParent<VoxelEngine.Combat.Artillery>();
-                if (artRmb != null && VoxelEngine.Combat.Artillery.ActiveArtilleryCockpit == null)
+                var artRmb = GetTarget<VoxelEngine.Combat.Artillery>();
+                if (artRmb != null && !VoxelEngine.UI.UIState.WorldInputBlocked)
                 {
                     var pcRmb = GetComponentInParent<VoxelEngine.Player.PlayerController>();
                     if (pcRmb != null) artRmb.EnterCockpit(pcRmb);
                     return;
                 }
-                var flameRmb = hit.collider.GetComponentInParent<VoxelEngine.Combat.FlamethrowerTurret>();
+                var flameRmb = GetTarget<VoxelEngine.Combat.FlamethrowerTurret>();
                 if (flameRmb != null)
                 {
                     VoxelEngine.UI.GameUIController.Instance?.OpenDefense(flameRmb);
                     return;
                 }
-                var mortarRmb = hit.collider.GetComponentInParent<VoxelEngine.Combat.MortarTurret>();
+                var mortarRmb = GetTarget<VoxelEngine.Combat.MortarTurret>();
                 if (mortarRmb != null)
                 {
                     VoxelEngine.UI.GameUIController.Instance?.OpenDefense(mortarRmb);
                     return;
                 }
-                var giantRmb = hit.collider.GetComponentInParent<VoxelEngine.Combat.GiantShellTurret>();
+                var giantRmb = GetTarget<VoxelEngine.Combat.GiantShellTurret>();
                 if (giantRmb != null)
                 {
                     VoxelEngine.UI.GameUIController.Instance?.OpenDefense(giantRmb);
                     return;
                 }
-                var aaRmb = hit.collider.GetComponentInParent<VoxelEngine.Combat.AntiAirTurret>();
+                var aaRmb = GetTarget<VoxelEngine.Combat.AntiAirTurret>();
                 if (aaRmb != null)
                 {
                     VoxelEngine.UI.GameUIController.Instance?.OpenDefense(aaRmb);
                     return;
                 }
-                var energyRmb = hit.collider.GetComponentInParent<VoxelEngine.Combat.EnergyRelicTurret>();
+                var energyRmb = GetTarget<VoxelEngine.Combat.EnergyRelicTurret>();
                 if (energyRmb != null)
                 {
                     VoxelEngine.UI.GameUIController.Instance?.OpenDefense(energyRmb);
                     return;
                 }
-                var turretRmb = hit.collider.GetComponentInParent<VoxelEngine.Combat.Turret>();
+                var turretRmb = GetTarget<VoxelEngine.Combat.Turret>();
                 if (turretRmb != null)
                 {
                     VoxelEngine.UI.GameUIController.Instance?.OpenDefense(turretRmb);
@@ -427,7 +487,7 @@ namespace VoxelEngine.Player
                                 _nextHit = Time.time + 0.2f;
                                 return;
                             }
-                            var host = hit.collider.GetComponentInParent<Component>();
+                            var host = GetTarget<Component>();
                             VoxelEngine.Building.BlockPaint.TryPaint(host, VoxelEngine.Building.PaintFinishId.None);
                         }
                         VoxelEngine.UI.BuildFeedbackHud.Show("Paint", "Cleared finish", null, Color.white);
@@ -449,7 +509,7 @@ namespace VoxelEngine.Player
                         return;
                     }
                     PaintToolItem.EnsureSelected();
-                    var host = hit.collider.GetComponentInParent<Component>();
+                    var host = GetTarget<Component>();
                     bool ok = VoxelEngine.Building.BlockPaint.TryPaint(host, PaintToolItem.SelectedFinish);
                     if (ok)
                     {
@@ -548,7 +608,7 @@ namespace VoxelEngine.Player
                 return;
 
             // ── Storage drawer direct interaction ─────────────────────
-            var drawer = hit.collider.GetComponentInParent<VoxelEngine.Storage.StorageDrawer>();
+            var drawer = GetTarget<VoxelEngine.Storage.StorageDrawer>();
             if (drawer != null && IsFrontHit(drawer.transform, hit))
             {
                 if (mineDown && Time.time >= _nextHit)
@@ -590,7 +650,7 @@ namespace VoxelEngine.Player
             }
 
             // ── Drawer controller direct insertion ───────────────────
-            var drawerController = hit.collider.GetComponentInParent<VoxelEngine.Storage.StorageDrawerController>();
+            var drawerController = GetTarget<VoxelEngine.Storage.StorageDrawerController>();
             if (drawerController != null && buildDown && Time.time >= _nextHit && IsFrontHit(drawerController.transform, hit))
             {
                 bool shiftHeld = IsShiftHeld();
@@ -632,19 +692,19 @@ namespace VoxelEngine.Player
                 VoxelEngine.Networking.PlayerCombat.LogSwingMiss(ray, meleeRange);
 
                 // 1) Tree?
-                var tree = hit.collider.GetComponentInParent<Tree>();
+                var tree = GetTarget<Tree>();
                 if (tree != null) { HitTree(tree); return; }
 
                 // 1b) Space asteroid? Rocks are VOXEL BODIES as of 11.27.0, not damageable
                 // props - carve them like terrain instead of dealing damage to them.
-                var asteroidBody = hit.collider.GetComponentInParent<VoxelEngine.Cosmos.AsteroidVoxelBody>();
+                var asteroidBody = GetTarget<VoxelEngine.Cosmos.AsteroidVoxelBody>();
                 if (asteroidBody != null)
                 {
                     MineAsteroid(asteroidBody, ray, hit);
                     return;
                 }
 
-                var ruinedPump = hit.collider.GetComponentInParent<VoxelEngine.Generation.BrokenJackPump>();
+                var ruinedPump = GetTarget<VoxelEngine.Generation.BrokenJackPump>();
                 if (ruinedPump != null)
                 {
                     int dmg = (int)handStrength;
@@ -688,7 +748,7 @@ namespace VoxelEngine.Player
                 }
 
                 // Wild crop?
-                var wildCrop = hit.collider.GetComponentInParent<VoxelEngine.Farming.WildCrop>();
+                var wildCrop = GetTarget<VoxelEngine.Farming.WildCrop>();
                 if (wildCrop != null)
                 {
                     int dmg = (int)handStrength;
@@ -701,11 +761,11 @@ namespace VoxelEngine.Player
                 }
 
                 // 2a) Placed TIERED block?
-                var tiered = hit.collider.GetComponentInParent<PlacedTieredBlock>();
+                var tiered = GetTarget<PlacedTieredBlock>();
                 if (tiered != null) { HitTieredBlock(tiered, hit); return; }
 
                 // 2b) Placed legacy block?
-                var placed = hit.collider.GetComponentInParent<PlacedBlock>();
+                var placed = GetTarget<PlacedBlock>();
                 if (placed != null) { BreakPlaced(placed, hit); return; }
 
                 // 2c) A creature or any other damageable (14.35.0)? Any held
@@ -713,7 +773,7 @@ namespace VoxelEngine.Player
                 // numbers. Checked AFTER trees, grid blocks and placed blocks so
                 // every working tool keeps doing its job first, and gated on
                 // melee reach so a distant animal never eats a mining swing.
-                var meleeTarget = hit.collider.GetComponentInParent<VoxelEngine.Combat.IDamageable>();
+                var meleeTarget = GetTarget<VoxelEngine.Combat.IDamageable>();
                 if (meleeTarget != null && meleeTarget.IsAlive)
                 {
                     if (hit.distance <= meleeRange)
@@ -729,7 +789,7 @@ namespace VoxelEngine.Player
                 }
 
                 // 2d) Non-tree, non-crop biome scatter prop (bushes, shrubs, small rocks, reeds, etc.)?
-                var scatterProp = hit.collider.GetComponentInParent<VoxelEngine.Scattering.ScatterHarvestTracker>();
+                var scatterProp = GetTarget<VoxelEngine.Scattering.ScatterHarvestTracker>();
                 if (scatterProp != null && !scatterProp.isTree)
                 {
                     int dmg = Mathf.Max(10, (int)handStrength);
@@ -773,7 +833,7 @@ namespace VoxelEngine.Player
                     {
                         // (a) Jack pump — fills the canister from the machine's own crude
                         //     tank (11.0.0-dev: the well holds liquid, not barrels).
-                        var canJack = hit.collider.GetComponentInParent<VoxelEngine.Crafting.Pumpjack>();
+                        var canJack = GetTarget<VoxelEngine.Crafting.Pumpjack>();
                         if (canJack != null)
                         {
                             if (canJack.TryFillCanister(stackRmb))
@@ -789,7 +849,7 @@ namespace VoxelEngine.Player
                         }
 
                         // (b) World water pump — pour one click into its internal buffer.
-                        var canPump = hit.collider.GetComponentInParent<VoxelEngine.Fluids.WaterPump>();
+                        var canPump = GetTarget<VoxelEngine.Fluids.WaterPump>();
                         if (canPump != null)
                         {
                             var pumpCarried = VoxelEngine.Items.LiquidCanister.CarriedLiquid(stackRmb);
@@ -808,7 +868,7 @@ namespace VoxelEngine.Player
                         }
 
                         // (c) Marine water pump (ships) — water only.
-                        var canMarine = hit.collider.GetComponentInParent<VoxelEngine.Maritime.GridMarineWaterPump>();
+                        var canMarine = GetTarget<VoxelEngine.Maritime.GridMarineWaterPump>();
                         if (canMarine != null)
                         {
                             if (canMarine.TryPourCanister(stackRmb))
@@ -823,7 +883,7 @@ namespace VoxelEngine.Player
 
                         // (d) Grid liquid tank — pour one click in; an EMPTY canister draws
                         //     one click of the tank's liquid instead.
-                        var canTank = hit.collider.GetComponentInParent<VoxelEngine.GridSystem.GridLiquidTank>();
+                        var canTank = GetTarget<VoxelEngine.GridSystem.GridLiquidTank>();
                         if (canTank != null)
                         {
                             if (VoxelEngine.Items.LiquidCanister.CarriedLiquid(stackRmb) != null)
@@ -940,8 +1000,8 @@ namespace VoxelEngine.Player
                 var stackCodeLock = inventory.ActiveStack;
                 if (!stackCodeLock.IsEmpty && stackCodeLock.item is VoxelEngine.Items.CodeLockItem)
                 {
-                    var lockDoor = hit.collider.GetComponentInParent<VoxelEngine.Building.Tiered.TieredDoor>();
-                    var lockHatch = hit.collider.GetComponentInParent<VoxelEngine.Building.Tiered.TieredHatch>();
+                    var lockDoor = GetTarget<VoxelEngine.Building.Tiered.TieredDoor>();
+                    var lockHatch = GetTarget<VoxelEngine.Building.Tiered.TieredHatch>();
                     GameObject lockHost = lockDoor != null ? lockDoor.gameObject
                         : lockHatch != null ? lockHatch.gameObject : null;
                     if (lockHost == null)
@@ -1007,7 +1067,7 @@ namespace VoxelEngine.Player
                 // Planting box: plant, harvest, clear a lost crop, fertilize or water.
                 // One block can hold nine crops, so the cell under the crosshair decides
                 // which one the player is talking to.
-                var plantBox = hit.collider.GetComponentInParent<VoxelEngine.Farming.PlantBox>();
+                var plantBox = GetTarget<VoxelEngine.Farming.PlantBox>();
                 if (plantBox != null)
                 {
                     var heldBoxItem = inventory.ActiveStack;
@@ -1102,7 +1162,7 @@ namespace VoxelEngine.Player
                 }
 
                 // Sprinkler: fill it by hand from a canister, or report its state.
-                var sprinkler = hit.collider.GetComponentInParent<VoxelEngine.Farming.Sprinkler>();
+                var sprinkler = GetTarget<VoxelEngine.Farming.Sprinkler>();
                 if (sprinkler != null)
                 {
                     var heldCanister = inventory.ActiveStack;
@@ -1129,7 +1189,7 @@ namespace VoxelEngine.Player
                 }
 
                 // Farm plot: plant seed or harvest.
-                var farmPlot = hit.collider.GetComponentInParent<VoxelEngine.Farming.FarmPlot>();
+                var farmPlot = GetTarget<VoxelEngine.Farming.FarmPlot>();
                 if (farmPlot != null)
                 {
                     // A crop lost to drought has to be cleared before anything else grows here.
@@ -1185,7 +1245,7 @@ namespace VoxelEngine.Player
 
                 // Seed planter: the one-metre tray. Harvest, plant, fertilize, or inspect -
                 // the same four verbs as the sapling bed, in the order a player tries them.
-                var seedPlanter = hit.collider.GetComponentInParent<VoxelEngine.Farming.CropPlanter>();
+                var seedPlanter = GetTarget<VoxelEngine.Farming.CropPlanter>();
                 if (seedPlanter != null)
                 {
                     // A dead tray keeps its crop so the player can see what was lost; the
@@ -1253,7 +1313,7 @@ namespace VoxelEngine.Player
                 }
 
                 // Tree farm plot (3x3 arboricultural timber planter): harvest, plant sapling, fertilize, or inspect.
-                var treeFarmPlot = hit.collider.GetComponentInParent<VoxelEngine.Farming.TreeFarmPlot>();
+                var treeFarmPlot = GetTarget<VoxelEngine.Farming.TreeFarmPlot>();
                 if (treeFarmPlot != null)
                 {
                     if (treeFarmPlot.IsMature)
@@ -1312,14 +1372,14 @@ namespace VoxelEngine.Player
 
                 // Remember which block the local player is working with, so container
                 // sync treats this client's edits here as player-driven (14.10.0).
-                var interactedBlock = hit.collider.GetComponentInParent<VoxelEngine.Building.PlacedBlock>();
+                var interactedBlock = GetTarget<VoxelEngine.Building.PlacedBlock>();
                 if (interactedBlock != null)
                     VoxelEngine.Networking.ContainerSync.NotifyLocalInteraction(interactedBlock);
 
                 // Pickup dropped items from the world. In a client session the host
                 // validates the claim first (18.10.0-dev); offline and host sessions
                 // keep the immediate local path.
-                var droppedItem = hit.collider.GetComponentInParent<VoxelEngine.Items.DroppedItem>();
+                var droppedItem = GetTarget<VoxelEngine.Items.DroppedItem>();
                 if (droppedItem != null)
                 {
                     if (!VoxelEngine.Networking.DropSync.TryRequestPickup(droppedItem, inventory))
@@ -1329,13 +1389,13 @@ namespace VoxelEngine.Player
 
                 // Code lock first: clicking the lock itself (or right beside it)
                 // opens the keypad or the owner menu, never the door behind it.
-                var codeLockHit = hit.collider.GetComponentInParent<VoxelEngine.Building.Tiered.CodeLock>();
+                var codeLockHit = GetTarget<VoxelEngine.Building.Tiered.CodeLock>();
                 if (codeLockHit == null)
                 {
-                    var lockCarrier = hit.collider.GetComponentInParent<VoxelEngine.Building.Tiered.TieredDoor>() != null
-                        ? hit.collider.GetComponentInParent<VoxelEngine.Building.Tiered.TieredDoor>().GetComponentInChildren<VoxelEngine.Building.Tiered.CodeLock>()
-                        : hit.collider.GetComponentInParent<VoxelEngine.Building.Tiered.TieredHatch>() != null
-                            ? hit.collider.GetComponentInParent<VoxelEngine.Building.Tiered.TieredHatch>().GetComponentInChildren<VoxelEngine.Building.Tiered.CodeLock>()
+                    var lockCarrier = GetTarget<VoxelEngine.Building.Tiered.TieredDoor>() != null
+                        ? GetTarget<VoxelEngine.Building.Tiered.TieredDoor>().GetComponentInChildren<VoxelEngine.Building.Tiered.CodeLock>()
+                        : GetTarget<VoxelEngine.Building.Tiered.TieredHatch>() != null
+                            ? GetTarget<VoxelEngine.Building.Tiered.TieredHatch>().GetComponentInChildren<VoxelEngine.Building.Tiered.CodeLock>()
                             : null;
                     if (lockCarrier != null
                         && (hit.point - lockCarrier.transform.position).sqrMagnitude < 0.6f * 0.6f)
@@ -1351,7 +1411,7 @@ namespace VoxelEngine.Player
                     return;
                 }
 
-                var tieredDoor = hit.collider.GetComponentInParent<VoxelEngine.Building.Tiered.TieredDoor>();
+                var tieredDoor = GetTarget<VoxelEngine.Building.Tiered.TieredDoor>();
                 if (tieredDoor != null)
                 {
                     if (DeniedByCodeLock(tieredDoor.gameObject,
@@ -1364,7 +1424,7 @@ namespace VoxelEngine.Player
                 // rolled out of reach. Clicking either jamb or the header of a
                 // Wall Frame or a gate frame toggles the nearest fitted
                 // overhead door or double gate at the same opening.
-                var tieredPiece = hit.collider.GetComponentInParent<VoxelEngine.Building.Tiered.PlacedTieredBlock>();
+                var tieredPiece = GetTarget<VoxelEngine.Building.Tiered.PlacedTieredBlock>();
                 bool isDoorFrame = tieredPiece != null && tieredPiece.definition != null
                     && (tieredPiece.definition.family == VoxelEngine.Building.Tiered.BuildFamily.WallFrame
                         || tieredPiece.definition.family == VoxelEngine.Building.Tiered.BuildFamily.GateFrame
@@ -1397,7 +1457,7 @@ namespace VoxelEngine.Player
 
                 // Floor hatches answer the same key as doors: the lid swings up and
                 // the ladder unrolls through the opening.
-                var tieredHatch = hit.collider.GetComponentInParent<VoxelEngine.Building.Tiered.TieredHatch>();
+                var tieredHatch = GetTarget<VoxelEngine.Building.Tiered.TieredHatch>();
                 if (tieredHatch != null)
                 {
                     if (DeniedByCodeLock(tieredHatch.gameObject,
@@ -1407,27 +1467,27 @@ namespace VoxelEngine.Player
                 }
 
                 // 1) Open container if looking at chest / furnace / crafting bench.
-                var ruinChest = hit.collider.GetComponentInParent<VoxelEngine.Exploration.RuinChest>();
+                var ruinChest = GetTarget<VoxelEngine.Exploration.RuinChest>();
                 if (ruinChest != null) { ruinChest.Open(); return; }
 
                 // Death loot bags (14.36.0): anyone may open one - the owner's
                 // advantage is the beacon, never a lock.
-                var lootBag = hit.collider.GetComponentInParent<VoxelEngine.Items.DeathLootBag>();
+                var lootBag = GetTarget<VoxelEngine.Items.DeathLootBag>();
                 if (lootBag != null) { UI.GameUIController.Instance?.OpenLootBag(lootBag); return; }
 
-                var chest = hit.collider.GetComponentInParent<Chest>();
+                var chest = GetTarget<Chest>();
                 if (chest != null) { UI.GameUIController.Instance?.OpenContainer(chest.container, chest); return; }
 
                 // Rail consoles. Checked before the chest fallthrough below cannot apply,
                 // and ordered train -> station -> switch because a train parked at a
                 // platform overlaps both and the train is what the player aimed at.
-                var cargoPad = hit.collider.GetComponentInParent<VoxelEngine.Transport.CargoLaunchPad>();
+                var cargoPad = GetTarget<VoxelEngine.Transport.CargoLaunchPad>();
                 if (cargoPad != null) { VoxelEngine.UI.CargoPadHud.Open(cargoPad); return; }
 
-                var pen = hit.collider.GetComponentInParent<VoxelEngine.Farming.LivestockPen>();
+                var pen = GetTarget<VoxelEngine.Farming.LivestockPen>();
                 if (pen != null) { VoxelEngine.UI.LivestockPenHud.Open(pen); return; }
 
-                var extractor = hit.collider.GetComponentInParent<VoxelEngine.Building.DeepCoreExtractor>();
+                var extractor = GetTarget<VoxelEngine.Building.DeepCoreExtractor>();
                 if (extractor != null)
                 {
                     extractor.EnsureContainers();
@@ -1435,31 +1495,31 @@ namespace VoxelEngine.Player
                     return;
                 }
 
-                var railStation = hit.collider.GetComponentInParent<VoxelEngine.Building.RailStation>();
+                var railStation = GetTarget<VoxelEngine.Building.RailStation>();
                 if (railStation != null) { UI.GameUIController.Instance?.OpenMachine(railStation); return; }
 
                 // Portal controller: name/code panel (12.39.0-dev).
-                var portalCtrl = hit.collider.GetComponentInParent<VoxelEngine.Building.PortalControllerBlock>();
+                var portalCtrl = GetTarget<VoxelEngine.Building.PortalControllerBlock>();
                 if (portalCtrl != null) { UI.GameUIController.Instance?.OpenMachine(portalCtrl); return; }
 
-                var waterTower = hit.collider.GetComponentInParent<VoxelEngine.Building.WaterTower>();
+                var waterTower = GetTarget<VoxelEngine.Building.WaterTower>();
                 if (waterTower != null) { UI.GameUIController.Instance?.OpenMachine(waterTower); return; }
 
                 // Radar beacon settings (14.30.0): name, range and sharing.
-                var radarBeacon = hit.collider.GetComponentInParent<VoxelEngine.GridSystem.StationaryRadarBeacon>();
+                var radarBeacon = GetTarget<VoxelEngine.GridSystem.StationaryRadarBeacon>();
                 if (radarBeacon != null) { UI.GameUIController.Instance?.OpenMachine(radarBeacon); return; }
 
-                var scheduleBlock = hit.collider.GetComponentInParent<VoxelEngine.GridSystem.GridTrainScheduleBlock>();
+                var scheduleBlock = GetTarget<VoxelEngine.GridSystem.GridTrainScheduleBlock>();
                 if (scheduleBlock != null) { UI.GameUIController.Instance?.OpenMachine(scheduleBlock); return; }
 
-                var engine = hit.collider.GetComponentInParent<VoxelEngine.GridSystem.GridSteamEngine>();
+                var engine = GetTarget<VoxelEngine.GridSystem.GridSteamEngine>();
                 if (engine != null) { UI.GameUIController.Instance?.OpenMachine(engine); return; }
 
-                var display = hit.collider.GetComponentInParent<VoxelEngine.Building.RailDisplayScreen>();
+                var display = GetTarget<VoxelEngine.Building.RailDisplayScreen>();
                 if (display != null) { UI.GameUIController.Instance?.OpenMachine(display); return; }
 
                 // Coupler: one press attaches or releases, which is what a coupler lever does.
-                var coupler = hit.collider.GetComponentInParent<VoxelEngine.GridSystem.GridRailCoupler>();
+                var coupler = GetTarget<VoxelEngine.GridSystem.GridRailCoupler>();
                 if (coupler != null)
                 {
                     bool wasCoupled = coupler.IsCoupled;
@@ -1484,11 +1544,11 @@ namespace VoxelEngine.Player
                 // Rail truck: the bogie console (12.2.0). Attach/detach moved INSIDE it,
                 // next to the auto-snap setting, so the state and the control for the
                 // state are on one screen instead of a toast and a hidden right-click.
-                var railTruck = hit.collider.GetComponentInParent<VoxelEngine.GridSystem.GridRailTruck>();
+                var railTruck = GetTarget<VoxelEngine.GridSystem.GridRailTruck>();
                 if (railTruck != null)
                 { UI.GameUIController.Instance?.OpenMachine(railTruck); return; }
 
-                var railSignal = hit.collider.GetComponentInParent<VoxelEngine.Building.RailSignal>();
+                var railSignal = GetTarget<VoxelEngine.Building.RailSignal>();
                 if (railSignal != null)
                 {
                     VoxelEngine.UI.BuildFeedbackHud.Show("Rail signal", railSignal.StatusLabel,
@@ -1496,12 +1556,12 @@ namespace VoxelEngine.Player
                     return;
                 }
 
-                var railTrack = hit.collider.GetComponentInParent<VoxelEngine.Building.RailTrack>();
+                var railTrack = GetTarget<VoxelEngine.Building.RailTrack>();
                 if (railTrack != null && railTrack.pieceKind == VoxelEngine.Building.RailPieceKind.Switch)
                 { UI.GameUIController.Instance?.OpenMachine(railTrack); return; }
 
                 // Piston Interaction: Right-click to toggle push/pull.
-                var piston = hit.collider.GetComponentInParent<VoxelEngine.GridSystem.GridPiston>();
+                var piston = GetTarget<VoxelEngine.GridSystem.GridPiston>();
                 if (piston != null)
                 {
                     piston.Toggle();
@@ -1509,7 +1569,7 @@ namespace VoxelEngine.Player
                 }
 
                 // Lighting Control: if hit object is a light, select it for the UI.
-                var lightCtrl = hit.collider.GetComponentInParent<VoxelEngine.Power.VoxelLightController>();
+                var lightCtrl = GetTarget<VoxelEngine.Power.VoxelLightController>();
                 if (lightCtrl != null)
                 {
                     VoxelEngine.UI.LightingManager.Instance?.SelectLight(lightCtrl);
@@ -1520,18 +1580,18 @@ namespace VoxelEngine.Player
                     && (inventory.ActiveStack.item is BlockItem || inventory.ActiveStack.item is VoxelEngine.GridSystem.GridBlockItem);
                 if (!holdingPlaceable)
                 {
-                    var cryobed = hit.collider.GetComponentInParent<VoxelEngine.Building.Cryobed>();
+                    var cryobed = GetTarget<VoxelEngine.Building.Cryobed>();
                     if (cryobed != null) { VoxelEngine.UI.CryobedConfigHud.Open(cryobed); return; }
-                    var gridCryobed = hit.collider.GetComponentInParent<VoxelEngine.GridSystem.GridCryobed>();
+                    var gridCryobed = GetTarget<VoxelEngine.GridSystem.GridCryobed>();
                     if (gridCryobed != null) { VoxelEngine.UI.CryobedConfigHud.Open(gridCryobed); return; }
                 }
-                var bed = hit.collider.GetComponentInParent<VoxelEngine.Building.Bed>();
+                var bed = GetTarget<VoxelEngine.Building.Bed>();
                 if (bed != null) { bed.ClaimAsSpawn(); return; }
 
-                var lab = hit.collider.GetComponentInParent<VoxelEngine.Research.ResearchLab>();
+                var lab = GetTarget<VoxelEngine.Research.ResearchLab>();
                 if (lab == null)
                 {
-                    var placedLabBlock = hit.collider.GetComponentInParent<PlacedBlock>();
+                    var placedLabBlock = GetTarget<PlacedBlock>();
                     if (placedLabBlock != null)
                         lab = placedLabBlock.GetComponentInChildren<VoxelEngine.Research.ResearchLab>(true);
                 }
@@ -1542,9 +1602,9 @@ namespace VoxelEngine.Player
                     return;
                 }
 
-                var coalGen = hit.collider.GetComponentInParent<VoxelEngine.Power.CoalGeneratorFuel>();
+                var coalGen = GetTarget<VoxelEngine.Power.CoalGeneratorFuel>();
                 if (coalGen != null) { UI.GameUIController.Instance?.OpenCoalGenerator(coalGen); return; }
-                var legacyCoalPower = hit.collider.GetComponentInParent<VoxelEngine.Power.PowerGenerator>();
+                var legacyCoalPower = GetTarget<VoxelEngine.Power.PowerGenerator>();
                 if (legacyCoalPower != null && legacyCoalPower.gameObject.name.ToLowerInvariant().Contains("coal"))
                 {
                     coalGen = legacyCoalPower.GetComponent<VoxelEngine.Power.CoalGeneratorFuel>();
@@ -1553,32 +1613,32 @@ namespace VoxelEngine.Player
                     return;
                 }
 
-                var quarry = hit.collider.GetComponentInParent<VoxelEngine.Transport.Quarry>();
+                var quarry = GetTarget<VoxelEngine.Transport.Quarry>();
                 if (quarry != null) { UI.GameUIController.Instance?.OpenQuarry(quarry); return; }
 
                 // A static refuel pad (9.36.0-dev) opens like any other world machine: the generic
                 // opener's switch owns its panel, so nothing here needs a bespoke path — and a right
                 // click stays free for building and mining on every other block.
-                var refuelPad = hit.collider.GetComponentInParent<VoxelEngine.Navigation.StaticRefuelPad>();
+                var refuelPad = GetTarget<VoxelEngine.Navigation.StaticRefuelPad>();
                 if (refuelPad != null) { UI.GameUIController.Instance?.OpenMachine(refuelPad); return; }
 
                 // Nuclear & Gas machines — generic opener.
-                var reactor = hit.collider.GetComponentInParent<VoxelEngine.Nuclear.ReactorCore>();
+                var reactor = GetTarget<VoxelEngine.Nuclear.ReactorCore>();
                 if (reactor != null) { UI.GameUIController.Instance?.OpenMachine(reactor); return; }
-                var turbine = hit.collider.GetComponentInParent<VoxelEngine.Nuclear.SteamTurbine>();
+                var turbine = GetTarget<VoxelEngine.Nuclear.SteamTurbine>();
                 if (turbine != null) { UI.GameUIController.Instance?.OpenMachine(turbine); return; }
-                var portReactor = hit.collider.GetComponentInParent<VoxelEngine.Nuclear.PortableReactor>();
+                var portReactor = GetTarget<VoxelEngine.Nuclear.PortableReactor>();
                 if (portReactor != null) { UI.GameUIController.Instance?.OpenMachine(portReactor); return; }
-                var uProcessor = hit.collider.GetComponentInParent<VoxelEngine.Nuclear.UraniumProcessor>();
+                var uProcessor = GetTarget<VoxelEngine.Nuclear.UraniumProcessor>();
                 if (uProcessor != null) { UI.GameUIController.Instance?.OpenMachine(uProcessor); return; }
-                var reprocessor = hit.collider.GetComponentInParent<VoxelEngine.Nuclear.WasteReprocessor>();
+                var reprocessor = GetTarget<VoxelEngine.Nuclear.WasteReprocessor>();
                 if (reprocessor != null) { UI.GameUIController.Instance?.OpenMachine(reprocessor); return; }
-                var electrolyser = hit.collider.GetComponentInParent<VoxelEngine.Gas.Electrolyser>();
+                var electrolyser = GetTarget<VoxelEngine.Gas.Electrolyser>();
                 if (electrolyser != null) { UI.GameUIController.Instance?.OpenMachine(electrolyser); return; }
-                var hydroEngine = hit.collider.GetComponentInParent<VoxelEngine.Gas.HydrogenEngine>();
+                var hydroEngine = GetTarget<VoxelEngine.Gas.HydrogenEngine>();
                 if (hydroEngine != null) { UI.GameUIController.Instance?.OpenMachine(hydroEngine); return; }
-                var gasTank = hit.collider.GetComponentInParent<VoxelEngine.Gas.GasTank>();
-                var gridGas = hit.collider.GetComponentInParent<VoxelEngine.GridSystem.GridGasTank>();
+                var gasTank = GetTarget<VoxelEngine.Gas.GasTank>();
+                var gridGas = GetTarget<VoxelEngine.GridSystem.GridGasTank>();
                 if (gasTank != null || gridGas != null)
                 {
                     // Holding a Portable Hydrogen Tank or a hydrogen jetpack →
@@ -1671,7 +1731,7 @@ namespace VoxelEngine.Player
                 // Grid Battery: direct field charging mirrors world batteries. Holding a
                 // rechargeable device consumes the interaction; Shift fills it as far as
                 // the grid's stored energy permits instead of opening the battery panel.
-                var gridBattery = hit.collider.GetComponentInParent<VoxelEngine.GridSystem.GridBattery>();
+                var gridBattery = GetTarget<VoxelEngine.GridSystem.GridBattery>();
                 var activePowerStack = inventory != null ? inventory.ActiveStack : null;
                 bool holdingRechargeable = activePowerStack != null && !activePowerStack.IsEmpty
                     && VoxelEngine.GridSystem.GridBattery.IsRechargeablePlayerItem(activePowerStack.item);
@@ -1719,7 +1779,7 @@ namespace VoxelEngine.Player
                 }
 
                 // Portable Battery / power jetpack — fill from world Battery block (PowerBattery).
-                var powerBattery = hit.collider.GetComponentInParent<VoxelEngine.Power.PowerBattery>();
+                var powerBattery = GetTarget<VoxelEngine.Power.PowerBattery>();
                 var activeBattery = inventory != null ? inventory.ActiveStack : null;
                 bool holdingBattery = activeBattery != null && !activeBattery.IsEmpty && VoxelEngine.Items.PortableBatteryItem.IsPortableBattery(activeBattery.item);
                 var heldPowerPack = activeBattery != null && !activeBattery.IsEmpty ? activeBattery.item as VoxelEngine.Items.JetpackItem : null;
@@ -1785,62 +1845,62 @@ namespace VoxelEngine.Player
                 }
                 if (powerBattery != null) { UI.GameUIController.Instance?.OpenMachine(powerBattery); return; }
 
-                var biofarm = hit.collider.GetComponentInParent<VoxelEngine.Building.Biofarm>();
+                var biofarm = GetTarget<VoxelEngine.Building.Biofarm>();
                 if (biofarm != null) { UI.GameUIController.Instance?.OpenMachine(biofarm); return; }
-                var liquidPump = hit.collider.GetComponentInParent<VoxelEngine.Fluids.WaterPump>();
+                var liquidPump = GetTarget<VoxelEngine.Fluids.WaterPump>();
                 if (liquidPump != null) { UI.GameUIController.Instance?.OpenMachine(liquidPump); return; }
 
                 // Wind turbines — right-click ANY part (tower, nacelle, blade…) to open
                 // the turbine dashboard (assembly checklist / output / condition).
-                var windTurbine = hit.collider.GetComponentInParent<VoxelEngine.Power.Wind.WindTurbineController>();
+                var windTurbine = GetTarget<VoxelEngine.Power.Wind.WindTurbineController>();
                 if (windTurbine == null)
                 {
-                    var windPart = hit.collider.GetComponentInParent<VoxelEngine.Power.Wind.WindTurbinePart>();
+                    var windPart = GetTarget<VoxelEngine.Power.Wind.WindTurbinePart>();
                     if (windPart != null) windTurbine = windPart.Controller;
                 }
                 if (windTurbine != null) { UI.GameUIController.Instance?.OpenMachine(windTurbine); return; }
 
                 // Factory machines.
-                var crusher = hit.collider.GetComponentInParent<VoxelEngine.Simulation.Crusher>();
+                var crusher = GetTarget<VoxelEngine.Simulation.Crusher>();
                 if (crusher != null) { UI.GameUIController.Instance?.OpenMachine(crusher); return; }
-                var oreWasher = hit.collider.GetComponentInParent<VoxelEngine.Simulation.OreWasher>();
+                var oreWasher = GetTarget<VoxelEngine.Simulation.OreWasher>();
                 if (oreWasher != null) { UI.GameUIController.Instance?.OpenMachine(oreWasher); return; }
-                var foundry = hit.collider.GetComponentInParent<VoxelEngine.Simulation.MetallurgicalFoundry>();
+                var foundry = GetTarget<VoxelEngine.Simulation.MetallurgicalFoundry>();
                 if (foundry != null) { UI.GameUIController.Instance?.OpenMachine(foundry); return; }
-                var assembler = hit.collider.GetComponentInParent<VoxelEngine.Simulation.Assembler>();
+                var assembler = GetTarget<VoxelEngine.Simulation.Assembler>();
                 if (assembler != null) { UI.GameUIController.Instance?.OpenMachine(assembler); return; }
-                var funnel = hit.collider.GetComponentInParent<VoxelEngine.Simulation.Funnel>();
+                var funnel = GetTarget<VoxelEngine.Simulation.Funnel>();
                 if (funnel != null) { UI.GameUIController.Instance?.OpenMachine(funnel); return; }
-                var receivingChute = hit.collider.GetComponentInParent<VoxelEngine.Simulation.ReceivingChute>();
+                var receivingChute = GetTarget<VoxelEngine.Simulation.ReceivingChute>();
                 if (receivingChute != null) { UI.GameUIController.Instance?.OpenMachine(receivingChute); return; }
-                var biomassPress = hit.collider.GetComponentInParent<VoxelEngine.Simulation.BiomassPress>();
+                var biomassPress = GetTarget<VoxelEngine.Simulation.BiomassPress>();
                 if (biomassPress != null) { UI.GameUIController.Instance?.OpenMachine(biomassPress); return; }
-                var autoTreeFarm = hit.collider.GetComponentInParent<VoxelEngine.Farming.AutoTreeFarm>();
+                var autoTreeFarm = GetTarget<VoxelEngine.Farming.AutoTreeFarm>();
                 if (autoTreeFarm != null) { UI.GameUIController.Instance?.OpenMachine(autoTreeFarm); return; }
-                var cropHarvester = hit.collider.GetComponentInParent<VoxelEngine.Farming.Harvester>();
+                var cropHarvester = GetTarget<VoxelEngine.Farming.Harvester>();
                 if (cropHarvester != null)
                 {
                     cropHarvester.EnsureOutputPublic();
                     UI.GameUIController.Instance?.OpenContainer(cropHarvester.Output);
                     return;
                 }
-                var splitter = hit.collider.GetComponentInParent<VoxelEngine.Simulation.ConveyorSplitter>();
+                var splitter = GetTarget<VoxelEngine.Simulation.ConveyorSplitter>();
                 if (splitter != null) { UI.GameUIController.Instance?.OpenMachine(splitter); return; }
 
                 // Industrial fluid processors and local pollution cleanup.
-                var carbonHarvester = hit.collider.GetComponentInParent<VoxelEngine.Environment.AtmosphericCarbonHarvester>();
+                var carbonHarvester = GetTarget<VoxelEngine.Environment.AtmosphericCarbonHarvester>();
                 if (carbonHarvester != null) { UI.GameUIController.Instance?.OpenMachine(carbonHarvester); return; }
-                var jackPump = hit.collider.GetComponentInParent<VoxelEngine.Crafting.Pumpjack>();
+                var jackPump = GetTarget<VoxelEngine.Crafting.Pumpjack>();
                 if (jackPump != null) { UI.GameUIController.Instance?.OpenMachine(jackPump); return; }
-                var oilRefinery = hit.collider.GetComponentInParent<VoxelEngine.Crafting.OilRefinery>();
+                var oilRefinery = GetTarget<VoxelEngine.Crafting.OilRefinery>();
                 if (oilRefinery != null) { UI.GameUIController.Instance?.OpenMachine(oilRefinery); return; }
-                var plant = hit.collider.GetComponentInParent<VoxelEngine.Crafting.DistillationPlant>();
+                var plant = GetTarget<VoxelEngine.Crafting.DistillationPlant>();
                 if (plant != null) { UI.GameUIController.Instance?.OpenMachine(plant); return; }
-                var chemPlant = hit.collider.GetComponentInParent<VoxelEngine.Industrial.StationaryChemicalPlant>();
+                var chemPlant = GetTarget<VoxelEngine.Industrial.StationaryChemicalPlant>();
                 if (chemPlant != null) { UI.GameUIController.Instance?.OpenMachine(chemPlant); return; }
-                var flareStack = hit.collider.GetComponentInParent<VoxelEngine.Industrial.FlareStack>();
+                var flareStack = GetTarget<VoxelEngine.Industrial.FlareStack>();
                 if (flareStack != null) { UI.GameUIController.Instance?.OpenMachine(flareStack); return; }
-                var cracker = hit.collider.GetComponentInParent<VoxelEngine.Crafting.CatalyticCracker>();
+                var cracker = GetTarget<VoxelEngine.Crafting.CatalyticCracker>();
                 if (cracker != null) { UI.GameUIController.Instance?.OpenMachine(cracker); return; }
 
                 // Grid (ship/vehicle) blocks that expose a UI panel. Cockpit is handled
@@ -1848,7 +1908,7 @@ namespace VoxelEngine.Player
                 // Holding a placeable block? Don't open the UI — let the GridBuilder
                 // place the block instead (so you can build on existing blocks).
                 bool holdingGridBlock = IsHoldingGridBlock();
-                var gridBlock = hit.collider.GetComponentInParent<VoxelEngine.GridSystem.GridBlock>();
+                var gridBlock = GetTarget<VoxelEngine.GridSystem.GridBlock>();
 
                 // Cockpit / control seats: right-click enters directly when not holding a grid block.
                 if (!holdingGridBlock && gridBlock is VoxelEngine.GridSystem.GridCockpit cockpit)
@@ -1967,58 +2027,58 @@ namespace VoxelEngine.Player
                 }
 
                 // Storage system.
-                var storageDrawerController = hit.collider.GetComponentInParent<VoxelEngine.Storage.StorageDrawerController>();
+                var storageDrawerController = GetTarget<VoxelEngine.Storage.StorageDrawerController>();
                 if (storageDrawerController != null && IsFrontHit(storageDrawerController.transform, hit)) { UI.GameUIController.Instance?.OpenMachine(storageDrawerController); return; }
-                var itemDisplay = hit.collider.GetComponentInParent<VoxelEngine.Storage.StorageItemDisplayBlock>();
+                var itemDisplay = GetTarget<VoxelEngine.Storage.StorageItemDisplayBlock>();
                 if (itemDisplay != null) { UI.GameUIController.Instance?.OpenMachine(itemDisplay); return; }
                 // Security Block (14.39.0): its own config panel opens for
                 // everyone (read-only for non-owners) - the GUARD checks below
                 // protect the data access points, not this panel.
-                var securityBlock = hit.collider.GetComponentInParent<VoxelEngine.Storage.SecurityBlock>();
+                var securityBlock = GetTarget<VoxelEngine.Storage.SecurityBlock>();
                 if (securityBlock != null) { VoxelEngine.UI.SecurityBlockHud.Open(securityBlock); return; }
 
-                var storageTerminal = hit.collider.GetComponentInParent<VoxelEngine.Storage.StorageTerminal>();
+                var storageTerminal = GetTarget<VoxelEngine.Storage.StorageTerminal>();
                 if (storageTerminal != null)
                 {
                     if (StorageAccessDenied(storageTerminal.ConnectedRack)) return;
                     UI.GameUIController.Instance?.OpenMachine(storageTerminal); return;
                 }
-                var serverRack = hit.collider.GetComponentInParent<VoxelEngine.Storage.ServerRack>();
+                var serverRack = GetTarget<VoxelEngine.Storage.ServerRack>();
                 if (serverRack != null)
                 {
                     if (StorageAccessDeniedFor(serverRack)) return;
                     UI.GameUIController.Instance?.OpenMachine(serverRack); return;
                 }
-                var patternTerm = hit.collider.GetComponentInParent<VoxelEngine.Storage.PatternTerminal>();
+                var patternTerm = GetTarget<VoxelEngine.Storage.PatternTerminal>();
                 if (patternTerm != null)
                 {
                     if (StorageAccessDenied(patternTerm.ConnectedRack)) return;
                     UI.GameUIController.Instance?.OpenMachine(patternTerm); return;
                 }
-                var craftTerm = hit.collider.GetComponentInParent<VoxelEngine.Storage.CraftingTerminal>();
+                var craftTerm = GetTarget<VoxelEngine.Storage.CraftingTerminal>();
                 if (craftTerm != null)
                 {
                     if (StorageAccessDenied(craftTerm.ConnectedRack)) return;
                     UI.GameUIController.Instance?.OpenMachine(craftTerm); return;
                 }
-                var exporter = hit.collider.GetComponentInParent<VoxelEngine.Storage.StorageExporter>();
+                var exporter = GetTarget<VoxelEngine.Storage.StorageExporter>();
                 if (exporter != null) { UI.GameUIController.Instance?.OpenMachine(exporter); return; }
-                var importer = hit.collider.GetComponentInParent<VoxelEngine.Storage.StorageImporter>();
+                var importer = GetTarget<VoxelEngine.Storage.StorageImporter>();
                 if (importer != null) { UI.GameUIController.Instance?.OpenMachine(importer); return; }
-                var diskManip = hit.collider.GetComponentInParent<VoxelEngine.Storage.DiskManipulator>();
+                var diskManip = GetTarget<VoxelEngine.Storage.DiskManipulator>();
                 if (diskManip != null) { UI.GameUIController.Instance?.OpenMachine(diskManip); return; }
-                var nasBlock = hit.collider.GetComponentInParent<VoxelEngine.Storage.NASBlock>();
+                var nasBlock = GetTarget<VoxelEngine.Storage.NASBlock>();
                 if (nasBlock != null)
                 {
                     // NAS shelves hold the disks - guarded via their network.
                     if (StorageAccessDeniedFor(nasBlock)) return;
                     UI.GameUIController.Instance?.OpenMachine(nasBlock); return;
                 }
-                var powerstation = hit.collider.GetComponentInParent<VoxelEngine.Storage.Powerstation>();
+                var powerstation = GetTarget<VoxelEngine.Storage.Powerstation>();
                 if (powerstation != null) { UI.GameUIController.Instance?.OpenMachine(powerstation); return; }
                 // External Storage bridge (14.41.0): exposes network items, so
                 // it honours the same Security Block gate as NAS and terminals.
-                var externalStorage = hit.collider.GetComponentInParent<VoxelEngine.Storage.ExternalStorageBlock>();
+                var externalStorage = GetTarget<VoxelEngine.Storage.ExternalStorageBlock>();
                 if (externalStorage != null)
                 {
                     if (StorageAccessDeniedFor(externalStorage)) return;
@@ -2026,39 +2086,39 @@ namespace VoxelEngine.Player
                 }
 
                 // Grand static Season Monitor observatory.
-                var staticSeasonMonitor = hit.collider.GetComponentInParent<VoxelEngine.Weather.StaticSeasonMonitor>();
+                var staticSeasonMonitor = GetTarget<VoxelEngine.Weather.StaticSeasonMonitor>();
                 if (staticSeasonMonitor != null) { UI.GameUIController.Instance?.OpenMachine(staticSeasonMonitor); return; }
 
                 // Drone Port: long-range logistics relay.
-                var dronePort = hit.collider.GetComponentInParent<VoxelEngine.Transport.DronePort>();
+                var dronePort = GetTarget<VoxelEngine.Transport.DronePort>();
                 if (dronePort != null) { UI.GameUIController.Instance?.OpenMachine(dronePort); return; }
 
-                var electric = hit.collider.GetComponentInParent<ElectricFurnace>();
+                var electric = GetTarget<ElectricFurnace>();
                 if (electric != null) { UI.GameUIController.Instance?.OpenElectricFurnace(electric); return; }
 
-                var vStation = hit.collider.GetComponentInParent<VoxelEngine.Simulation.IVoltageStation>();
+                var vStation = GetTarget<VoxelEngine.Simulation.IVoltageStation>();
                 if (vStation != null && vStation is MonoBehaviour mb)
                 {
                     UI.GameUIController.Instance?.OpenMachine(mb);
                     return;
                 }
 
-                var furnace = hit.collider.GetComponentInParent<Furnace>();
+                var furnace = GetTarget<Furnace>();
                 if (furnace != null) { UI.GameUIController.Instance?.OpenFurnace(furnace); return; }
 
                 // The anvil-style upgrade station has its own transactional UI and
                 // must be resolved before generic CraftingStation interaction.
-                var armorUpgradeStation = hit.collider.GetComponentInParent<VoxelEngine.Combat.ArmorUpgradeStation>();
+                var armorUpgradeStation = GetTarget<VoxelEngine.Combat.ArmorUpgradeStation>();
                 if (armorUpgradeStation != null)
                 {
                     UI.GameUIController.Instance?.OpenArmorUpgradeStation(armorUpgradeStation);
                     return;
                 }
 
-                var station = hit.collider.GetComponentInParent<CraftingStation>();
+                var station = GetTarget<CraftingStation>();
                 if (station == null)
                 {
-                    var placedStationBlock = hit.collider.GetComponentInParent<PlacedBlock>();
+                    var placedStationBlock = GetTarget<PlacedBlock>();
                     if (placedStationBlock != null)
                         station = placedStationBlock.GetComponentInChildren<CraftingStation>(true);
                 }
@@ -2077,7 +2137,7 @@ namespace VoxelEngine.Player
                 if (stack.IsEmpty || !(stack.item is BlockItem block)) return;
                 if (Time.time < _nextHit) return;
                 bool aimingUnifiedPipeAtGrid = IsUnifiedPipeItem(block)
-                    && hit.collider.GetComponentInParent<VoxelEngine.GridSystem.GridEntity>() != null;
+                    && GetTarget<VoxelEngine.GridSystem.GridEntity>() != null;
                 bool placed = BuildSystem.Instance != null && BuildSystem.Instance.TryPlace(block, hit, ray.direction);
                 if (placed)
                 {
@@ -3532,7 +3592,7 @@ namespace VoxelEngine.Player
             if (GameSettings.WasPressed(InputAction.Interact) && !_roadPaver.IsPlanning && hasHit
                 && hit.collider != null)
             {
-                var aimedSpan = IndustrialWorld.Building.BridgeControlTarget.Resolve(hit.collider);
+                var aimedSpan = GetAimedBridgeSpan();
                 if (aimedSpan != null && aimedSpan.CanOpen)
                 {
                     OperateDrawbridge(aimedSpan, block.icon);
@@ -3620,10 +3680,7 @@ namespace VoxelEngine.Player
         /// ShieldBlock so PlayerStats and PlayerAvatar read one truth.</summary>
         private void TickShieldBlock()
         {
-            bool canBlock = !VoxelEngine.UI.UIState.WorldToolsBlocked
-                && !VoxelEngine.GridSystem.GridCockpit.AnyPilotSeatActive
-                && VoxelEngine.Combat.Artillery.ActiveArtilleryCockpit == null
-                && inventory != null;
+            bool canBlock = !VoxelEngine.UI.UIState.WorldInputBlocked && inventory != null;
 
             if (!canBlock)
             {

@@ -389,4 +389,46 @@ namespace VoxelEngine.UI
 #endif
         }
     }
+
+    /// <summary>Shared component and prompt cache for the radial-wheel adapters.</summary>
+    public abstract class RadialWheelBase : MonoBehaviour
+    {
+        protected readonly RadialWheelController _wheel = new();
+        private bool _hasPrompt;
+        private int _promptState;
+        private string _promptKey, _promptKey2, _promptKey3, _prompt;
+
+        protected bool PromptChanged(int state, string key, string key2 = null, string key3 = null)
+        {
+            if (_hasPrompt && _promptState == state
+                && string.Equals(_promptKey, key, System.StringComparison.Ordinal)
+                && string.Equals(_promptKey2, key2, System.StringComparison.Ordinal)
+                && string.Equals(_promptKey3, key3, System.StringComparison.Ordinal)) return false;
+            _hasPrompt = true;
+            _promptState = state;
+            _promptKey = key;
+            _promptKey2 = key2;
+            _promptKey3 = key3;
+            return true;
+        }
+
+        protected void CachePrompt(string prompt) => _prompt = prompt;
+        protected void ShowCachedPrompt() { if (_hasPrompt) _wheel.ShowPrompt(_prompt); }
+
+        protected void HideCachedPrompt()
+        {
+            if (!_hasPrompt) return;
+            _hasPrompt = false;
+            _prompt = _promptKey = _promptKey2 = _promptKey3 = null;
+            _wheel.HidePrompt();
+        }
+
+        protected void DisposeWheel()
+        {
+            _hasPrompt = false;
+            _prompt = _promptKey = _promptKey2 = _promptKey3 = null;
+            _wheel.Dispose();
+        }
+    }
+
 }

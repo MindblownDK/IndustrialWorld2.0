@@ -27,7 +27,7 @@ using InputAction = VoxelEngine.Settings.InputAction;
 
 namespace VoxelEngine.Simulation
 {
-    public sealed class RoadSurfaceWheel : MonoBehaviour
+    public sealed class RoadSurfaceWheel : RadialWheelBase
     {
         private struct Segment
         {
@@ -57,7 +57,6 @@ namespace VoxelEngine.Simulation
         /// </summary>
         public static bool IsAnyOpen => _openCount > 0;
 
-        private readonly RadialWheelController _wheel = new();
         private Inventory _inventory;
         private VisualElement _host;
         private bool _countedOpen;
@@ -73,8 +72,8 @@ namespace VoxelEngine.Simulation
             _wheel.IdleIcon = MachineShapeIcons.Cancel;
         }
 
-        private void OnDisable() { ReleaseCount(); _wheel.Dispose(); }
-        private void OnDestroy() { ReleaseCount(); _wheel.Dispose(); }
+        private void OnDisable() { ReleaseCount(); DisposeWheel(); }
+        private void OnDestroy() { ReleaseCount(); DisposeWheel(); }
 
         private void Update()
         {
@@ -88,10 +87,14 @@ namespace VoxelEngine.Simulation
             else if (!_wheel.IsOpen && _countedOpen) ReleaseCount();
 
             if (holding && !_wheel.IsOpen && !UIState.IsBlocking)
-                _wheel.ShowPrompt($"[{GameSettings.GetKey(InputAction.BuildWheel)}]  ROAD SURFACE  ·  " +
-                                  TitleOf(RoadSurfaceSelection.Kind));
-            else
-                _wheel.HidePrompt();
+            {
+                string key = GameSettings.GetKey(InputAction.BuildWheel);
+                var kind = RoadSurfaceSelection.Kind;
+                if (PromptChanged((int)kind, key))
+                    CachePrompt("[" + key + "]  ROAD SURFACE  ·  " + TitleOf(kind));
+                ShowCachedPrompt();
+            }
+            else HideCachedPrompt();
         }
 
         private void ReleaseCount()

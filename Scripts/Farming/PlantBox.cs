@@ -73,9 +73,9 @@ namespace VoxelEngine.Farming
         public float waterStored = 40f;
         [Tooltip("Litres one planted cell drinks per second while it is growing.")]
         public float litresPerCellSecond = 0.02f;
-        [Tooltip("Radius in metres that a Sprinkler reaches this box from.")]
+        [Tooltip("Legacy serialized setting; sprinkler coverage uses each active Sprinkler radius.")]
         public float irrigationCheckRadius = 6f;
-        [Tooltip("Seconds between checks for a working sprinkler or for the air in the room.")]
+        [Tooltip("Legacy serialized setting; all farm beds sample irrigation every two seconds.")]
         public float environmentCheckInterval = 2f;
 
         [Header("Growth")]
@@ -377,7 +377,7 @@ namespace VoxelEngine.Farming
         private void Update()
         {
             _envTimer += Time.deltaTime;
-            if (_envTimer >= Mathf.Max(0.25f, environmentCheckInterval))
+            if (_envTimer >= Sprinkler.IrrigationCheckInterval)
             {
                 _envTimer = 0f;
                 sprinklerFeeding = SampleSprinkler();
@@ -686,15 +686,7 @@ namespace VoxelEngine.Farming
 
         private bool SampleSprinkler()
         {
-            var sprinklers = FindObjectsByType<Sprinkler>(FindObjectsInactive.Exclude);
-            float radiusSq = irrigationCheckRadius * irrigationCheckRadius;
-            for (int i = 0; i < sprinklers.Length; i++)
-            {
-                var s = sprinklers[i];
-                if (s == null || !s.IsActive) continue;
-                if (Vector3.SqrMagnitude(s.transform.position - transform.position) <= radiusSq) return true;
-            }
-            return false;
+            return Sprinkler.Irrigates(transform.position);
         }
 
         // ── Player actions ──────────────────────────────────────────────────

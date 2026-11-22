@@ -37,7 +37,7 @@ namespace VoxelEngine.Simulation
 
         private void Update()
         {
-            if (VoxelEngine.UI.UIState.WorldToolsBlocked)
+            if (VoxelEngine.UI.UIState.WorldInputBlocked)
             {
                 CancelConnection();
                 return;

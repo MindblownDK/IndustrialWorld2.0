@@ -69,7 +69,7 @@ namespace VoxelEngine.Building.Tiered
 
         private GameObject _ghost;
         private TieredBlockDefinition _ghostDef;
-        private float _ghostYaw;
+        private float GhostYaw => PlacementOptions.RotationSteps.y * 90f;
         private Material _matValid, _matInvalid;
         private Material _appliedGhostMaterial;
         private bool _ghostValid;
@@ -172,10 +172,16 @@ namespace VoxelEngine.Building.Tiered
 #endif
             bool hammerWheelOpen = buildWheelHeld || (HammerBuildWheel.Instance != null
                 && HammerBuildWheel.Instance.IsOpen);
-            if (!hammerWheelOpen)
+            var heldStack = inventory != null ? inventory.ActiveStack : default;
+            bool holdingHammerForRotation = !heldStack.IsEmpty
+                && ((heldStack.item is VoxelEngine.Items.ToolItem rotationTool
+                     && rotationTool.toolType == VoxelEngine.Items.ToolType.Other
+                     && heldStack.item.GetType().Name == "Hammer")
+                    || heldStack.item is BuildToken);
+            if (holdingHammerForRotation && !hammerWheelOpen)
             {
-                if (ctrl && Mathf.Abs(wheel) > 0.01f) _ghostYaw += Mathf.Sign(wheel) * yawStep;
-                if (GameSettings.WasPressed(InputAction.BuildRotate)) _ghostYaw += yawStep;
+                if (ctrl && Mathf.Abs(wheel) > 0.01f) PlacementOptions.Rotate(1, wheel > 0f ? 1 : -1);
+                if (GameSettings.WasPressed(InputAction.BuildRotate)) PlacementOptions.Rotate(1, 1);
             }
 
             UpdateGhost();
@@ -1284,7 +1290,7 @@ namespace VoxelEngine.Building.Tiered
                 // Preserve the host/socket basis exactly. Reconstructing from world
                 // Euler yaw introduced small rotational drift on spherical surfaces.
                 Vector3 socketUp = bestSocket.transform.up;
-                _ghostRot = Quaternion.AngleAxis(_ghostYaw, socketUp) * bestSocket.transform.rotation;
+                _ghostRot = Quaternion.AngleAxis(GhostYaw, socketUp) * bestSocket.transform.rotation;
                 _ghostValid = ValidateOverlap(_ghostPos, requestedFamily, socketHost);
                 return;
             }
@@ -1354,7 +1360,7 @@ namespace VoxelEngine.Building.Tiered
                 _ghostPos = raw;
             }
 
-            _ghostRot = GravityProvider.GetSurfaceRotation(_ghostPos, _ghostYaw);
+            _ghostRot = GravityProvider.GetSurfaceRotation(_ghostPos, GhostYaw);
             _ghostValid = ValidateOverlap(_ghostPos, requestedFamily);
         }
 
@@ -1395,7 +1401,7 @@ namespace VoxelEngine.Building.Tiered
                 position = host.transform.position + host.transform.up * height
                     + host.transform.right * (sideX * ConstructionModule * 0.5f)
                     + host.transform.forward * (sideZ * ConstructionModule * 0.5f);
-                rotation = Quaternion.AngleAxis(_ghostYaw, host.transform.up) * host.transform.rotation;
+                rotation = Quaternion.AngleAxis(GhostYaw, host.transform.up) * host.transform.rotation;
                 return true;
             }
 
@@ -1424,7 +1430,7 @@ namespace VoxelEngine.Building.Tiered
                     position = host.transform.position + host.transform.up * surface
                         + (edgeX ? host.transform.right : host.transform.forward) * (side * ConstructionModule * 0.5f);
                     float edgeYaw = edgeX ? 90f : 0f;
-                    rotation = Quaternion.AngleAxis(_ghostYaw + edgeYaw, host.transform.up) * host.transform.rotation;
+                    rotation = Quaternion.AngleAxis(GhostYaw + edgeYaw, host.transform.up) * host.transform.rotation;
                     return true;
                 }
             }
@@ -1441,7 +1447,7 @@ namespace VoxelEngine.Building.Tiered
                 // from the aimed side, so gutters land on walls and ridges point
                 // into the building. R still spins it a quarter turn at a time.
                 float baseYaw = BuildFamilyInfo.IsRoofPanel(incoming) ? (side > 0f ? 180f : 0f) : 0f;
-                rotation = Quaternion.AngleAxis(_ghostYaw + baseYaw, host.transform.up) * host.transform.rotation;
+                rotation = Quaternion.AngleAxis(GhostYaw + baseYaw, host.transform.up) * host.transform.rotation;
                 return true;
             }
 
@@ -1471,7 +1477,7 @@ namespace VoxelEngine.Building.Tiered
                     + host.transform.up * (underside ? -drop : surface)
                     + (edgeX ? host.transform.right : host.transform.forward) * (side * ConstructionModule * 0.5f);
                 float edgeYaw = edgeX ? side * 90f : (side < 0f ? 180f : 0f);
-                rotation = Quaternion.AngleAxis(_ghostYaw + edgeYaw, host.transform.up) * host.transform.rotation;
+                rotation = Quaternion.AngleAxis(GhostYaw + edgeYaw, host.transform.up) * host.transform.rotation;
                 return true;
             }
 
@@ -1510,7 +1516,7 @@ namespace VoxelEngine.Building.Tiered
                     float surface = hostFamily == BuildFamily.Foundation ? 1.125f : 0.42f;
                     position = anchor + host.transform.up * surface;
                 }
-                rotation = Quaternion.AngleAxis(_ghostYaw, host.transform.up) * host.transform.rotation;
+                rotation = Quaternion.AngleAxis(GhostYaw, host.transform.up) * host.transform.rotation;
                 return true;
             }
 
@@ -1537,7 +1543,7 @@ namespace VoxelEngine.Building.Tiered
                 position = host.transform.position + host.transform.up * vertical
                     + host.transform.forward * (side * ConstructionModule);
             }
-            rotation = Quaternion.AngleAxis(_ghostYaw, host.transform.up) * host.transform.rotation;
+            rotation = Quaternion.AngleAxis(GhostYaw, host.transform.up) * host.transform.rotation;
             return true;
         }
 
@@ -1583,7 +1589,7 @@ namespace VoxelEngine.Building.Tiered
             bool extendDown = normalDot < -0.45f
                 || (normalDot < 0.45f && hitHeight < hostHeight * 0.5f);
 
-            rotation = Quaternion.AngleAxis(_ghostYaw, up) * host.transform.rotation;
+            rotation = Quaternion.AngleAxis(GhostYaw, up) * host.transform.rotation;
             if (extendDown)
             {
                 // Hang the new stage from the host root. Meet the ground (or any
@@ -1742,7 +1748,7 @@ namespace VoxelEngine.Building.Tiered
 
             Vector3 up = host.transform.up.normalized;
             Vector3 localHit = host.transform.InverseTransformPoint(hit.point);
-            rotation = Quaternion.AngleAxis(_ghostYaw, up) * host.transform.rotation;
+            rotation = Quaternion.AngleAxis(GhostYaw, up) * host.transform.rotation;
 
             bool hostSloped = host.definition.family == BuildFamily.SlantedRoof
                 || host.definition.family == BuildFamily.SlantedTriangularRoof;
@@ -1780,7 +1786,7 @@ namespace VoxelEngine.Building.Tiered
             Vector3 localHit = host.transform.InverseTransformPoint(hit.point);
             bool chainUpward = localHit.z >= 0f || Vector3.Dot(hit.normal.normalized, up) > 0.45f;
 
-            rotation = Quaternion.AngleAxis(_ghostYaw, up) * host.transform.rotation;
+            rotation = Quaternion.AngleAxis(GhostYaw, up) * host.transform.rotation;
             Vector3 forward = rotation * Vector3.forward;
             Vector3 vertical = up * ConstructionStorey;
             position = host.transform.position + (chainUpward
@@ -1821,7 +1827,7 @@ namespace VoxelEngine.Building.Tiered
             Quaternion baseRotation = descending
                 ? Quaternion.AngleAxis(180f, up) * socket.transform.rotation
                 : socket.transform.rotation;
-            rotation = Quaternion.AngleAxis(_ghostYaw, up) * baseRotation;
+            rotation = Quaternion.AngleAxis(GhostYaw, up) * baseRotation;
 
             Vector3 stairForward = rotation * Vector3.forward;
             float halfRun = ConstructionModule * 0.5f;

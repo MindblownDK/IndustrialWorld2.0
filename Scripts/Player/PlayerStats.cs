@@ -21,6 +21,28 @@ namespace VoxelEngine.Player
     public class PlayerStats : MonoBehaviour
     {
         public static PlayerStats Instance { get; private set; }
+        private static int _cameraCacheFrame = -1;
+        private static Camera _mainCamera;
+        private static Transform _mainCameraTransform;
+        public static Transform MainCameraTransform { get { ResolveMainCamera(); return _mainCameraTransform; } }
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetCameraCache()
+        {
+            _cameraCacheFrame = -1;
+            _mainCamera = null;
+            _mainCameraTransform = null;
+        }
+
+        public static Camera MainCamera { get { ResolveMainCamera(); return _mainCamera; } }
+
+        private static void ResolveMainCamera()
+        {
+            if (_cameraCacheFrame == Time.frameCount) return;
+            _cameraCacheFrame = Time.frameCount;
+            _mainCamera = Camera.main;
+            _mainCameraTransform = _mainCamera != null ? _mainCamera.transform : null;
+        }
 
         /// <summary>Testing cheat: Settings toggle is source of truth; the controller
         /// mirrors it. All health drains (hits, DoT, vacuum, heat) honour this.</summary>

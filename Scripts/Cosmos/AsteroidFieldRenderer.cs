@@ -65,7 +65,7 @@ namespace VoxelEngine.Cosmos
         private void Update()
         {
             Vector3 viewerPos = GetViewerPosition();
-            Camera camera = Camera.main;
+            Camera camera = VoxelEngine.Player.PlayerStats.MainCamera;
             Vector3 forward = camera != null ? camera.transform.forward : Vector3.forward;
             bool cameraTurned = Vector3.Dot(forward, _lastBuildForward) < 0.90f;
             if (Vector3.Distance(viewerPos, _lastBuildPos) > rebuildThreshold || cameraTurned)
@@ -158,7 +158,7 @@ namespace VoxelEngine.Cosmos
         {
             var pc = FindAnyObjectByType<VoxelEngine.Player.PlayerController>();
             if (pc != null) return pc.transform.position;
-            var cam = Camera.main;
+            var cam = VoxelEngine.Player.PlayerStats.MainCamera;
             return cam != null ? cam.transform.position : transform.position;
         }
 

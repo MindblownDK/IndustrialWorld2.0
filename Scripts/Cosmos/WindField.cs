@@ -55,7 +55,8 @@ namespace VoxelEngine.Cosmos
         /// </summary>
         private Vector3 Sample(float t)
         {
-            Vector3 refPos = Camera.main != null ? Camera.main.transform.position : transform.position;
+            var cameraTransform = VoxelEngine.Player.PlayerStats.MainCameraTransform;
+            Vector3 refPos = cameraTransform != null ? cameraTransform.position : transform.position;
             Vector3 prevailing = VoxelEngine.Power.Wind.WindSystem.GetPrevailingWorldDirection(refPos, out Vector3 surfaceUp);
             float microSway = Mathf.Sin(t * 0.22f) * 2.5f;
             Vector3 baseDir = Quaternion.AngleAxis(microSway, surfaceUp) * prevailing;

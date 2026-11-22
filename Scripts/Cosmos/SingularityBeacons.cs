@@ -82,13 +82,10 @@ namespace VoxelEngine.Cosmos
             var origin = SpaceOrigin.Instance;
             if (registry == null || !registry.IsReady || origin == null) return;
 
-            if (_viewer == null)
-            {
-                _viewer = origin.viewer != null
-                    ? origin.viewer
-                    : (Camera.main != null ? Camera.main.transform : null);
-                if (_viewer == null) return;
-            }
+            _viewer = origin.viewer != null
+                ? origin.viewer
+                : VoxelEngine.Player.PlayerStats.MainCameraTransform;
+            if (_viewer == null) return;
 
             // Create beacons for any singularity without one (they never disappear once created).
             for (int i = 0; i < registry.Singularities.Count; i++)

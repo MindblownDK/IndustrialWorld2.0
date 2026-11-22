@@ -1,6 +1,6 @@
 # IndustrialCrusaders — Active Systems Map
 
-**Branch:** `Dev` · **Audit version:** `18.17.4-dev` · **Scope audited:** `Scripts/` — 1,004 files, 351,006 lines, 339 per-frame `Update`/`FixedUpdate`/`LateUpdate` bodies (13,947 lines of them).
+**Branch:** `Dev` · **Audit version:** `18.17.8-dev` · **Scope audited:** `Scripts/` — 1,004 files, 351,006 lines, 339 per-frame `Update`/`FixedUpdate`/`LateUpdate` bodies (13,947 lines of them).
 
 This file is the one-page answer to "what owns what". Keep it current: one row per system, the script that owns the state, and what it must not start doing. If a system is not in this table, it is either editor-only or it has been deleted — there is no third case.
 
@@ -14,25 +14,25 @@ This file is the one-page answer to "what owns what". Keep it current: one row p
 | **Session / authority** | `Networking/NetworkSession`, `Networking/NetworkBootstrap` | host vs client, all `*Broadcast` wire structs, replication | hold gameplay state that the host also holds |
 | **Player body** | `Player/PlayerController`, `Player/PlayerStats` | movement, camera, vitals, `PlayerStats.Instance` | be the place where a *tool* decides what a click means |
 | **Player tools** | `Player/PlayerInteractionTool` (LMB/RMB router), `Player/PickaxeTool`, `Building/RoadPaver`, `Items/RailLayerTool`, `GridSystem/GridBuilder` | what the crosshair does | re-resolve the same target more than once per aim change |
-| **Legacy block building** | `Building/BuildSystem` | voxel-block placement, ghosts, `PlacementOptions` patterns | duplicate `GridBuilder`'s pattern state |
-| **Tiered building** | `Building/Tiered/BuildSystemV2`, `Building/Tiered/*` | tiered pieces, upgrade path | duplicate `BuildSystem` ghost code |
-| **Grid (ship/vehicle) building** | `GridSystem/GridBuilder`, `GridSystem/GridGhostOrientation`, `UI/GridBuildWheel`, `UI/GridShapeWheel` | grid cell placement, rotation, LED stretch, precision attachments | scan the scene per frame |
+| **Legacy block building** | `Building/BuildSystem`, `Building/PlacementOptions` | voxel-block placement, shared rotation and pattern state | duplicate the shared placement state or leave a ghost active after tool changes |
+| **Tiered building** | `Building/Tiered/BuildSystemV2`, `Building/Tiered/*`, `Building/PlacementOptions` | tiered pieces, upgrade path, shared rotation and pattern state | duplicate placement state or leave a ghost active after tool changes |
+| **Grid (ship/vehicle) building** | `GridSystem/GridBuilder`, `GridSystem/GridGhostOrientation`, `Building/PlacementOptions`, `UI/GridBuildWheel`, `UI/GridShapeWheel` | grid cell placement, shared rotation and pattern state, LED stretch, precision attachments | scan the scene per frame; keep a private placement rotation |
 | **Grid entity / physics** | `GridSystem/GridEntity`, `GridSystem/UnifiedGridTopology`, `GridSystem/GridColliderMerger` | ship hull, mass, buoyancy input, colliders | put simulation rules in `FixedUpdate` |
 | **Grid blocks** | `GridSystem/GridBlock` (base) + 60 block scripts, `Simulation/GridLightBlock`, `GridSystem/GridContainmentVault` | per-block behaviour and visuals | write native renderer/light state every frame |
-| **Machine simulation** | `Simulation/SimulationTickManager` + `Simulation/IMachine` (7 implementers: `Crusher`, `OreWasher`, `Assembler`, `MetallurgicalFoundry`, `BiomassPress`, `ReceivingChute`, `Farming/AutoTreeFarm`) | the fixed tick all processing runs on | be bypassed by a new machine; register, never `Update` |
+| **Machine / transport simulation** | `Simulation/SimulationTickManager` + `Simulation/IMachine` (`Crusher`, `OreWasher`, `Assembler`, `MetallurgicalFoundry`, `BiomassPress`, `ReceivingChute`, `Farming/AutoTreeFarm`) + `ITransportTickable` (`ConveyorBelt`, `ConveyorChute`, `Funnel`) | fixed ticks for processing and transport | bypass the tick manager with per-frame transport logic |
 | **Recipes / processing** | `Simulation/MachineRecipe`, `Simulation/MachineDefinition`, `Crafting/ProcessingExecutor`, `Crafting/RecipeRegistry` | what a machine consumes and produces | be read per frame |
 | **Power** | `Power/PowerNetwork`, `Power/PowerNode`, `Power/PowerNetworkManager`, `Simulation/VoltageSystemConfig` + `VoltageStationBase` | watts, voltage tiers, bottlenecks | run on the render frame |
 | **Liquids / gas / pressure / heat** | `Fluids/FluidNetworkManager`, `Gas/GasNetwork`, `Pressure/GridPressureSystem` + `RoomAtmosphereService`, `Thermal/ThermalService` | fluid, gas, room and heat fields | each own a private tick clock |
 | **Voxel world** | `Cosmos/SphereWorld`, `GpuVoxel/GpuPlanetEngine`, `Core/Chunk`, `Meshing/*`, `Persistence/ChunkStorage` | chunk stream, meshing, colliders, save data | sweep every loaded chunk per frame |
 | **Water** | `WaterSim/*` (`FluidManager`, `ConservativeFluidSolver`, `WaterMeshBuilder`) | liquid simulation and water meshes | rebuild a mesh per frame |
-| **Farming** | `Farming/FarmPlot`, `PlantBox`, `CropPlanter`, `TreeFarmPlot`, `Sprinkler`, `GridFarmPlotBase` | crop growth, water, irrigation | search the scene for sprinklers per bed per check |
+| **Farming** | `Farming/FarmPlot`, `PlantBox`, `CropPlanter`, `TreeFarmPlot`, `Sprinkler`, `GridFarmPlotBase` | crop growth, water, irrigation | bypass `Sprinkler.Irrigates` / `Sprinkler.Active`, or give bed types conflicting sprinkler radii and sampling intervals |
 | **Fauna / hostiles** | `Fauna/PassiveAnimalSpawner`, `Combat/EnemySpawner`, `Combat/HostileSleepManager`, `Combat/EnemyRigAnimator` | spawn, cull, sleep, pose | run a full ecology sample per frame per spawner |
 | **Ecology / pollution** | `Environment/Pollution/PollutionService`, `PollutionEmitter`, `EcologyPressure` | the authoritative pollution field and its readings | be sampled by more than the systems that need it |
 | **Weather** | `Weather/WeatherManager`, `WeatherParticles`, `WeatherLighting`, `WeatherClimateProfile` | state machine, particles, sky | allocate a profile per frame |
 | **Item identity** | `Items/ItemDefinition`, `ItemContainer`, `Inventory`, `Persistence/WorldStatePersistence` (`FindItemById`), `Items/ItemPersistenceCatalog`, `Items/ItemIdAliases` | item ids, stacks, **the one id → asset table** | be re-derived by `Resources.FindObjectsOfTypeAll` |
 | **Storage / logistics** | `Storage/StorageNetwork`, `StorageUI`, `Transport/LogisticsNetwork`, `Transport/ItemPortRouting` | racks, disks, ports, drone dispatch | scan for peers per frame |
 | **Navigation** | `Navigation/GridRoutePlanner`, `RoadRoutePlanner`, `NavFlightAutopilot`, `RoadWheelAutopilot` | routes, autopilot, waymarks | raycast per frame per agent |
-| **UI shell** | `UI/GameUIController` (mount owner), `UI/UIState` (the block gate), `UI/UITheme`, `UI/RadialWheelController` | which panel is up, **who owns the mouse** | let two layers own the same key |
+| **UI shell** | `UI/GameUIController` (mount owner), `UI/UIState` (the per-frame world-input ownership snapshot), `UI/UITheme`, `UI/RadialWheelController` + `RadialWheelBase` | which panel is up, **who owns the mouse** and shared radial-wheel prompt state | let two layers own the same key; rebuild an unchanged radial prompt |
 | **HUD layers** | `UI/InteractionHud`, `BuildCostHud`, `VitalsHud`, `PingMarkerHud`, `TeamLocatorHud`, `CockpitAlertHud`, … | contextual prompts and markers | rebuild a string when nothing changed |
 | **Persistence** | `Persistence/WorldStatePersistence` (7,027 lines — the single save authority) | world, player, grid and machine saves | be a second place that resolves item ids |
 | **Editor / authoring** | `Editor/Core/VoxelEngineSetupWindow` (17,585 lines), `Editor/**` | every prefab, item, recipe and research node | run at runtime; `#if UNITY_EDITOR` only |
@@ -144,16 +144,16 @@ Ranked by (cost per frame) × (how often it is replicated).
 
 | # | Cause | Where | State |
 | :--- | :--- | :--- | :--- |
-| 1 | One 1,925-line `Update` per player, with ~150 `GetComponentInParent` walks and 40 string builds a frame | `Player/PlayerInteractionTool.cs:168` | **open** — see backlog |
+| 1 | One 1,925-line `Update` per player, with ~150 `GetComponentInParent` walks and 40 string builds a frame | `Player/PlayerInteractionTool.cs:168` | **fixed 18.17.5-dev** — target components cached per collider; prompts dirty-checked |
 | 2 | Per-frame scene searches: `FindObjectsByType` / `Resources.FindObjectsOfTypeAll` on timers that are far shorter than the data changes | `Storage/*`, `Farming/*`, `Simulation/GridLightBlock`, `Simulation/LEDStrip` | partly fixed (`DiskManipulator`) |
-| 3 | Every farm bed scanning the whole scene for `Sprinkler` on its own 2 s timer | `FarmPlot:463`, `CropPlanter:386`, `PlantBox:689`, `TreeFarmPlot:269` | **open** — needs a `Sprinkler.Active` registry |
+| 3 | Every farm bed scanning the whole scene for `Sprinkler` on its own 2 s timer | `FarmPlot:463`, `CropPlanter:386`, `PlantBox:689`, `TreeFarmPlot:269` | **fixed 18.17.6-dev** — beds iterate `Sprinkler.Active` |
 | 4 | Per-frame heap allocation in `Update` (`new List` + `ToArray`, interpolated status strings) | `GridContainmentVault:97`, `DiskManipulator`, `WeatherParticles` | **fixed** |
 | 5 | Native renderer/light state rewritten every frame on every placed block | `GridLightBlock.ApplyLightSettings`, `GridContainmentVault` (`renderer.material`) | **fixed** |
 | 6 | The tick manager itself searching the scene and repaying hitches as tick bursts | `Simulation/SimulationTickManager` | **fixed** |
 | 7 | Weather profile allocated per frame when a body has none authored | `Weather/WeatherClimateProfile.Default()` | **fixed** |
-| 8 | Conveyors, chutes and funnels still run their own `Update`, not `ITransportTickable` | `Simulation/ConveyorBelt`, `ConveyorChute`, `Funnel` | **open** |
-| 9 | `Camera.main` polled in `Update` (a tagged-object search) in 12 scripts | `Cosmos/*`, `Weather/WeatherManager`, `Power/Wind/WindSystem`, `Combat/CreatureHealthBar` | **open** — cache the transform |
-| 10 | Seven near-identical radial-wheel scripts each building a prompt string per frame | `UI/GridShapeWheel`, `PlacementWheel`, `EnergyPipeShapeWheel`, `DataPipeShapeWheel`, `GridBuildWheel`, `Simulation/ConveyorShapeWheel`, `RoadSurfaceWheel` | **1 of 7 fixed** (`ConveyorShapeWheel`); the other six still rebuild every frame |
+| 8 | Conveyors, chutes and funnels still run their own `Update`, not `ITransportTickable` | `Simulation/ConveyorBelt`, `ConveyorChute`, `Funnel` | **fixed 18.17.7-dev** — simulation logic is ticked centrally; item visuals interpolate between ticks |
+| 9 | `Camera.main` polled in `Update` (a tagged-object search) in 12 scripts | `Cosmos/*`, `Weather/WeatherManager`, `Power/Wind/WindSystem`, `Combat/CreatureHealthBar` | **fixed 18.17.6-dev** — shared once-per-frame camera/transform cache |
+| 10 | Seven near-identical radial-wheel scripts each building a prompt string per frame | `UI/GridShapeWheel`, `PlacementWheel`, `EnergyPipeShapeWheel`, `DataPipeShapeWheel`, `GridBuildWheel`, `Simulation/ConveyorShapeWheel`, `RoadSurfaceWheel` | **fixed 18.17.7-dev** — all derive from `RadialWheelBase`; prompts rebuild only when state or bindings change |
 
 ---
 
@@ -161,21 +161,21 @@ Ranked by (cost per frame) × (how often it is replicated).
 
 | # | Symptom | Cause |
 | :--- | :--- | :--- |
-| 1 | A click sometimes does nothing, or two things happen | three independent ownership gates are polled by every tool: `UIState.WorldToolsBlocked`, `GridCockpit.AnyPilotSeatActive`, `Artillery.ActiveArtilleryCockpit`. There is no single "input owner" |
+| 1 | A click sometimes does nothing, or two things happen | **fixed 18.17.5-dev** — `UIState.WorldInputBlocked` snapshots the UI, pilot-seat and artillery gates once per frame; world tools use that single state |
 | 2 | The same key means six things depending on what you look at | `InteractionHud` resolves cockpit → horse → damageable → drawbridge → turret in one nested `if/else` inside `PlayerInteractionTool.Update` |
-| 3 | Build ghosts can disagree with each other | `BuildSystem`, `BuildSystemV2` and `GridBuilder` each keep their own rotation, pattern and ghost state and each poll `BuildWheel` / `PlacementWheel` every frame |
+| 3 | Build ghosts can disagree with each other | **fixed 18.17.8-dev** — all builders read `PlacementOptions` rotation/pattern state; each hides its previews when its item/tool is no longer active, and disable paths clear ghost state |
 | 4 | Item ids resolve three ways | `Resources.LoadAll`, `Resources.FindObjectsOfTypeAll`, `ItemPersistenceCatalog` — one authority exists (`FindItemById`) and is now the one used by the fixed paths |
-| 5 | Farm irrigation answers disagree between beds | each bed type runs its own sampling radius and interval (`irrigationCheckInterval` vs `environmentCheckInterval`) |
+| 5 | Farm irrigation answers disagree between beds | **fixed 18.17.8-dev** — all four bed types sample the active sprinkler registry through `Sprinkler.Irrigates`, using each sprinkler's authored radius and the shared two-second interval |
 | 6 | The conveyor shape wheel accepts RAMP / VERTICAL and then places straight belts | a multi-cell gesture commits through `CommitPlacement(..., hasHitContext: false)` → `ResolveRunBeltShape`, which only honours the wheel when `PlacementOptions.Pattern == Pillar`. Deliberate (a diagonal belt inside a straight run leaves a gap), but the prompt used to keep saying RAMP. **Fixed 18.17.3-dev**: the prompt now says "runs lay flat · PILLAR pattern to climb" |
 
 ---
 
-## 5. Backlog this audit produced (not done)
+## 5. Backlog this audit produced
 
-1. `PlayerInteractionTool`: resolve the crosshair target once per **collider change**, not per frame; rebuild a prompt only when the target or the key changes.
-2. `Sprinkler.Active` static registry (`OnEnable`/`OnDisable`), then the four bed types iterate it instead of `FindObjectsByType<Sprinkler>`.
-3. Cache one `Camera.main` transform in `GameUIController`/`PlayerStats` and have the 12 `Camera.main` pollers read it.
-4. Migrate `ConveyorBelt`, `ConveyorChute`, `Funnel` to `ITransportTickable`; only then does the transport half of the tick manager stop being speculative.
-5. Collapse the seven radial wheels onto one base class (they already share `RadialWheelController`).
-6. One `InputOwnership` static (resolved once per frame in `PlayerController`) replacing the three gates every tool re-checks.
+1. ~~`PlayerInteractionTool`: resolve the crosshair target once per **collider change**, not per frame; rebuild a prompt only when the target or the key changes.~~ **Done 18.17.5-dev** — hierarchy components are cached on collider changes, and HUD labels/prompts update only on target, prompt state or key changes.
+2. ~~`Sprinkler.Active` static registry (`OnEnable`/`OnDisable`), then the four bed types iterate it instead of `FindObjectsByType<Sprinkler>`.~~ **Done 18.17.6-dev** — all four bed types iterate the active registry.
+3. ~~Cache one `Camera.main` transform in `GameUIController`/`PlayerStats` and have the 12 `Camera.main` pollers read it.~~ **Done 18.17.6-dev** — `PlayerStats` resolves and caches the main camera and transform once per frame; camera-dependent update paths use it.
+4. ~~Migrate `ConveyorBelt`, `ConveyorChute`, `Funnel` to `ITransportTickable`; only then does the transport half of the tick manager stop being speculative.~~ **Done 18.17.7-dev** — transport logic uses the fixed tick, with sub-tick visual interpolation retained for smooth item motion.
+5. ~~Collapse the seven radial wheels onto one base class (they already share `RadialWheelController`).~~ **Done 18.17.7-dev** — the seven wheel adapters share `RadialWheelBase` and the controller; prompt composition is state-dirty-checked.
+6. ~~One `InputOwnership` static (resolved once per frame in `PlayerController`) replacing the three gates every tool re-checks.~~ **Done 18.17.5-dev** — `UIState.WorldInputBlocked` is the per-frame snapshot used by world-input tools.
 7. ~~Delete the dead-code list in §2 once each file is confirmed unused in the editor.~~ **Done 18.17.4-dev** — 32 scripts removed, one type pair trimmed.

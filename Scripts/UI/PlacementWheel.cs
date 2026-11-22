@@ -22,9 +22,8 @@ using InputAction = VoxelEngine.Settings.InputAction;
 namespace VoxelEngine.UI
 {
     /// <summary>The placement-pattern ring (SINGLE, SPAN, PILLAR, DECK, WALL) on the dedicated PlacementWheel key (V by default).</summary>
-    public sealed class PlacementWheel : MonoBehaviour
+    public sealed class PlacementWheel : RadialWheelBase
     {
-        private readonly RadialWheelController _wheel = new();
         private PlacementModeRing _ring;
         private bool _hasRingMode;
         private bool _ringIncludeStep;
@@ -53,15 +52,15 @@ namespace VoxelEngine.UI
             if (_inventory == null) _inventory = FindAnyObjectByType<Inventory>();
         }
 
-        private void OnDisable() => _wheel.Dispose();
-        private void OnDestroy() => _wheel.Dispose();
+        private void OnDisable() => DisposeWheel();
+        private void OnDestroy() => DisposeWheel();
 
         private void Update()
         {
             if (_inventory == null)
             {
                 _inventory = FindAnyObjectByType<Inventory>();
-                if (_inventory == null) { _wheel.HidePrompt(); return; }
+                if (_inventory == null) { HideCachedPrompt(); return; }
             }
 
             bool holding = TryGetPlacementContext(out bool includeStep, out bool hasVariantWheelOnB);
@@ -72,17 +71,18 @@ namespace VoxelEngine.UI
 
             if (holding && !hasVariantWheelOnB && !RadialWheelController.AnyOpen && !UIState.IsBlocking)
             {
-                string prompt = includeStep
-                    ? "[" + GameSettings.GetKey(InputAction.PlacementWheel) + "]  BUILD PATTERN  ·  "
-                      + PlacementModeRing.PromptTail() + "   ·   " + PlacementModeRing.CtrlHint()
-                    : "[" + GameSettings.GetKey(InputAction.PlacementWheel) + "]  BUILD PATTERN  ·  "
-                      + PlacementOptions.PatternName(PlacementOptions.Pattern);
-                _wheel.ShowPrompt(prompt);
+                string key = GameSettings.GetKey(InputAction.PlacementWheel);
+                int state = (((int)PlacementOptions.Pattern * 397 ^ (int)PlacementOptions.Step) * 397
+                    ^ (int)PlacementOptions.Seat) * 397 ^ (includeStep ? 1 : 0);
+                if (PromptChanged(state, key))
+                    CachePrompt(includeStep
+                        ? "[" + key + "]  BUILD PATTERN  ·  " + PlacementModeRing.PromptTail()
+                          + "   ·   " + PlacementModeRing.CtrlHint()
+                        : "[" + key + "]  BUILD PATTERN  ·  "
+                          + PlacementOptions.PatternName(PlacementOptions.Pattern));
+                ShowCachedPrompt();
             }
-            else
-            {
-                _wheel.HidePrompt();
-            }
+            else HideCachedPrompt();
         }
 
         private void EnsureRing(bool includeStep)
