@@ -31,12 +31,15 @@ namespace VoxelEngine.UI
         private static Label _title;
         private static Label _detail;
         private static Inventory _repairInventory;   // 14.61.0 - welder cost readout
+        private static VoxelEngine.Player.PlayerInteractionTool _interactionTool;
         private static Label _status;
         private static VisualElement _healthRow;
         private static VisualElement _healthFill;
         private static Label _healthLabel;
         private static float _nextProbe;
-        private static string _lastSignature;
+        private static string _lastSignature, _lastInventorySignature;
+        private static ItemDefinition _lastInventoryDefinition;
+        private static int _lastInventoryCount, _lastInventoryDurability, _lastInventoryMaxDurability;
         private static ItemStack _hoveredItem;
         private static bool _visible;
 
@@ -70,6 +73,8 @@ namespace VoxelEngine.UI
             _healthFill = null;
             _healthLabel = null;
             _hoveredItem = null;
+            _lastInventorySignature = null;
+            _lastInventoryDefinition = null;
             _nextProbe = 0f;
 
             // 9.16.0 field round — a remount builds a FRESH card at opacity 0. If the
@@ -251,15 +256,7 @@ namespace VoxelEngine.UI
                 ShowInventoryItem(_hoveredItem);
                 return;
             }
-            if (UIState.IsBlocking)
-            {
-                Hide();
-                return;
-            }
-            // 14.60.0 - piloting hides the card: from the seat the crosshair only
-            // ever sweeps the ship's own hull, so the card cycled through deck
-            // blocks the whole flight. The cockpit HUD owns that screen time.
-            if (VoxelEngine.GridSystem.GridCockpit.AnyPilotSeatActive)
+            if (UIState.WorldInputBlocked)
             {
                 Hide();
                 return;
@@ -267,6 +264,14 @@ namespace VoxelEngine.UI
 
             if (Time.unscaledTime < _nextProbe) return;
             _nextProbe = Time.unscaledTime + ProbeInterval;
+
+            ResolveInteractionTool();
+            if (_interactionTool != null && _interactionTool.TryGetCachedTargetHit(out var cachedHit)
+                && TryResolve(cachedHit, out var cachedInfo))
+            {
+                Show(cachedInfo);
+                return;
+            }
 
             var camera = ResolveInspectionCamera();
             if (camera == null)
@@ -288,15 +293,27 @@ namespace VoxelEngine.UI
             Show(info);
         }
 
+        private static VoxelEngine.Player.PlayerInteractionTool ResolveInteractionTool()
+        {
+            if (_interactionTool != null && _interactionTool.isActiveAndEnabled
+                && _interactionTool.gameObject.activeInHierarchy) return _interactionTool;
+            _interactionTool = null;
+            var player = Object.FindAnyObjectByType<VoxelEngine.Player.PlayerController>();
+            if (player != null)
+                _interactionTool = player.GetComponentInChildren<VoxelEngine.Player.PlayerInteractionTool>(true);
+            return _interactionTool;
+        }
+
         private static Camera ResolveInspectionCamera()
         {
+            ResolveInteractionTool();
             var main = Camera.main;
             if (main != null && main.isActiveAndEnabled && main.gameObject.activeInHierarchy) return main;
 
             var player = Object.FindAnyObjectByType<VoxelEngine.Player.PlayerController>();
             if (player == null) return null;
 
-            var interaction = player.GetComponentInChildren<VoxelEngine.Player.PlayerInteractionTool>(true);
+            var interaction = _interactionTool;
             if (interaction != null && interaction.shootCamera != null
                 && interaction.shootCamera.isActiveAndEnabled
                 && interaction.shootCamera.gameObject.activeInHierarchy)
@@ -397,6 +414,13 @@ namespace VoxelEngine.UI
                     return true;
             }
             return false;
+        }
+
+        private static T CachedComponent<T>(Collider collider) where T : Component
+        {
+            if (_interactionTool != null && _interactionTool.CachedTargetCollider == collider)
+                return _interactionTool.GetCachedTarget<T>() as T;
+            return collider != null ? collider.GetComponentInParent<T>() : null;
         }
 
         private static bool TryResolve(RaycastHit hit, out TargetInfo info)
@@ -513,12 +537,79 @@ namespace VoxelEngine.UI
                 return true;
             }
 
-            var gridBlock = hit.collider.GetComponentInParent<GridBlock>();
+            var waterTank = CachedComponent<VoxelEngine.Fluids.WaterTank>(hit.collider);
+            if (waterTank != null)
+            {
+                info.title = $"{waterTank.liquidType.DisplayName()} Tank";
+                info.detail = "FLUID STORAGE";
+                info.status = $"{waterTank.StoredLitres:0.#}/{waterTank.capacityLitres:0.#} L";
+                return true;
+            }
+
+            var gasTank = CachedComponent<VoxelEngine.Gas.GasTank>(hit.collider);
+            if (gasTank != null)
+            {
+                info.title = $"{gasTank.EffectiveType} Tank";
+                info.detail = "GAS STORAGE";
+                info.status = $"{gasTank.storedAmount:0}/{gasTank.capacity:0} units";
+                return true;
+            }
+
+            var chest = CachedComponent<VoxelEngine.Building.Chest>(hit.collider);
+            if (chest != null && chest.container != null)
+            {
+                info.title = string.IsNullOrWhiteSpace(chest.displayName) ? "Chest" : chest.displayName;
+                info.detail = "STORAGE";
+                info.status = DescribeInventory(chest.container);
+                return true;
+            }
+
+            var drawer = CachedComponent<VoxelEngine.Storage.StorageDrawer>(hit.collider);
+            if (drawer != null)
+            {
+                info.title = drawer.GetComponent<PlacedBlock>()?.Item?.displayName ?? "Storage Drawer";
+                info.detail = "STORAGE";
+                info.status = drawer.storedItem != null
+                    ? $"{drawer.storedItem.displayName}: {drawer.storedCount:N0}/{drawer.Capacity:N0}"
+                    : "Empty";
+                return true;
+            }
+
+            bool usesTargetCache = _interactionTool != null
+                && _interactionTool.CachedTargetCollider == hit.collider;
+            var machine = usesTargetCache ? _interactionTool.GetCachedTarget<IMachine>() : null;
+            if (!usesTargetCache)
+            {
+                var machineComponents = hit.collider.GetComponentsInParent<MonoBehaviour>(true);
+                foreach (var behaviour in machineComponents)
+                    if (behaviour is IMachine candidate) { machine = candidate; break; }
+            }
+            if (machine != null)
+            {
+                info.title = machine.MachineName;
+                info.detail = "MACHINE";
+                info.status = machine.IsOnline
+                    ? $"{(machine.IsActive ? "Running" : "Idle")} · {machine.CurrentWattage:0} W"
+                    : "Offline · no power";
+                return true;
+            }
+
+            var powerNode = CachedComponent<PowerNode>(hit.collider);
+            if (powerNode != null && CachedComponent<GridBlock>(hit.collider) == null)
+            {
+                info.title = hit.collider.GetComponentInParent<PlacedBlock>()?.Item?.displayName ?? powerNode.GetType().Name;
+                info.detail = "POWER NETWORK";
+                info.status = DescribePowerNode(powerNode);
+                return true;
+            }
+
+            var gridBlock = CachedComponent<GridBlock>(hit.collider);
             if (gridBlock != null)
             {
                 info.title = string.IsNullOrWhiteSpace(gridBlock.blockName) ? gridBlock.name : gridBlock.blockName;
                 info.detail = "GRID BLOCK";
                 info.status = DescribePower(gridBlock.gameObject);
+                info.status = AppendGridSummary(gridBlock, info.status);
                 var gpf = gridBlock.GetComponent<BlockPaint>();
                 if (gpf != null && gpf.Finish != PaintFinishId.None)
                     info.status = string.IsNullOrEmpty(info.status)
@@ -639,20 +730,6 @@ namespace VoxelEngine.UI
                 return true;
             }
 
-            var behaviours = hit.collider.GetComponentsInParent<MonoBehaviour>(true);
-            foreach (var behaviour in behaviours)
-            {
-                if (behaviour is IMachine machine)
-                {
-                    info.title = machine.MachineName;
-                    info.detail = "MACHINE";
-                    info.status = machine.IsOnline
-                        ? $"{(machine.IsActive ? "Running" : "Idle")} · {machine.CurrentWattage:0} W"
-                        : "Offline · no power";
-                    return true;
-                }
-            }
-
             // Voxel asteroids are their own little worlds, so resolve them BEFORE the planet
             // voxel lookup and before the root-name fallback. Without this the label read
             // "SpaceAsteroidField" - the spawner the rocks are parented to - instead of the
@@ -764,22 +841,85 @@ namespace VoxelEngine.UI
             return true;
         }
 
+        private static string DescribeInventory(IItemContainer container)
+        {
+            if (container == null) return string.Empty;
+            var slots = container.Slots;
+            int occupied = 0, items = 0;
+            for (int i = 0; i < slots.Count; i++)
+            {
+                var stack = slots[i];
+                if (stack == null || stack.IsEmpty) continue;
+                occupied++;
+                items += stack.count;
+            }
+            return $"Inventory: {items:N0} items · {occupied}/{slots.Count} slots";
+        }
+
+        private static string AppendStatus(string status, string value)
+            => string.IsNullOrEmpty(status) ? value : $"{status} · {value}";
+
+        private static string DescribePowerNode(PowerNode node)
+        {
+            string status = node switch
+            {
+                PowerConsumer consumer => consumer.IsPowered
+                    ? $"Powered · {consumer.wattsPerSecond:0} W demand"
+                    : $"Unpowered · {consumer.wattsPerSecond:0} W demand",
+                PowerGenerator generator => generator.isOn
+                    ? $"Generating · {generator.wattsPerSecond:0} W"
+                    : "Generator offline",
+                _ => $"{node.Kind} · {node.neighbours.Count} links"
+            };
+            if (node.network != null && node.network.bottleneckWatts < float.MaxValue)
+                status = AppendStatus(status, $"Bottleneck {node.network.bottleneckWatts:0} W");
+            return status;
+        }
+
+        private static string AppendGridSummary(GridBlock block, string status)
+        {
+            if (block is GridBattery battery)
+                status = AppendStatus(status, $"Battery {battery.storedWh:0}/{battery.capacityWh:0} Wh · {battery.TransferState}");
+            if (block is GridLiquidTank liquid)
+                status = AppendStatus(status, $"{liquid.liquidType.DisplayName()} {liquid.stored:0.#}/{liquid.capacity:0.#} L");
+            if (block is GridGasTank gas)
+                status = AppendStatus(status, $"{gas.gasType} {gas.stored:0}/{gas.capacity:0} units");
+            if (block is IGridItemStore store && store.ItemStore != null)
+                status = AppendStatus(status, DescribeInventory(store.ItemStore));
+            var node = block.GetComponentInChildren<PowerNode>(true);
+            if (node != null && string.IsNullOrEmpty(status)) status = DescribePowerNode(node);
+            else if (node != null && node.network != null && node.network.bottleneckWatts < float.MaxValue)
+                status = AppendStatus(status, $"Bottleneck {node.network.bottleneckWatts:0} W");
+            return status;
+        }
+
         private static void ShowInventoryItem(ItemStack stack)
         {
             if (stack == null || stack.IsEmpty || stack.item == null) return;
-            string detail = string.IsNullOrWhiteSpace(stack.item.category)
+            var item = stack.item;
+            int maxDurability = item is ToolItem tool ? tool.maxDurability : 0;
+            if (ReferenceEquals(_lastInventoryDefinition, item) && _lastInventoryCount == stack.count
+                && _lastInventoryDurability == stack.durability && _lastInventoryMaxDurability == maxDurability
+                && ReferenceEquals(_lastSignature, _lastInventorySignature)) return;
+
+            string detail = string.IsNullOrWhiteSpace(item.category)
                 ? "INVENTORY ITEM"
-                : stack.item.category.ToUpperInvariant();
-            string status = $"Stack: {stack.count}/{Mathf.Max(1, ItemStack.MaxItemsPerStack(stack.item))} · Mass: {stack.item.massPerUnit * stack.count:0.##}";
-            if (stack.item is ToolItem tool && tool.maxDurability > 0)
-                status += $" · Durability: {Mathf.Max(0, stack.durability)}/{tool.maxDurability}";
+                : item.category.ToUpperInvariant();
+            string status = $"Stack: {stack.count}/{Mathf.Max(1, ItemStack.MaxItemsPerStack(item))} · Mass: {item.massPerUnit * stack.count:0.##}";
+            if (maxDurability > 0)
+                status += $" · Durability: {Mathf.Max(0, stack.durability)}/{maxDurability}";
             Show(new TargetInfo
             {
-                title = stack.item.displayName,
+                title = item.displayName,
                 detail = detail,
                 status = status,
                 showHealth = false
             });
+            _lastInventoryDefinition = item;
+            _lastInventoryCount = stack.count;
+            _lastInventoryDurability = stack.durability;
+            _lastInventoryMaxDurability = maxDurability;
+            _lastInventorySignature = _lastSignature;
         }
 
         private static void ApplyPlacedHealth(PlacedBlock placed, ref TargetInfo info)

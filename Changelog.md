@@ -1,9 +1,26 @@
 # IndustrialCrusaders — Changelog
 
 **Branch:** `Dev`  
-**Current Version:** `18.17.9-dev`
+**Current Version:** `18.18.0-dev`
 
 All release notes are maintained here so `Roadmap.md` remains focused on planned work and execution status.
+
+### [18.18.0-dev] Top-Left World Inspection Overlay
+
+**Type:** MINOR - cached crosshair inspection and compact machine, network, storage, and tank telemetry. No save, network, or chunk schema changes.
+
+**GitHub title:** `[18.18.0] Add cached top-left world inspection telemetry`
+
+#### Added
+
+- **The existing top-left inspection card now consumes the interaction tool's cached crosshair hit and typed target cache first.** Its longer inspection ray remains a fallback for targets beyond interaction reach; empty terrain, sky, and blocking UI continue to hide the card.
+- **Inspection summaries cover machines, power nodes and bottlenecks, grid batteries, grid cargo, storage drawers and chests, and world/grid fluid and gas tanks.** Readouts stay compact and focus on operating state, network constraint, stored amount, or occupied inventory.
+- **The existing inspection card remains non-interactive and uses the shared UI theme.** Content is sampled at the HUD's throttled probe interval and labels are rewritten only when their displayed signature changes; no per-frame HUD text work was added.
+- **`SYSTEMS.md` and `Roadmap.md` record the 18.18.0 completion.**
+
+#### Manual Unity steps
+
+- None. No prefab, asset, or `.meta` files were changed.
 
 ### [18.17.9-dev] Fix Conveyor Ghost Material and Shape Sync
 

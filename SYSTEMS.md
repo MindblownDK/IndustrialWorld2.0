@@ -1,6 +1,6 @@
 # IndustrialCrusaders — Active Systems Map
 
-**Branch:** `Dev` · **Audit version:** `18.17.9-dev` · **Scope audited:** `Scripts/` — 1,004 files, 351,006 lines, 339 per-frame `Update`/`FixedUpdate`/`LateUpdate` bodies (13,947 lines of them).
+**Branch:** `Dev` · **Audit version:** `18.18.0-dev` · **Scope audited:** `Scripts/` — 1,004 files, 351,006 lines, 339 per-frame `Update`/`FixedUpdate`/`LateUpdate` bodies (13,947 lines of them).
 
 This file is the one-page answer to "what owns what". Keep it current: one row per system, the script that owns the state, and what it must not start doing. If a system is not in this table, it is either editor-only or it has been deleted — there is no third case.
 
@@ -13,7 +13,7 @@ This file is the one-page answer to "what owns what". Keep it current: one row p
 | **Boot / world build** | `Cosmos/CosmosBootstrap`, `Cosmos/CosmicRegistry`, `Menu/WorldSession` | scene graph, body spawning, registry of bodies | allocate per frame; it is a builder |
 | **Session / authority** | `Networking/NetworkSession`, `Networking/NetworkBootstrap` | host vs client, all `*Broadcast` wire structs, replication | hold gameplay state that the host also holds |
 | **Player body** | `Player/PlayerController`, `Player/PlayerStats` | movement, camera, vitals, `PlayerStats.Instance` | be the place where a *tool* decides what a click means |
-| **Player tools** | `Player/PlayerInteractionTool` (LMB/RMB router), `Player/PickaxeTool`, `Building/RoadPaver`, `Items/RailLayerTool`, `GridSystem/GridBuilder` | what the crosshair does | re-resolve the same target more than once per aim change |
+| **Player tools** | `Player/PlayerInteractionTool` (LMB/RMB router and cached crosshair target), `Player/PickaxeTool`, `Building/RoadPaver`, `Items/RailLayerTool`, `GridSystem/GridBuilder` | what the crosshair does and the cached target shared with inspection | re-resolve the same target more than once per aim change |
 | **Legacy block building** | `Building/BuildSystem`, `Building/PlacementOptions` | voxel-block placement, shared rotation and pattern state | duplicate the shared placement state or leave a ghost active after tool changes |
 | **Tiered building** | `Building/Tiered/BuildSystemV2`, `Building/Tiered/*`, `Building/PlacementOptions` | tiered pieces, upgrade path, shared rotation and pattern state | duplicate placement state or leave a ghost active after tool changes |
 | **Grid (ship/vehicle) building** | `GridSystem/GridBuilder`, `GridSystem/GridGhostOrientation`, `Building/PlacementOptions`, `UI/GridBuildWheel`, `UI/GridShapeWheel` | grid cell placement, shared rotation and pattern state, LED stretch, precision attachments | scan the scene per frame; keep a private placement rotation |
@@ -33,7 +33,7 @@ This file is the one-page answer to "what owns what". Keep it current: one row p
 | **Storage / logistics** | `Storage/StorageNetwork`, `StorageUI`, `Transport/LogisticsNetwork`, `Transport/ItemPortRouting` | racks, disks, ports, drone dispatch | scan for peers per frame |
 | **Navigation** | `Navigation/GridRoutePlanner`, `RoadRoutePlanner`, `NavFlightAutopilot`, `RoadWheelAutopilot` | routes, autopilot, waymarks | raycast per frame per agent |
 | **UI shell** | `UI/GameUIController` (mount owner), `UI/UIState` (the per-frame world-input ownership snapshot), `UI/UITheme`, `UI/RadialWheelController` + `RadialWheelBase` | which panel is up, **who owns the mouse** and shared radial-wheel prompt state | let two layers own the same key; rebuild an unchanged radial prompt |
-| **HUD layers** | `UI/InteractionHud`, `BuildCostHud`, `VitalsHud`, `PingMarkerHud`, `TeamLocatorHud`, `CockpitAlertHud`, … | contextual prompts and markers | rebuild a string when nothing changed |
+| **HUD layers** | `UI/InteractionHud`, `UI/WorldInspectionHud`, `BuildCostHud`, `VitalsHud`, `PingMarkerHud`, `TeamLocatorHud`, `CockpitAlertHud`, … | contextual prompts, cached crosshair inspection, and markers; inspection text is dirty-checked | rebuild a string when nothing changed |
 | **Persistence** | `Persistence/WorldStatePersistence` (7,027 lines — the single save authority) | world, player, grid and machine saves | be a second place that resolves item ids |
 | **Editor / authoring** | `Editor/Core/VoxelEngineSetupWindow` (17,585 lines), `Editor/**` | every prefab, item, recipe and research node | run at runtime; `#if UNITY_EDITOR` only |
 

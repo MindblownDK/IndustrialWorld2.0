@@ -30,6 +30,11 @@
 
 ## 0. Recently Done
 
+### 18.18.0-dev - Top-Left World Inspection Overlay
+- The inspection card consumes `PlayerInteractionTool`'s cached crosshair hit and typed component cache, keeping its long-range ray as a fallback
+- Machine state, power-node bottlenecks, grid battery/cargo, storage, and fluid/gas tank summaries use only compact, high-signal values; UI blockers and unresolved terrain/sky keep the card hidden
+- Existing `WorldInspectionHud` remains the sole owner of the top-left overlay; no new manager, save field, network field, prefab, or `.meta` file
+
 ### 18.17.1-dev - Off-Screen Marker Arrow Fix
 - The edge chevron of an off-screen ping or teammate marker was a constant 90 degrees clockwise of its target (`angle - 45` instead of `angle + 45`) - the chevron's point is the square's top-right corner, which is minus 45 degrees in panel space
 - Both marker layers now call one documented `AimRotationDegrees` helper instead of carrying a copy of the formula each
@@ -2373,7 +2378,8 @@ This rule applies to:
     - Hard-coded colors are forbidden; use theme tokens only.
     - Per-block overrides are optional and documented.
 
-12. **Top-Left World Inspection Overlay**
+12. ~~Top-Left World Inspection Overlay~~ *(18.18.0-dev)*
+    > Completed by extending `UI/WorldInspectionHud` with `PlayerInteractionTool`'s cached target and compact machine, power, storage, and tank summaries; no setup step was required.
     - Shows the name and type of the block, machine, item, creature, vehicle part, voxel material, or world object under the crosshair.
     - Terrain inspection reads the active voxel world and displays the actual material, hardness, and required mining tier instead of the world bootstrap object name.
     - Hovering inventory items displays name, category, stack size, total mass, and tool durability.

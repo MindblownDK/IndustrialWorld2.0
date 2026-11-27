@@ -40,6 +40,8 @@ namespace VoxelEngine.Player
         private float _nextHit;
         private ToolFeedback _feedback;
         private Collider _targetCollider, _promptCollider;
+        private RaycastHit _targetHit;
+        private bool _hasTargetHit;
         private readonly List<Component> _targetComponents = new(32), _targetComponentsScratch = new(16);
         private readonly Dictionary<System.Type, Component> _targetCache = new(32);
         private string _promptKey, _drawbridgePromptAction;
@@ -171,6 +173,16 @@ namespace VoxelEngine.Player
             return float.IsNaN(value) || float.IsInfinity(value) ? 0f : Mathf.Max(0f, value);
         }
 
+        public Collider CachedTargetCollider => _targetCollider;
+
+        public T GetCachedTarget<T>() where T : class => GetTarget<T>();
+
+        public bool TryGetCachedTargetHit(out RaycastHit hit)
+        {
+            hit = _targetHit;
+            return isActiveAndEnabled && gameObject.activeInHierarchy && _hasTargetHit && _targetCollider != null;
+        }
+
         private void ResolveTarget(Collider collider)
         {
             if (_targetCollider == collider) return;
@@ -268,6 +280,8 @@ namespace VoxelEngine.Player
                 rayLength = Mathf.Max(reach, VoxelEngine.Building.BuildSystem.BuildReach);
             bool hasHit = TryRaycastIgnoringSelf(ray, out var hit, rayLength);
             ResolveTarget(hasHit ? hit.collider : null);
+            _hasTargetHit = hasHit;
+            if (hasHit) _targetHit = hit;
 
             // ── ROAD PAVER — owns its per-frame tick ahead of every button early-out below,
             //    because between the two clicks NOTHING is held and the plan still has to redraw
