@@ -1,9 +1,32 @@
 # IndustrialCrusaders — Changelog
 
 **Branch:** `Dev`  
-**Current Version:** `18.18.0-dev`
+**Current Version:** `18.19.0-dev`
 
 All release notes are maintained here so `Roadmap.md` remains focused on planned work and execution status.
+
+### [18.19.0-dev] Crude Fractionation Fuel & Off-Gas Loop
+
+**Type:** MINOR - tier-matched liquid-fuel efficiency, fractionation off-gas routing, flare consumption, and compact inspection telemetry. Additive process-state fields only; existing recipes, enum IDs, and tuned liquid-fuel defaults are preserved.
+
+**GitHub title:** `[18.19.0] Complete crude fractionation fuel and off-gas loop`
+
+#### Added
+
+- **Maritime engines now disclose their preferred grade and grade match.** Small, Medium, and Giant tiers have distinct grade profiles; off-grade fuel remains usable with reduced torque delivery and greater fuel and heat costs. Existing `liquidFuel` values and tier defaults are unchanged.
+- **Crude processing produces 2 off-gas units per 100 L of crude input.** It routes as `ExhaustGas` through connected gas pipes into compatible gas tanks; a full local buffer stops further fractionation instead of silently losing gas. Buffer state is saved additively with the plant's existing process state.
+- **Stationary flare stacks can consume fractionation off-gas** from their nearby plant buffer or from a connected ExhaustGas tank. Gas burn contributes to burn-rate and recovery telemetry and its lifetime total is saved additively.
+- **The existing top-left inspection card reports off-gas accumulation/pressure and backup, liquid engine fuel grade/match, and flare burn state.** Existing cached-target-first inspection and fallback behavior remains intact.
+- **`SYSTEMS.md` and `Roadmap.md` record the completed 18.19.0 loop.**
+
+#### Validation
+
+- `git diff --check` and focused C# structural checks passed.
+- Archive paths and timestamps were verified; Unity/C# compilation and runtime validation were not available, so no build or playtest success is claimed.
+
+#### Manual Unity steps
+
+- None. No prefab, recipe asset, item icon, or `.meta` file was changed.
 
 ### [18.18.0-dev] Top-Left World Inspection Overlay
 

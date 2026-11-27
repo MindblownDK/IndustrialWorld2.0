@@ -15,7 +15,7 @@
 //     inlets (crude + refined) with their dials, tank list and needle wiring;
 //   • Proc_AtmosphericCut.asset — 100 L crude → the six-product ladder of the
 //     design (2 LPG / 8 naphtha / 12 kerosene / 26 diesel / 18 gasoline /
-//     32 heavy fuel oil; 98 L out, the 2 L off-gas deferred to the flare round);
+//     32 heavy fuel oil; 98 L liquid output plus 2 runtime off-gas units per 100 L crude);
 //   • Proc_ReRunRefinedOil.asset — the conversion cut so legacy Refined Oil
 //     stock stays spendable through the same plant;
 //   • Proc_NaphthaPlastic.asset — the naphtha-fed plastic recipe, appended to
@@ -360,7 +360,7 @@ namespace VoxelEngine.EditorTools
                 "  it, rimmed and hubbed in that liquid's colour; the crude and refined-oil\n" +
                 "  inlets on the left end have dials too. Needles sweep as the tanks fill.\n" +
                 "• ATMOSPHERIC CUT — 100 L crude -> LPG 2 / Naphtha 8 / Kerosene 12 /\n" +
-                "  Diesel 26 / Gasoline 18 / Heavy Fuel Oil 32 L (98 L out, 2 L off-gas)\n" +
+                "  Diesel 26 / Gasoline 18 / Heavy Fuel Oil 32 L (98 L liquid + 2 gas units)\n" +
                 "• RE-RUN REFINED OIL — conversion cut so pre-9.38 stock stays spendable\n" +
                 "• Fuel-chain migration: Refine Crude Oil, Distil Heavy Fuel Oil and Distil\n" +
                 "  Marine Gas Oil are detached from the standing AND the ship refinery (the\n" +

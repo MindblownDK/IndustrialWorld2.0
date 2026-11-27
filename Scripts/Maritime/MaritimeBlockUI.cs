@@ -227,6 +227,7 @@ namespace VoxelEngine.Maritime
                 }
                 p.Add(gaugeRow);
                 // Fuel ETA at the CURRENT burn rate — throttles correctly.
+                p.Add(T.Muted($"Preferred: {eng.PreferredLiquidFuel.DisplayName()} · Grade match {eng.FuelGradeEfficiency01 * 100f:0}%"));
                 p.Add(T.Muted($"≈ {GridMaritimeEngine.FormatDuration(eng.EstimatedFuelSecondsRemaining)} of fuel at current burn rate"));
             }
             else

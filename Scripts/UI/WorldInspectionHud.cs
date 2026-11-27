@@ -419,7 +419,10 @@ namespace VoxelEngine.UI
         private static T CachedComponent<T>(Collider collider) where T : Component
         {
             if (_interactionTool != null && _interactionTool.CachedTargetCollider == collider)
-                return _interactionTool.GetCachedTarget<T>() as T;
+            {
+                var cached = _interactionTool.GetCachedTarget<T>() as T;
+                if (cached != null) return cached;
+            }
             return collider != null ? collider.GetComponentInParent<T>() : null;
         }
 
@@ -534,6 +537,25 @@ namespace VoxelEngine.UI
                 info.detail = $"SPLITTER · {splitter.tier} · {splitter.RoutingMode}".ToUpperInvariant();
                 info.status = $"Buffered: {splitter.BufferedCount}/{Mathf.Max(1, splitter.bufferSize)} · Outputs: {splitter.ConnectedOutputCount}/{Mathf.Max(1, splitter.OutputCount)}";
                 ApplyPlacedHealth(placed, ref info);
+                return true;
+            }
+
+            var distillation = CachedComponent<VoxelEngine.Crafting.DistillationPlant>(hit.collider);
+            if (distillation != null)
+            {
+                info.title = "Distillation Plant";
+                info.detail = "FRACTIONATION · OFF-GAS";
+                info.status = $"Accumulation {distillation.OffGasStored:0.#}/{distillation.offGasBufferCapacity:0.#} units · Buffer pressure {distillation.OffGasPressure01 * 100f:0}%"
+                    + (distillation.OffGasBackedUp ? " · BACK-PRESSURE" : distillation.OffGasStored > 0.01f ? " · awaiting gas line / flare" : " · clear");
+                return true;
+            }
+
+            var stationaryFlare = CachedComponent<VoxelEngine.Industrial.FlareStack>(hit.collider);
+            if (stationaryFlare != null)
+            {
+                info.title = "Flare Stack";
+                info.detail = "FLARE · " + stationaryFlare.Status.ToUpperInvariant();
+                info.status = $"Burn {stationaryFlare.BurnLoad01 * 100f:0}% · Total {stationaryFlare.TotalBurnedLitres:0} L (gas {stationaryFlare.TotalGasBurnedLitres:0})";
                 return true;
             }
 
@@ -880,6 +902,10 @@ namespace VoxelEngine.UI
         {
             if (block is GridBattery battery)
                 status = AppendStatus(status, $"Battery {battery.storedWh:0}/{battery.capacityWh:0} Wh · {battery.TransferState}");
+            if (block is VoxelEngine.Maritime.GridMaritimeEngine engine && engine.fuelKind == VoxelEngine.Maritime.MaritimeFuelKind.Liquid)
+                status = AppendStatus(status, $"Fuel {engine.liquidFuel.DisplayName()} · grade match {engine.FuelGradeEfficiency01 * 100f:0}%");
+            if (block is VoxelEngine.Gas.GridFlareStack flare)
+                status = AppendStatus(status, $"Flare {(flare.OxygenStarved ? "NO AIR" : flare.IsOpen ? "OPEN" : "SHUT")} · burn {flare.BurnLoad01 * 100f:0}% · gas {flare.TotalGasBurned:0} L");
             if (block is GridLiquidTank liquid)
                 status = AppendStatus(status, $"{liquid.liquidType.DisplayName()} {liquid.stored:0.#}/{liquid.capacity:0.#} L");
             if (block is GridGasTank gas)

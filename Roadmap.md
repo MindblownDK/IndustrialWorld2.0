@@ -1,9 +1,9 @@
 # 🏭 IndustrialCrusaders — Factory-Forward Development Roadmap
 
 **Branch:** `Dev`  
-**Current Version:** `18.17.4-dev`
-**Roadmap Version:** `18.17.4-dev`
-**Date:** 21-11-2026
+**Current Version:** `18.19.0-dev`
+**Roadmap Version:** `18.19.0-dev`
+**Date:** 27-11-2026
 **Status:** Working dev version.
 **Release Notes:** [`Changelog.md`](Changelog.md)
 
@@ -30,6 +30,11 @@
 
 ## 0. Recently Done
 
+### 18.19.0-dev - Crude Fractionation Fuel & Off-Gas Loop
+- Tier-matched engine fuel use/output/heat and grade readout; existing per-engine liquid selections remain untouched
+- Crude fractionation stores and routes its 2% off-gas as `ExhaustGas`, pauses at a full buffer, and persists the buffer additively; stationary flares burn plant-buffer or connected-tank gas
+- Top-left inspection reports fractionation backup, engine grade match, and flare burn state
+
 ### 18.18.0-dev - Top-Left World Inspection Overlay
 - The inspection card consumes `PlayerInteractionTool`'s cached crosshair hit and typed component cache, keeping its long-range ray as a fallback
 - Machine state, power-node bottlenecks, grid battery/cargo, storage, and fluid/gas tank summaries use only compact, high-signal values; UI blockers and unresolved terrain/sky keep the card hidden
@@ -49,18 +54,6 @@
 - The ping key (middle mouse, rebindable as **Ping Location**) plants a transient team marker on the point under the crosshair, or 60 m out when the crosshair meets nothing
 - A ping lasts 8 s, is rate-limited to one per 1.5 s per player, and is only ever drawn for the pinger and their teammates - `PingSync` enforces the team rule where the ping is SENT, and the pinger's own marker goes up locally before the wire is touched
 - `UI/PingMarkerHud` draws a pulsing ring with the pinger's name and live distance (cyan "You" for your own, amber for a teammate), and turns an off-screen ping into a screen-edge arrow pointing at it
-
-### 18.15.1-dev - Machine Module Note Compile Fix
-- The module summary line under a machine's upgrade slots was inserted into `OreWasherPanel`, which has neither an `upgrades` parameter nor a `moduleSupport` argument (CS0103 x4) - it now sits in `ProcessingMachinePanel` where both are in scope
-- The washer, foundry, press and tree-farm panels keep their own `AppendModuleNote` call inside the block that draws their slot card; no behaviour changed
-- Compile-only fix; no save, API or gameplay change
-
-### 18.15.0-dev - Universal Machine Modules (Speed, Efficiency, Yield)
-- One shared resolver (`Simulation/MachineModules.cs`) replaces nine per-machine `RecalculateUpgrades` loops, so speed, power draw and bonus yield are read the same way on every machine and are bounded (speed x0.25-5, power x0.2-3, yield +0-50%)
-- Machines now declare which roles they honour and their module slots refuse everything else, with a named toast instead of a silent no-op; the Quarry's own upgrade family is refused by machine slots and machine modules are refused by the Quarry
-- New Machine Yield Module (`upgrade_machine_yield`, +12% chance of one extra main-product unit per finished batch) authored by setup step 127 with an icon, an Assembler recipe and the Advanced Manufacturing unlock
-- The Chemical Plant, Distillation Plant and Catalytic Cracker get the two module slots the Refinery already had; their containers are appended LAST in the save record, so an older save restores inputs and outputs at the same index
-- Editor step 127 repairs the role field on the two modules step 75 authored (matched by itemId) and touches nothing else; the Crusher/Assembler byproduct statistic no longer counts a unit the full output refused
 
 ### Locked Decisions
 - **Networking stack:** Fish-Net (free, MIT, actively maintained, better performance headroom than Mirror, cleaner API than NGO for this scale).
@@ -955,8 +948,9 @@ fuel oil / marine gas oil); `Scripts/Items/LiquidType.cs`: LPG/Naphtha/Kerosene/
 appended with densities and gauge colours; Setup Step 69 (`PetroleumColumnSetup.cs`) authors the
 plant-hall model with an analog dial above every outlet and inlet, the Atmospheric Cut, the Refined Oil
 re-run and the naphtha plastic recipe, the block item and the Atmospheric Distillation research gate.
-Still open within this design: freezing points, per-world crude assay recipes, where Refined Oil is
-produced from now on, engine fuel preferences, the off-gas line and the flare stack.)*
+Still open within this design: freezing points, per-world crude assay recipes, and where Refined Oil is
+produced from now on. Tier-matched engine fuel preferences, routed off-gas, and stationary flare
+consumption/readouts shipped in 18.19.0-dev.)*
 
 Crude oil stops being one number and becomes a column of products. The point is not realism for its
 own sake: it is that a player who wants the light end must also carry the heavy end, and the heavy
@@ -982,7 +976,7 @@ end is worth something too.
      | Diesel | 26 L | `Diesel` | land vehicles, gensets, pumps, mid maritime engines |
      | Gasoline | 18 L | `Gasoline` | fast, light, dangerous: small craft and personal engines |
      | Heavy fuel oil | 32 L | `HeavyFuelOil` (exists) | big maritime engines, boilers, the flare stack's best feed |
-     | Loss to gas | 2 L | — | off-gas, only if the column is not hooked to a flare or vent |
+     | Off-gas | 2 units | `ExhaustGas` | Routed to a gas tank, buffered at the column, or burned by a flare |
 
    - Each fraction gets its own `LiquidType`, its own density, its own burn value and its own freezing
      point, so the number on the tank gauge means something. Density and burn value drive mass,
@@ -997,17 +991,17 @@ end is worth something too.
      kerosene in lamps and turbines, naphtha in plastics and solvents, gasoline in fast light
      engines, LPG in canisters and heating, diesel in land logistics, heavy oil in bunkers and
      boilers. Asphalt (below) is the sink for what nobody wants.
-   - Maritime engines keep their existing per-engine `liquidFuel` field and gain a real preference:
-     a big engine on light fuel runs hot and inefficient, a small one on heavy fuel cokes and
-     starves. The fuel a player can burn is therefore a function of the column they built.
+   - *(18.19.0-dev)* Maritime engines keep their existing per-engine `liquidFuel` field and apply a
+     tier-matched grade profile: off-grade liquid fuel remains usable with reduced torque, increased
+     fuel use, and increased heat. The live grade match is shown in the engine panel and inspection HUD.
    - Recipes that consumed `RefinedOil` keep working through a conversion step, so an old base does
      not wake up broken; the new fractions are simply better, and progression gets a little slower on
      purpose — that is the point of the change.
 
 3. **Flare stack (disposal, with a reward for piping it properly)**
-   - Burns excess light liquids and gases: the off-gas the column cannot hold, surplus LPG, and
-     fuel nobody has an engine for. Destroys what arrives, like `GasVent` does for gas, so it is a
-     run terminator and not a storage device.
+   - *(18.19.0-dev)* Crude-derived off-gas (2 units per 100 L crude) routes as `ExhaustGas` to
+     compatible gas tanks through `GasNetwork`, or accumulates in the plant's saved buffer until a
+     connected line or nearby stationary flare can consume it. A full buffer pauses further batches.
    - A flare is *not* free disposal: it consumes oxygen from the room it stands in and it dumps its
      heat into the compartment it is mounted through, exactly like every other `IHeatSourceBlock`.
      A flare inside a sealed base is a mistake, and the panels say so.

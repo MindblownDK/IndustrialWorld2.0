@@ -82,6 +82,14 @@ namespace VoxelEngine.Maritime
         public float fuelConsumptionRate = 1f;
         [Tooltip("Litres pulled from connected liquid pipe networks per second when refilling.")]
         public float liquidRefillRate = 10f;
+        public LiquidType PreferredLiquidFuel => tier switch
+        {
+            EngineTier.Small => LiquidType.Kerosene,
+            EngineTier.Medium => LiquidType.Diesel,
+            _ => LiquidType.HeavyFuelOil,
+        };
+        /// <summary>Tier-to-grade match: off-grade fuels still run, with reduced output and greater fuel/heat cost.</summary>
+        public float FuelGradeEfficiency01 => FuelGradeMatch(tier, liquidFuel);
         public const int SolidFuelSlotCount = 4;
         public ItemContainer SolidFuelInput { get; private set; }
 
@@ -794,6 +802,7 @@ namespace VoxelEngine.Maritime
             // Marine Engine Coolant reduces fuel consumption by 33%.
             float fuelMultiplier = UsingPremiumCoolant ? 0.67f : 1f;
             fuelMultiplier *= ModuleFuelUseMultiplier;
+            if (fuelKind == MaritimeFuelKind.Liquid) fuelMultiplier *= 1f + (1f - FuelGradeEfficiency01) * 0.8f;
             fuelMultiplier *= _turboFuelMultiplier; // physical turbos increase fuel use
             if (IsOverheating) fuelMultiplier *= 4f / 3f; // knocking: fuel efficiency drops 25%
             float consumption = fuelConsumptionRate * requestedThrottle * fuelMultiplier * dt;
@@ -817,7 +826,8 @@ namespace VoxelEngine.Maritime
             exhaustPenalty = Mathf.Clamp(exhaustPenalty, 0.05f, 1f);
 
             IsRunning = FuelBuffer > 0.01f && requestedThrottle > 0.01f;
-            float effectiveFuel = IsRunning ? FuelFill01 * requestedThrottle * exhaustPenalty : 0f;
+            float effectiveFuel = IsRunning ? FuelFill01 * requestedThrottle * exhaustPenalty
+                * (fuelKind == MaritimeFuelKind.Liquid ? 0.7f + 0.3f * FuelGradeEfficiency01 : 1f) : 0f;
 
             // Connected turbos were refreshed before thermal/fuel work this tick.
             // Realistic torque curve: available torque sags as the shaft approaches
@@ -1028,6 +1038,7 @@ namespace VoxelEngine.Maritime
             // has a visible thermal consequence even before the protective trip.
             float heatGen = loadActive
                 ? baseHeatRate * mechanicalHeatAuthority * (1f + Mathf.Max(0f, _moduleHeatBonus))
+                    * (fuelKind == MaritimeFuelKind.Liquid ? 1f + (1f - FuelGradeEfficiency01) * 0.5f : 1f)
                 : 0f;
             float stressHeatMultiplier = 1f
                 + Stress01 * 0.55f
@@ -1374,6 +1385,36 @@ namespace VoxelEngine.Maritime
         // ══════════════════════════════════════════════════════════════
         //  FUEL MANAGEMENT
         // ══════════════════════════════════════════════════════════════
+        private static float FuelGradeMatch(EngineTier engineTier, LiquidType fuel) => engineTier switch
+        {
+            EngineTier.Small => fuel switch
+            {
+                LiquidType.Kerosene or LiquidType.Gasoline => 1f,
+                LiquidType.Diesel or LiquidType.Biofuel => 0.82f,
+                LiquidType.MarineGasOil or LiquidType.LiquidFuel => 0.68f,
+                LiquidType.HeavyFuelOil => 0.52f,
+                _ => 0.7f,
+            },
+            EngineTier.Medium => fuel switch
+            {
+                LiquidType.Diesel or LiquidType.MarineGasOil => 1f,
+                LiquidType.HeavyFuelOil => 0.92f,
+                LiquidType.Kerosene or LiquidType.Biofuel => 0.82f,
+                LiquidType.LiquidFuel => 0.78f,
+                LiquidType.Gasoline => 0.68f,
+                _ => 0.7f,
+            },
+            _ => fuel switch
+            {
+                LiquidType.MarineGasOil or LiquidType.HeavyFuelOil => 1f,
+                LiquidType.Diesel => 0.82f,
+                LiquidType.LiquidFuel or LiquidType.Biofuel => 0.76f,
+                LiquidType.Kerosene => 0.64f,
+                LiquidType.Gasoline => 0.52f,
+                _ => 0.7f,
+            },
+        };
+
         private void RefillBuffer(float dt)
         {
             float space = fuelBufferCapacity - FuelBuffer;

@@ -1,6 +1,6 @@
 # IndustrialCrusaders — Active Systems Map
 
-**Branch:** `Dev` · **Audit version:** `18.18.0-dev` · **Scope audited:** `Scripts/` — 1,004 files, 351,006 lines, 339 per-frame `Update`/`FixedUpdate`/`LateUpdate` bodies (13,947 lines of them).
+**Branch:** `Dev` · **Audit version:** `18.19.0-dev` · **Scope audited:** fractionation, gas routing, maritime engine fuel, flare disposal, and world inspection.
 
 This file is the one-page answer to "what owns what". Keep it current: one row per system, the script that owns the state, and what it must not start doing. If a system is not in this table, it is either editor-only or it has been deleted — there is no third case.
 
@@ -21,6 +21,7 @@ This file is the one-page answer to "what owns what". Keep it current: one row p
 | **Grid blocks** | `GridSystem/GridBlock` (base) + 60 block scripts, `Simulation/GridLightBlock`, `GridSystem/GridContainmentVault` | per-block behaviour and visuals | write native renderer/light state every frame |
 | **Machine / transport simulation** | `Simulation/SimulationTickManager` + `Simulation/IMachine` (`Crusher`, `OreWasher`, `Assembler`, `MetallurgicalFoundry`, `BiomassPress`, `ReceivingChute`, `Farming/AutoTreeFarm`) + `ITransportTickable` (`ConveyorBelt`, `ConveyorChute`, `Funnel`) | fixed ticks for processing and transport | bypass the tick manager with per-frame transport logic |
 | **Recipes / processing** | `Simulation/MachineRecipe`, `Simulation/MachineDefinition`, `Crafting/ProcessingExecutor`, `Crafting/RecipeRegistry` | what a machine consumes and produces | be read per frame |
+| **Fractionation / engine fuel / flaring** | `Crafting/DistillationPlant`, `Gas/GasNetwork`, `Industrial/FlareStack`, `Maritime/GridMaritimeEngine`, `UI/WorldInspectionHud` | crude off-gas buffer/routing, tier-grade match, and flare burn readouts | change existing recipe assets, liquid enum identities, or tuned engine fuel grades |
 | **Power** | `Power/PowerNetwork`, `Power/PowerNode`, `Power/PowerNetworkManager`, `Simulation/VoltageSystemConfig` + `VoltageStationBase` | watts, voltage tiers, bottlenecks | run on the render frame |
 | **Liquids / gas / pressure / heat** | `Fluids/FluidNetworkManager`, `Gas/GasNetwork`, `Pressure/GridPressureSystem` + `RoomAtmosphereService`, `Thermal/ThermalService` | fluid, gas, room and heat fields | each own a private tick clock |
 | **Voxel world** | `Cosmos/SphereWorld`, `GpuVoxel/GpuPlanetEngine`, `Core/Chunk`, `Meshing/*`, `Persistence/ChunkStorage` | chunk stream, meshing, colliders, save data | sweep every loaded chunk per frame |

@@ -104,6 +104,11 @@ namespace VoxelEngine.Crafting
         public ProcessingRecipe Current   => _current;
         public bool  IsOnline             => _power != null && _power.IsPowered;
         public float CurrentWattage       { get; private set; }
+        [Header("Off-Gas")]
+        [Min(1f)] public float offGasBufferCapacity = 500f;
+        public float OffGasStored { get; private set; }
+        public float OffGasPressure01 => Mathf.Clamp01(offGasBufferCapacity > 0f ? OffGasStored / offGasBufferCapacity : 1f);
+        public bool OffGasBackedUp => OffGasPressure01 >= 0.99f;
         /// <summary>18.15.0-dev: what the socketed modules add up to.</summary>
         public VoxelEngine.Simulation.MachineModuleProfile Modules { get; private set; }
             = VoxelEngine.Simulation.MachineModuleProfile.Identity;
@@ -215,6 +220,7 @@ namespace VoxelEngine.Crafting
             state.selectedRecipeName = MachineProcessPersistence.NameOf(selectedRecipe);
             state.progressSeconds = Mathf.Max(0f, _progress);
             MachineProcessPersistence.CaptureTanks(state, FluidTanks);
+            state.SetExtra("offGasStored", OffGasStored);
         }
 
         public void RestoreProcessState(MachineProcessState state)
@@ -225,6 +231,7 @@ namespace VoxelEngine.Crafting
             EnsureTanks();
 
             MachineProcessPersistence.RestoreTanks(state, FluidTanks);
+            OffGasStored = Mathf.Clamp(state.GetExtra("offGasStored", 0f), 0f, Mathf.Max(1f, offGasBufferCapacity));
 
             selectedRecipe = MachineProcessPersistence.Resolve(knownRecipes, state.selectedRecipeName, nameof(DistillationPlant));
             _current = MachineProcessPersistence.Resolve(knownRecipes, state.recipeName, nameof(DistillationPlant));
@@ -263,6 +270,7 @@ namespace VoxelEngine.Crafting
         private void Update()
         {
             EnsureContainers();
+            RouteOffGas();
 
             // Drive power draw.
             // 18.15.0-dev: an Efficiency module cuts the running draw.
@@ -279,6 +287,7 @@ namespace VoxelEngine.Crafting
 
             if (_current == null) _current = FindRecipe();
             if (_current == null) { _progress = 0; return; }
+            if (OffGasStored >= Mathf.Max(1f, offGasBufferCapacity) - 0.01f) return;
 
             // 18.15.0-dev: a Speed module advances the cut faster.
             _progress += Time.deltaTime * Mathf.Max(0.01f, Modules.speedMultiplier);
@@ -394,13 +403,46 @@ namespace VoxelEngine.Crafting
             var fluids = Fluids();
             // If the player locked a recipe, only run that one.
             if (selectedRecipe != null)
-                return ProcessingExecutor.CanRun(selectedRecipe, InArr, OutArr, fluids) ? selectedRecipe : null;
+                return CanBufferOffGas(selectedRecipe) && ProcessingExecutor.CanRun(selectedRecipe, InArr, OutArr, fluids)
+                    ? selectedRecipe : null;
             for (int r = 0; r < knownRecipes.Count; r++)
             {
                 var rec = knownRecipes[r];
-                if (rec != null && ProcessingExecutor.CanRun(rec, InArr, OutArr, fluids)) return rec;
+                if (rec != null && CanBufferOffGas(rec) && ProcessingExecutor.CanRun(rec, InArr, OutArr, fluids)) return rec;
             }
             return null;
+        }
+
+        private bool CanBufferOffGas(ProcessingRecipe recipe)
+            => CrudeOffGasYield(recipe) <= Mathf.Max(0f, Mathf.Max(1f, offGasBufferCapacity) - OffGasStored) + 0.001f;
+
+        private static float CrudeOffGasYield(ProcessingRecipe recipe)
+        {
+            if (recipe?.fluidInputs == null) return 0f;
+            float crude = 0f;
+            foreach (var input in recipe.fluidInputs)
+                if (input.liquid == LiquidType.CrudeOil) crude += Mathf.Max(0f, input.litres);
+            return crude * 0.02f;
+        }
+
+        private void RouteOffGas()
+        {
+            if (OffGasStored <= 0.001f) return;
+            var network = VoxelEngine.Gas.GasNetwork.Instance;
+            var tank = network != null
+                ? network.FindTankNear(transform.position, VoxelEngine.Gas.GasType.ExhaustGas, false, 3f)
+                : null;
+            if (tank == null) return;
+            float sent = tank.TryAdd(VoxelEngine.Gas.GasType.ExhaustGas, OffGasStored);
+            OffGasStored = Mathf.Max(0f, OffGasStored - sent);
+        }
+
+        /// <summary>Crude-derived off-gas waiting at the column for a connected gas line.</summary>
+        public float TakeOffGas(float amount)
+        {
+            float taken = Mathf.Min(OffGasStored, Mathf.Max(0f, amount));
+            OffGasStored -= taken;
+            return taken;
         }
 
         private void CompleteBatch()
@@ -415,6 +457,8 @@ namespace VoxelEngine.Crafting
             // 18.15.0-dev: a socketed Yield module can hand one extra unit of the cut's main
             // product once the run has landed.
             VoxelEngine.Simulation.MachineModules.RollBonusUnit(Modules, outputC, _current.outputs);
+            OffGasStored = Mathf.Min(Mathf.Max(1f, offGasBufferCapacity), OffGasStored + CrudeOffGasYield(_current));
+            RouteOffGas();
             _progress = 0f;
             _current  = FindRecipe();
         }
