@@ -1,6 +1,6 @@
 # IndustrialCrusaders — Active Systems Map
 
-**Branch:** `Dev` · **Audit version:** `18.23.0` · **Scope audited:** interplanetary cargo manifests, bounded train/drone network handoff, and persistence.
+**Branch:** `Dev` · **Audit version:** `18.24.0` · **Scope audited:** static Biofarm offline oxygen production, process persistence, and aimed inspection.
 
 This file is the one-page answer to "what owns what". Keep it current: one row per system, the script that owns the state, and what it must not start doing. If a system is not in this table, it is either editor-only or it has been deleted — there is no third case.
 
@@ -27,6 +27,7 @@ This file is the one-page answer to "what owns what". Keep it current: one row p
 | **Voxel world** | `Cosmos/SphereWorld`, `GpuVoxel/GpuPlanetEngine`, `Core/Chunk`, `Meshing/*`, `Persistence/ChunkStorage` | chunk stream, meshing, colliders, save data | sweep every loaded chunk per frame |
 | **Water** | `WaterSim/*` (`FluidManager`, `ConservativeFluidSolver`, `WaterMeshBuilder`) | liquid simulation and water meshes | rebuild a mesh per frame |
 | **Farming** | `Farming/FarmPlot`, `PlantBox`, `CropPlanter`, `TreeFarmPlot`, `Sprinkler`, `GridFarmPlotBase` | crop growth, water, irrigation | bypass `Sprinkler.Irrigates` / `Sprinkler.Active`, or give bed types conflicting sprinkler radii and sampling intervals |
+| **Static Biofarm / offline life support** | `Building/Biofarm`, `Simulation/OfflineProduction`, `Crafting/MachineProcessState`, `Persistence/WorldStatePersistence`, `UI/WorldInspectionHud` | *(18.24.0)* saved oxygen buffer/fuel plus capped wake-time catch-up using available biomass, piped water and buffer room; aimed inspection | tick while unloaded; award oxygen without inputs or capacity; add a second offline clock or save owner |
 | **Fauna / hostiles** | `Fauna/PassiveAnimalSpawner`, `Combat/EnemySpawner`, `Combat/HostileSleepManager`, `Combat/EnemyRigAnimator` | spawn, cull, sleep, pose | run a full ecology sample per frame per spawner |
 | **Ecology / pollution** | `Environment/Pollution/PollutionService`, `PollutionEmitter`, `EcologyPressure` | the authoritative pollution field and its readings | be sampled by more than the systems that need it |
 | **Weather** | `Weather/WeatherManager`, `WeatherParticles`, `WeatherLighting`, `WeatherClimateProfile` | state machine, particles, sky | allocate a profile per frame |

@@ -1,8 +1,8 @@
 # 🏭 IndustrialCrusaders — Factory-Forward Development Roadmap
 
 **Branch:** `Dev`  
-**Current Version:** `18.23.0`
-**Roadmap Version:** `18.23.0`
+**Current Version:** `18.24.0`
+**Roadmap Version:** `18.24.0`
 **Date:** 28-11-2026
 **Status:** Working dev version.
 **Release Notes:** [`Changelog.md`](Changelog.md)
@@ -30,6 +30,11 @@
 
 ## 0. Recently Done
 
+### 18.24.0 - Offline Static Biofarm Production
+- Static Biofarms settle oxygen catch-up on wake under the existing 45%-efficiency / 12-hour cap
+- Catch-up consumes stored biomass fuel and piped water, stops at oxygen-buffer capacity, and persists through machine-process state
+- Aimed inspection reports oxygen buffer, fuel time and latest offline yield; grid biofarms and refineries remain open
+
 ### 18.23.0 - Automatic Cargo Pad Network Handoff
 - Receiving pads route held cargo into a nearby LOAD station or drone-network Provider/Buffer chest; transfer is bounded to 20 items per one-second pad tick
 - Handoff mode persists with pad state; unavailable or full destinations leave cargo in the pad and inspection reports the handoff status
@@ -49,11 +54,6 @@
 - Player interaction and inspection fallback use reusable non-alloc hit buffers; nearest valid targets resolve without allocating or sorting a new hit array
 - Distillation recipe containers are cached; flare plant proximity refreshes at 0.5 s while burn and fluid rates remain delta-based
 - No save, network, prefab, setup, or `.meta` changes
-
-### 18.20.0 - Complete Ship-Route Automation
-- Route shuttles deflect around local obstacles with throttled non-alloc probes and align/brake fitted docking ports at connector stops
-- Load/unload switches use registered ship cargo stores and nearby logistics Provider/Buffer chests; choices persist with paused loops
-- Atmospheric flight and strategic hazard rerouting remain open
 
 ### Locked Decisions
 - **Networking stack:** Fish-Net (free, MIT, actively maintained, better performance headroom than Mirror, cleaner API than NGO for this scale).
@@ -2100,7 +2100,7 @@ Statuses are evidence-based and move forward only after code/content review and 
    - **Cost rule:** catch-up on wake, never background ticking. Cost is zero while away and does not scale with how much the player has built.
    - **Clock rule:** the saved cosmic clock is the only valid time source across a session boundary.
    - **Balance rule:** offline is 45% of live, capped at 12 h, so presence always beats absence.
-   - Open: extending catch-up to the remaining producers (biofarm, refineries) - the pattern is one `OfflineClock` field plus a settle-on-wake call.
+   - ~~Open: static Biofarm oxygen catch-up.~~ *(18.24.0: saved process state settles capped oxygen production on wake, consuming available biomass and piped water.)* Open: GridBiofarm and refinery catch-up.
 
 9. **Interplanetary Save Data** - ~~save orbital stations~~ ~~asteroid positions~~ ~~rocket schedules~~ ~~save schema v2~~ *(11.30.0-dev)* - **COMPLETE**
    - Orbital stations already saved as Keplerian elements (11.13.0), cargo schedules in 11.24.0, and asteroid positions are DERIVED from the world seed so saving them would be wrong, not missing.

@@ -548,6 +548,16 @@ namespace VoxelEngine.UI
                 return true;
             }
 
+            var biofarm = CachedComponent<VoxelEngine.Building.Biofarm>(hit.collider);
+            if (biofarm != null)
+            {
+                info.title = "Biofarm Oxygen Garden";
+                info.detail = $"LIFE SUPPORT · {biofarm.Status.ToUpperInvariant()}";
+                info.status = $"O₂ {biofarm.OxygenBuffer:0.#}/{biofarm.bufferCapacity:0.#} · BIOMASS {biofarm.BiomassTimeRemaining:0}s"
+                    + (biofarm.LastOfflineOxygen > 0.01f ? $" · OFFLINE +{biofarm.LastOfflineOxygen:0.#} O₂" : "");
+                return true;
+            }
+
             var distillation = CachedComponent<VoxelEngine.Crafting.DistillationPlant>(hit.collider);
             if (distillation != null)
             {

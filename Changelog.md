@@ -1,9 +1,30 @@
 # IndustrialCrusaders — Changelog
 
 **Branch:** `Dev`  
-**Current Version:** `18.23.0`
+**Current Version:** `18.24.0`
 
 All release notes are maintained here so `Roadmap.md` remains focused on planned work and execution status.
+
+### [18.24.0] Offline Static Biofarm Production
+
+**Type:** MINOR - static Biofarms settle capped oxygen production on wake using saved biomass, available piped water, and buffer capacity. No new manager or authoring step.
+
+**GitHub title:** `[18.24.0] Keep static biofarms producing oxygen while away`
+
+#### Added
+
+- **Static Biofarms now produce a bounded amount of oxygen after being unloaded**, using the existing 45%-efficiency, 12-hour-capped `OfflineClock`; production occurs on wake rather than in a background loop.
+- **Catch-up consumes only available biomass fuel and water from connected water pipes**, stops at the oxygen-buffer capacity, and saves the oxygen buffer, fuel time, and offline clock through the existing machine-process payload.
+- **Top-left inspection reports the oxygen buffer, biomass time, and latest offline oxygen yield.**
+
+#### Validation
+
+- `git diff --check`, C# delimiter checks, and targeted offline-water/save/HUD source checks passed.
+- Unity compilation and runtime/playtest validation were not available; no build or in-game success is claimed.
+
+#### Manual Unity steps
+
+- None. Existing static Biofarm prefabs and the generic machine-process save path are used; no setup-wizard, scene, prefab, or `.meta` changes.
 
 ### [18.23.0] Automatic Cargo Pad Network Handoff
 
