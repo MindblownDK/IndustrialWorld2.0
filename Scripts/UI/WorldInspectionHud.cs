@@ -25,6 +25,7 @@ namespace VoxelEngine.UI
         private const float ProbeInterval = 0.10f;
         // Match the modern 16 m build reach so what you can build at, you can read at.
         private const float ProbeDistance = 16f;
+        private static readonly RaycastHit[] s_probeHits = new RaycastHit[128];
 
         private static VisualElement _uiRoot;
         private static VisualElement _card;
@@ -330,17 +331,24 @@ namespace VoxelEngine.UI
         /// children and known transient rigs, and resolves the FIRST informative one.</summary>
         private static bool TryResolveAlongRay(Ray ray, out TargetInfo info)
         {
-            var hits = Physics.RaycastAll(ray, ProbeDistance, ~0, QueryTriggerInteraction.Ignore);
-            System.Array.Sort(hits, (a, b) => a.distance.CompareTo(b.distance));
+            int count = Physics.RaycastNonAlloc(ray, s_probeHits, ProbeDistance, ~0, QueryTriggerInteraction.Ignore);
+            for (int i = 1; i < count; i++)
+            {
+                var value = s_probeHits[i];
+                int j = i - 1;
+                while (j >= 0 && s_probeHits[j].distance > value.distance)
+                { s_probeHits[j + 1] = s_probeHits[j]; j--; }
+                s_probeHits[j + 1] = value;
+            }
             var camera = ResolveInspectionCamera();
             var localPlayer = camera != null
                 ? camera.GetComponentInParent<VoxelEngine.Player.PlayerController>()
                 : Object.FindAnyObjectByType<VoxelEngine.Player.PlayerController>();
             Transform playerRoot = localPlayer != null ? localPlayer.transform : null;
 
-            for (int i = 0; i < hits.Length; i++)
+            for (int i = 0; i < count; i++)
             {
-                var candidate = hits[i];
+                var candidate = s_probeHits[i];
                 if (candidate.collider == null) continue;
                 if (playerRoot != null && candidate.collider.transform.IsChildOf(playerRoot)) continue;
                 if (localPlayer != null && VoxelEngine.Player.PlayerRaycastFilter.IsOwnPlayerCollider(candidate.collider, localPlayer.transform)) continue;

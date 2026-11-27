@@ -42,6 +42,7 @@ namespace VoxelEngine.Player
         private Collider _targetCollider, _promptCollider;
         private RaycastHit _targetHit;
         private bool _hasTargetHit;
+        private static readonly RaycastHit[] s_interactionHits = new RaycastHit[128];
         private readonly List<Component> _targetComponents = new(32), _targetComponentsScratch = new(16);
         private readonly Dictionary<System.Type, Component> _targetCache = new(32);
         private string _promptKey, _drawbridgePromptAction;
@@ -2331,29 +2332,25 @@ namespace VoxelEngine.Player
 
         private bool TryRaycastIgnoringSelf(Ray ray, out RaycastHit hit, float maxDistance)
         {
-            var hits = Physics.RaycastAll(ray, maxDistance, ~0, QueryTriggerInteraction.Collide);
-            System.Array.Sort(hits, (a, b) => a.distance.CompareTo(b.distance));
+            int count = Physics.RaycastNonAlloc(ray, s_interactionHits, maxDistance, ~0, QueryTriggerInteraction.Collide);
             Transform selfRoot = transform.root;
-            for (int i = 0; i < hits.Length; i++)
-            {
-                var candidate = hits[i];
-                if (candidate.collider == null) continue;
-                if (selfRoot != null && candidate.collider.transform.IsChildOf(selfRoot)) continue;
-                if (PlayerRaycastFilter.IsOwnPlayerCollider(candidate.collider, transform)) continue;
-                // Interaction rays normally ignore triggers. The one deliberate
-                // exception is the non-blocking barrel target on an open Garage Door.
-                if (candidate.collider.isTrigger
-                    && candidate.collider.GetComponentInParent<VoxelEngine.Building.Tiered.TieredDoor>() == null)
-                    continue;
-                if (IsLiquidSurfaceCollider(candidate.collider)) continue;
-                // The planet-LOD safety shell is physical ground, never an interactable /
-                // minable surface — the real terrain is the streamed voxels behind it.
-                if (candidate.collider.GetComponentInParent<VoxelEngine.Cosmos.PlanetSafetyCollider>() != null) continue;
-                hit = candidate;
-                return true;
-            }
+            float nearest = float.PositiveInfinity;
             hit = default;
-            return false;
+            for (int i = 0; i < count; i++)
+            {
+                var candidate = s_interactionHits[i];
+                var collider = candidate.collider;
+                if (collider == null || candidate.distance >= nearest) continue;
+                if (selfRoot != null && collider.transform.IsChildOf(selfRoot)) continue;
+                if (PlayerRaycastFilter.IsOwnPlayerCollider(collider, transform)) continue;
+                // Keep the open Garage Door's barrel trigger as the sole trigger target.
+                if (collider.isTrigger && collider.GetComponentInParent<VoxelEngine.Building.Tiered.TieredDoor>() == null) continue;
+                if (IsLiquidSurfaceCollider(collider)) continue;
+                if (collider.GetComponentInParent<VoxelEngine.Cosmos.PlanetSafetyCollider>() != null) continue;
+                nearest = candidate.distance;
+                hit = candidate;
+            }
+            return nearest < float.PositiveInfinity;
         }
 
         /// <summary>Liquid visuals must never intercept a mining/building ray.</summary>

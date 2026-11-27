@@ -1,9 +1,31 @@
 # IndustrialCrusaders — Changelog
 
 **Branch:** `Dev`  
-**Current Version:** `18.20.0`
+**Current Version:** `18.20.1`
 
 All release notes are maintained here so `Roadmap.md` remains focused on planned work and execution status.
+
+### [18.20.1] Remove Hot-Path Query Allocations
+
+**Type:** PATCH - performance hygiene only. No gameplay balance, save, network, or prefab changes.
+
+**GitHub title:** `[18.20.1] Remove hot-path query allocations`
+
+#### Fixed
+
+- **Player interaction and the World Inspection fallback now use reusable `RaycastNonAlloc` buffers.** Interaction selects the nearest valid hit in one pass; inspection orders its bounded hit buffer in place. Per-frame/per-probe ray-hit arrays and sort delegates are gone; existing filters are preserved.
+- **The distillation plant now reuses its one-slot input/output arrays** when asking the recipe executor whether a batch can run, avoiding repeated arrays when no recipe is currently available.
+- **Flare plant proximity refresh is throttled to 0.5 seconds** with its existing non-alloc overlap buffer; fluid siphoning, gas burn, and gauge motion still use frame delta.
+- **The 18.18.0–18.20.0 audit found no duplicate helpers to remove.** Route obstacle probes reuse a fixed buffer at 0.5-second intervals; inspection stays at its 0.1-second probe interval; route decisions run at 5 Hz; connector-queue scene scans remain on their existing 0.25-second timer; logistics transfers are bounded at connector ticks.
+
+#### Validation
+
+- `git diff --check`, delimiter checks, and hot-path source checks passed.
+- Unity compilation and runtime/playtest validation were not available; no build or in-game success is claimed.
+
+#### Manual Unity steps
+
+- None. No scene, prefab, setup-wizard, save, network, or `.meta` changes.
 
 ### [18.20.0] Complete Ship-Route Automation
 

@@ -63,6 +63,7 @@ namespace VoxelEngine.Industrial
         private ParticleSystem _smokePS;
         private static readonly Collider[] s_nearbyProbe = new Collider[64];
         private readonly List<DistillationPlant> _nearbyPlants = new(8);
+        private float _nextPlantScan;
 
         public void SelectFuel(LiquidType fuel, bool auto)
         {
@@ -230,19 +231,24 @@ namespace VoxelEngine.Industrial
 
         private void DrainNearbyExcess()
         {
-            _nearbyPlants.Clear();
-            int count = Physics.OverlapSphereNonAlloc(transform.position, autoDrainRadius,
-                s_nearbyProbe, ~0, QueryTriggerInteraction.Collide);
-            for (int i = 0; i < count; i++)
+            if (Time.time >= _nextPlantScan)
             {
-                var col = s_nearbyProbe[i];
-                var plant = col != null ? col.GetComponentInParent<DistillationPlant>() : null;
-                if (plant != null && !_nearbyPlants.Contains(plant)) _nearbyPlants.Add(plant);
+                _nextPlantScan = Time.time + 0.5f;
+                _nearbyPlants.Clear();
+                int count = Physics.OverlapSphereNonAlloc(transform.position, autoDrainRadius,
+                    s_nearbyProbe, ~0, QueryTriggerInteraction.Collide);
+                for (int i = 0; i < count; i++)
+                {
+                    var col = s_nearbyProbe[i];
+                    var plant = col != null ? col.GetComponentInParent<DistillationPlant>() : null;
+                    if (plant != null && !_nearbyPlants.Contains(plant)) _nearbyPlants.Add(plant);
+                }
             }
             if (fluidIn == null || fluidIn.SpaceFor(fluidIn.liquid) < 50f) return;
 
             foreach (var plant in _nearbyPlants)
             {
+                if (plant == null) continue;
                 foreach (var tank in plant.FluidTanks)
                 {
                     if (tank == null || tank.stored <= 20f) continue;

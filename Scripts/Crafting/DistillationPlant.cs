@@ -82,6 +82,7 @@ namespace VoxelEngine.Crafting
         public List<int> gaugeTankIndices = new();
 
         private MachineFluidTank[] _allTanks;   // feed + 6 cuts, cached
+        private readonly ItemContainer[] _inArr = new ItemContainer[1], _outArr = new ItemContainer[1];
         private PlantFluidStore _fluidStore;
 
         public IReadOnlyList<MachineFluidTank> FluidTanks => AllTanks();
@@ -159,6 +160,8 @@ namespace VoxelEngine.Crafting
         {
             if (inputC  == null) inputC  = new ItemContainer("Inputs",  INPUT_SLOTS);   else inputC.Resize(INPUT_SLOTS);
             if (outputC == null) outputC = new ItemContainer("Outputs", OUTPUT_SLOTS);  else outputC.Resize(OUTPUT_SLOTS);
+            _inArr[0] = inputC;
+            _outArr[0] = outputC;
             // 18.15.0-dev: the plant finishes batches, so it honours all three module roles.
             upgradeC = VoxelEngine.Simulation.MachineModules.Prepare(
                 upgradeC, "Upgrades", UPGRADE_SLOTS, VoxelEngine.Items.MachineModuleSupport.All);
@@ -395,8 +398,8 @@ namespace VoxelEngine.Crafting
             }
         }
 
-        private ItemContainer[] InArr  => new[] { inputC };
-        private ItemContainer[] OutArr => new[] { outputC };
+        private ItemContainer[] InArr  => _inArr;
+        private ItemContainer[] OutArr => _outArr;
 
         private ProcessingRecipe FindRecipe()
         {

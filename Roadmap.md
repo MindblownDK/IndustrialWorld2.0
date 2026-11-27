@@ -1,8 +1,8 @@
 # 🏭 IndustrialCrusaders — Factory-Forward Development Roadmap
 
 **Branch:** `Dev`  
-**Current Version:** `18.19.0-dev`
-**Roadmap Version:** `18.19.0-dev`
+**Current Version:** `18.20.1`
+**Roadmap Version:** `18.20.1`
 **Date:** 27-11-2026
 **Status:** Working dev version.
 **Release Notes:** [`Changelog.md`](Changelog.md)
@@ -30,6 +30,16 @@
 
 ## 0. Recently Done
 
+### 18.20.1 - Remove Hot-Path Query Allocations
+- Player interaction and inspection fallback use reusable non-alloc hit buffers; nearest valid targets are resolved without allocating or sorting a new hit array
+- Distillation recipe containers are cached; flare plant proximity refreshes at 0.5 s while burn and fluid rates remain delta-based
+- No save, network, prefab, setup, or `.meta` changes
+
+### 18.20.0 - Complete Ship-Route Automation
+- Route shuttles deflect around local obstacles with throttled non-alloc probes and align/brake fitted docking ports at connector stops
+- Load/unload switches use registered ship cargo stores and nearby logistics Provider/Buffer chests; choices persist with paused loops
+- Atmospheric flight and strategic hazard rerouting remain open
+
 ### 18.19.0-dev - Crude Fractionation Fuel & Off-Gas Loop
 - Tier-matched engine fuel use/output/heat and grade readout; existing per-engine liquid selections remain untouched
 - Crude fractionation stores and routes its 2% off-gas as `ExhaustGas`, pauses at a full buffer, and persists the buffer additively; stationary flares burn plant-buffer or connected-tank gas
@@ -41,19 +51,9 @@
 - Existing `WorldInspectionHud` remains the sole owner of the top-left overlay; no new manager, save field, network field, prefab, or `.meta` file
 
 ### 18.17.1-dev - Off-Screen Marker Arrow Fix
-- The edge chevron of an off-screen ping or teammate marker was a constant 90 degrees clockwise of its target (`angle - 45` instead of `angle + 45`) - the chevron's point is the square's top-right corner, which is minus 45 degrees in panel space
-- Both marker layers now call one documented `AimRotationDegrees` helper instead of carrying a copy of the formula each
-- Marker positions, distances and on-screen markers were never affected; no API, save or network change
-
-### 18.17.0-dev - Team Locator
-- Every teammate now draws a marker with their name, live distance and a health bar (only while it is not full), read straight from the replicated avatar - the locator adds no network channel and no save field of its own
-- Anyone outside the frame is pinned to the screen edge with an arrow aimed at them; a marker behind terrain dims instead of lying, and a gap past 20 km reads "elsewhere" rather than a number you cannot act on
-- Team-only through `TeamRegistry.SameTeam` (no team, no markers), silent inside four metres where the in-world nameplate already owns the job, and switchable under Settings - Interface - World HUD as **Team Locator**
-
-### 18.16.0-dev - Team Pings
-- The ping key (middle mouse, rebindable as **Ping Location**) plants a transient team marker on the point under the crosshair, or 60 m out when the crosshair meets nothing
-- A ping lasts 8 s, is rate-limited to one per 1.5 s per player, and is only ever drawn for the pinger and their teammates - `PingSync` enforces the team rule where the ping is SENT, and the pinger's own marker goes up locally before the wire is touched
-- `UI/PingMarkerHud` draws a pulsing ring with the pinger's name and live distance (cyan "You" for your own, amber for a teammate), and turns an off-screen ping into a screen-edge arrow pointing at it
+- Both marker layers use one documented `AimRotationDegrees` helper; positions, distances, and on-screen markers are unchanged
+- Pings and teammate arrows now point to their off-screen targets consistently
+- No API, save, or network changes
 
 ### Locked Decisions
 - **Networking stack:** Fish-Net (free, MIT, actively maintained, better performance headroom than Mirror, cleaner API than NGO for this scale).
