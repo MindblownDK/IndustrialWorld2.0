@@ -58,7 +58,15 @@ namespace VoxelEngine.Crafting
         [Tooltip("Output tank. Auto-typed: adopts whatever liquid the running recipe produces first (Refined Oil, Heavy Fuel Oil, MGO).")]
         public MachineFluidTank fluidOut = new MachineFluidTank("Fluid Out", 2000f, LiquidType.RefinedOil, autoType: true);
 
-        public IReadOnlyList<MachineFluidTank> FluidTanks => new[] { fluidIn, fluidOut };
+        private readonly MachineFluidTank[] _fluidTankView = new MachineFluidTank[2];
+        private readonly ItemContainer[] _inArr = new ItemContainer[1], _outArr = new ItemContainer[1];
+        private MachineFluidStore _fluidStore;
+        [SerializeField] private VoxelEngine.Simulation.OfflineClock _offline;
+        private const int MaxOfflineBatches = 512;
+        public IReadOnlyList<MachineFluidTank> FluidTanks
+        {
+            get { _fluidTankView[0] = fluidIn; _fluidTankView[1] = fluidOut; return _fluidTankView; }
+        }
 
         [Header("Tuning")]
         [Tooltip("Base watts/s drawn while a batch is in progress. Multiplied by recipe.powerDrawMultiplier and efficiency upgrades.")]
@@ -80,6 +88,8 @@ namespace VoxelEngine.Crafting
         /// <summary>18.15.0-dev: every socketed module, read once per container change.</summary>
         public VoxelEngine.Simulation.MachineModuleProfile Modules { get; private set; }
             = VoxelEngine.Simulation.MachineModuleProfile.Identity;
+        public int LastOfflineBatches { get; private set; }
+        public bool OfflineCatchUpCapped { get; private set; }
 
         private void Awake()
         {
@@ -92,6 +102,9 @@ namespace VoxelEngine.Crafting
             RecalculateUpgrades();
         }
 
+        private void OnEnable() => SettleOfflineProduction(_offline.Claim());
+        private void OnDisable() => _offline.Touch();
+
         private void OnDestroy()
         {
             if (upgradeC != null) upgradeC.OnChanged -= RecalculateUpgrades;
@@ -100,7 +113,9 @@ namespace VoxelEngine.Crafting
         public void EnsureContainers()
         {
             if (inputC   == null) inputC   = new ItemContainer("Inputs",   INPUT_SLOTS);   else inputC.Resize(INPUT_SLOTS);
-            if (outputC  == null) outputC  = new ItemContainer("Outputs",  OUTPUT_SLOTS);  else outputC.Resize(OUTPUT_SLOTS);
+            if (outputC  == null) outputC  = new ItemContainer("Outputs", OUTPUT_SLOTS);  else outputC.Resize(OUTPUT_SLOTS);
+            _inArr[0] = inputC;
+            _outArr[0] = outputC;
             // 18.15.0-dev: shared module system sizes the slots and installs the role filter.
             upgradeC = VoxelEngine.Simulation.MachineModules.Prepare(
                 upgradeC, "Upgrades", UPGRADE_SLOTS, MachineModuleSupport.All);
@@ -119,6 +134,8 @@ namespace VoxelEngine.Crafting
             state.recipeName = MachineProcessPersistence.NameOf(_current);
             state.selectedRecipeName = MachineProcessPersistence.NameOf(selectedRecipe);
             state.progressSeconds = Mathf.Max(0f, _progress);
+            if (isActiveAndEnabled) _offline.Touch();
+            state.SetText("offlineClock", _offline.lastServicedAt.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
             MachineProcessPersistence.CaptureTanks(state, FluidTanks);
         }
 
@@ -134,6 +151,13 @@ namespace VoxelEngine.Crafting
             _progress = _current == null
                 ? 0f
                 : Mathf.Clamp(state.progressSeconds, 0f, EffectiveBatchTime(_current));
+            double now = VoxelEngine.Simulation.OfflineClock.Now;
+            string savedClock = state.GetText("offlineClock", "");
+            if (!double.TryParse(savedClock, System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out double last)
+                || double.IsNaN(last) || double.IsInfinity(last) || last < 0d || last > now) last = now;
+            _offline.lastServicedAt = last;
+            SettleOfflineProduction(_offline.Claim());
         }
 
         // ── IItemPortHost ───────────────────────────────────────────────────
@@ -166,6 +190,7 @@ namespace VoxelEngine.Crafting
         private void Update()
         {
             EnsureContainers();
+            _offline.Touch();
 
             // Drive power draw.
             float wantWatts = (_current != null)
@@ -184,6 +209,27 @@ namespace VoxelEngine.Crafting
                 CompleteBatch();
         }
 
+        private void SettleOfflineProduction(float seconds)
+        {
+            LastOfflineBatches = 0;
+            OfflineCatchUpCapped = false;
+            if (seconds <= 0f) return;
+            if (_current == null) _current = FindRecipe();
+            float work = seconds * Mathf.Max(0.01f, SpeedMultiplier);
+            for (int i = 0; i < MaxOfflineBatches && work > 0f && _current != null; i++)
+            {
+                float duration = EffectiveBatchTime(_current);
+                float needed = Mathf.Max(0f, duration - _progress);
+                if (work < needed) { _progress += work; break; }
+                work -= needed;
+                _progress = duration;
+                CompleteBatch();
+                if (_progress >= duration) break;
+                LastOfflineBatches++;
+            }
+            OfflineCatchUpCapped = LastOfflineBatches == MaxOfflineBatches && work > 0f && _current != null;
+        }
+
         private float EffectiveBatchTime(ProcessingRecipe r)
             => Mathf.Max(0.1f, r.secondsPerBatch);
 
@@ -200,10 +246,14 @@ namespace VoxelEngine.Crafting
         // ============================================================
         //                           RECIPE
         // ============================================================
-        private IFluidStore Fluids() => new MachineFluidStore(FluidTanks);
+        private IFluidStore Fluids()
+        {
+            var tanks = FluidTanks;
+            return _fluidStore ??= new MachineFluidStore(tanks);
+        }
 
-        private ItemContainer[] InArr  => new[] { inputC };
-        private ItemContainer[] OutArr => new[] { outputC };
+        private ItemContainer[] InArr  => _inArr;
+        private ItemContainer[] OutArr => _outArr;
 
         /// <summary>Player-selected recipe (from the UI). Null = auto-pick the first runnable.</summary>
         [System.NonSerialized] public ProcessingRecipe selectedRecipe;

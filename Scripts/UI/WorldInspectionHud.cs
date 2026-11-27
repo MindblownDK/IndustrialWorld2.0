@@ -558,13 +558,26 @@ namespace VoxelEngine.UI
                 return true;
             }
 
+            var oilRefinery = CachedComponent<VoxelEngine.Crafting.OilRefinery>(hit.collider);
+            if (oilRefinery != null)
+            {
+                info.title = "Oil Refinery";
+                info.detail = oilRefinery.Current != null ? $"OIL REFINING · {oilRefinery.Current.name.ToUpperInvariant()}" : "OIL REFINING";
+                info.status = $"{(oilRefinery.IsOnline ? "ONLINE" : "OFFLINE")} · BATCH {Mathf.Clamp01(oilRefinery.Progress01) * 100f:0}%"
+                    + (oilRefinery.OfflineCatchUpCapped ? " · CATCH-UP CAPPED"
+                        : oilRefinery.LastOfflineBatches > 0 ? $" · OFFLINE +{oilRefinery.LastOfflineBatches} BATCHES" : "");
+                return true;
+            }
+
             var distillation = CachedComponent<VoxelEngine.Crafting.DistillationPlant>(hit.collider);
             if (distillation != null)
             {
                 info.title = "Distillation Plant";
                 info.detail = "FRACTIONATION · OFF-GAS";
                 info.status = $"Accumulation {distillation.OffGasStored:0.#}/{distillation.offGasBufferCapacity:0.#} units · Buffer pressure {distillation.OffGasPressure01 * 100f:0}%"
-                    + (distillation.OffGasBackedUp ? " · BACK-PRESSURE" : distillation.OffGasStored > 0.01f ? " · awaiting gas line / flare" : " · clear");
+                    + (distillation.OffGasBackedUp ? " · BACK-PRESSURE" : distillation.OffGasStored > 0.01f ? " · awaiting gas line / flare" : " · clear")
+                    + (distillation.OfflineCatchUpCapped ? " · CATCH-UP CAPPED"
+                        : distillation.LastOfflineBatches > 0 ? $" · OFFLINE +{distillation.LastOfflineBatches} BATCHES" : "");
                 return true;
             }
 

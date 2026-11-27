@@ -100,6 +100,10 @@ namespace VoxelEngine.Crafting
         private ProcessingRecipe _current;
         private float _progress;
         private PowerConsumer _power;
+        [SerializeField] private VoxelEngine.Simulation.OfflineClock _offline;
+        private const int MaxOfflineBatches = 512;
+        public int LastOfflineBatches { get; private set; }
+        public bool OfflineCatchUpCapped { get; private set; }
 
         public float Progress01           => _current == null ? 0 : _progress / EffectiveBatchTime(_current);
         public ProcessingRecipe Current   => _current;
@@ -155,6 +159,9 @@ namespace VoxelEngine.Crafting
             if (_power == null) _power = gameObject.AddComponent<PowerConsumer>();
             _power.connectRadius = 2.6f;
         }
+
+        private void OnEnable() => SettleOfflineProduction(_offline.Claim());
+        private void OnDisable() => _offline.Touch();
 
         public void EnsureContainers()
         {
@@ -222,6 +229,8 @@ namespace VoxelEngine.Crafting
             state.recipeName = MachineProcessPersistence.NameOf(_current);
             state.selectedRecipeName = MachineProcessPersistence.NameOf(selectedRecipe);
             state.progressSeconds = Mathf.Max(0f, _progress);
+            if (isActiveAndEnabled) _offline.Touch();
+            state.SetText("offlineClock", _offline.lastServicedAt.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
             MachineProcessPersistence.CaptureTanks(state, FluidTanks);
             state.SetExtra("offGasStored", OffGasStored);
         }
@@ -241,6 +250,13 @@ namespace VoxelEngine.Crafting
             _progress = _current == null
                 ? 0f
                 : Mathf.Clamp(state.progressSeconds, 0f, EffectiveBatchTime(_current));
+            double now = VoxelEngine.Simulation.OfflineClock.Now;
+            string savedClock = state.GetText("offlineClock", "");
+            if (!double.TryParse(savedClock, System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out double last)
+                || double.IsNaN(last) || double.IsInfinity(last) || last < 0d || last > now) last = now;
+            _offline.lastServicedAt = last;
+            SettleOfflineProduction(_offline.Claim());
         }
 
         // ── IItemPortHost ───────────────────────────────────────────────────
@@ -273,6 +289,7 @@ namespace VoxelEngine.Crafting
         private void Update()
         {
             EnsureContainers();
+            _offline.Touch();
             RouteOffGas();
 
             // Drive power draw.
@@ -326,6 +343,27 @@ namespace VoxelEngine.Crafting
                 float eased = Mathf.MoveTowardsAngle(current, target, step);
                 needle.localRotation = Quaternion.Euler(0f, 0f, eased);
             }
+        }
+
+        private void SettleOfflineProduction(float seconds)
+        {
+            LastOfflineBatches = 0;
+            OfflineCatchUpCapped = false;
+            if (seconds <= 0f) return;
+            if (_current == null) _current = FindRecipe();
+            float work = seconds * Mathf.Max(0.01f, Modules.speedMultiplier);
+            for (int i = 0; i < MaxOfflineBatches && work > 0f && _current != null; i++)
+            {
+                float duration = EffectiveBatchTime(_current);
+                float needed = Mathf.Max(0f, duration - _progress);
+                if (work < needed) { _progress += work; break; }
+                work -= needed;
+                _progress = duration;
+                CompleteBatch();
+                if (_progress >= duration) break;
+                LastOfflineBatches++;
+            }
+            OfflineCatchUpCapped = LastOfflineBatches == MaxOfflineBatches && work > 0f && _current != null;
         }
 
         private float EffectiveBatchTime(ProcessingRecipe r)

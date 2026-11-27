@@ -1,9 +1,30 @@
 # IndustrialCrusaders — Changelog
 
 **Branch:** `Dev`  
-**Current Version:** `18.24.0`
+**Current Version:** `18.25.0`
 
 All release notes are maintained here so `Roadmap.md` remains focused on planned work and execution status.
+
+### [18.25.0] Offline Refinery Production
+
+**Type:** MINOR - stationary oil refining and distillation settle saved batches on wake under the existing offline-time policy. Catch-up is limited to 512 completed batches per settlement.
+
+**GitHub title:** `[18.25.0] Keep refineries producing while away`
+
+#### Added
+
+- **Oil Refinery and Distillation Plant resume saved batches and process stored feedstock while unloaded**, using the existing 45%-efficiency, 12-hour-capped `OfflineClock` and shared machine-process save payload.
+- **Catch-up uses each machine's existing recipe, tank, buffer, and module rules**, with a 512-batch safety cap per settlement; no background factory ticking is added.
+- **Top-left inspection reports offline batch yield and flags a capped catch-up.** Oil Refinery's item arrays and fluid view are cached to avoid per-frame query allocations.
+
+#### Validation
+
+- `git diff --check`, C# delimiter checks, and targeted offline-clock/recipe/persistence/HUD source checks passed.
+- Unity compilation and runtime/playtest validation were not available; no build or in-game success is claimed.
+
+#### Manual Unity steps
+
+- None. Existing refinery prefabs and the shared machine-process save path are used; no setup-wizard, scene, prefab, or `.meta` changes.
 
 ### [18.24.0] Offline Static Biofarm Production
 
