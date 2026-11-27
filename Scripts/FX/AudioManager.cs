@@ -158,9 +158,9 @@ namespace VoxelEngine.FX
                 Mixer.SetFloat(P_MASTER, LinearToDb(master01));
                 Mixer.SetFloat(P_MUSIC,  LinearToDb(music01));
                 Mixer.SetFloat(P_SFX,    LinearToDb(sfx01));
-                // Keep the listener at unity gain so the mixer is the single
-                // source of truth (avoids double-attenuation).
-                AudioListener.volume = 1f;
+                // Mute at both layers: un-routed AudioSources still obey the
+                // listener, while routed sources also see the mixer master.
+                AudioListener.volume = master01 <= 0.0001f ? 0f : 1f;
             }
             else
             {

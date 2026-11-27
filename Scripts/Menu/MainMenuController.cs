@@ -503,13 +503,8 @@ namespace VoxelEngine.Menu
             cloneBtn.style.minWidth = 82;
             cloneBtn.style.marginBottom = 4;
             side.Add(cloneBtn);
-            var delBtn = BuildIconSmallButton(LucideIcons.Trash, "DEL", () =>
-            {
-                _session.DeleteWorld(w.name);
-                _menuStatus = $"Deleted world '{w.name}'.";
-                if (_expandedAutosaveWorld == w.name) _expandedAutosaveWorld = string.Empty;
-                BuildUI();
-            }, T.AccentRed);
+            var delBtn = BuildIconSmallButton(LucideIcons.Trash, "DEL",
+                () => ShowDeleteWorldConfirmation(w.name), T.AccentRed);
             delBtn.style.minWidth = 82;
             delBtn.style.minHeight = 26;
             delBtn.style.fontSize = 9;
@@ -519,6 +514,59 @@ namespace VoxelEngine.Menu
             if (savesExpanded)
                 card.Add(BuildAutosaveSlots(w.name, true));
             return card;
+        }
+
+        private void ShowDeleteWorldConfirmation(string worldName)
+        {
+            if (_root == null) return;
+            var overlay = new VisualElement { name = "DeleteWorldConfirmOverlay" };
+            overlay.style.position = Position.Absolute;
+            overlay.style.left = 0; overlay.style.top = 0; overlay.style.right = 0; overlay.style.bottom = 0;
+            overlay.style.alignItems = Align.Center;
+            overlay.style.justifyContent = Justify.Center;
+            overlay.pickingMode = PickingMode.Position;
+
+            var dim = new VisualElement();
+            dim.style.position = Position.Absolute;
+            dim.style.left = 0; dim.style.top = 0; dim.style.right = 0; dim.style.bottom = 0;
+            dim.style.backgroundColor = new StyleColor(new Color(0.02f, 0.025f, 0.04f, 0.72f));
+            dim.pickingMode = PickingMode.Position;
+            overlay.Add(dim);
+
+            var card = MakePanel(480, 0);
+            card.pickingMode = PickingMode.Position;
+            var title = new Label("DELETE WORLD?");
+            title.style.color = new StyleColor(T.AccentRed);
+            title.style.fontSize = 18;
+            title.style.unityFontStyleAndWeight = FontStyle.Bold;
+            card.Add(title);
+            card.Add(T.AccentDivider());
+            var message = new Label($"Permanently delete '{worldName}' and its saved data?");
+            message.style.color = new StyleColor(T.TextSecondary);
+            message.style.whiteSpace = WhiteSpace.Normal;
+            message.style.marginTop = 8;
+            message.style.marginBottom = 16;
+            card.Add(message);
+
+            var actions = new VisualElement();
+            actions.style.flexDirection = FlexDirection.Row;
+            actions.style.justifyContent = Justify.FlexEnd;
+            var cancel = T.ActionButton("CANCEL", () => overlay.RemoveFromHierarchy(), T.BgSlot);
+            cancel.style.marginRight = 8;
+            actions.Add(cancel);
+            actions.Add(T.ActionButton("ACCEPT", () =>
+            {
+                overlay.RemoveFromHierarchy();
+                _session.DeleteWorld(worldName);
+                _menuStatus = $"Deleted world '{worldName}'.";
+                if (_expandedAutosaveWorld == worldName) _expandedAutosaveWorld = string.Empty;
+                BuildUI();
+            }, T.AccentRed));
+            card.Add(actions);
+
+            overlay.Add(card);
+            _root.Add(overlay);
+            overlay.BringToFront();
         }
 
         private VisualElement BuildAutosaveSlots(string worldName, bool expanded)

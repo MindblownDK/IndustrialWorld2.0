@@ -125,6 +125,9 @@ namespace VoxelEngine.UI
         /// <summary>Audio — Master / Music / SFX, all on a clean 0–100 scale.</summary>
         public static void AudioTab(VisualElement p, Action rebuild, MonoBehaviour host = null)
         {
+            p.Add(ToggleRow("Mute Game Audio", "Silence game output without changing saved volume levels.",
+                GameSettings.AudioMuted, on => GameSettings.AudioMuted = on));
+            p.Add(T.Spacer(12));
             p.Add(PercentSliderRow("Master Volume", Mathf.RoundToInt(GameSettings.MasterVolume * 100f),
                 v => GameSettings.MasterVolume = v / 100f));
             p.Add(T.Spacer(12));

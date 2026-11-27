@@ -60,6 +60,7 @@ namespace VoxelEngine.Settings
         private const string K_SENS         = "ve.mouseSens";
         private const string K_INVERT_Y     = "ve.invertY";
         private const string K_VOL          = "ve.masterVolume";
+        private const string K_AUDIO_MUTED  = "ve.audioMuted";
         private const string K_VOL_MUSIC    = "ve.musicVolume";
         private const string K_VOL_SFX      = "ve.sfxVolume";
         private const string K_AUTOSAVE     = "ve.autosaveSeconds";
@@ -284,6 +285,11 @@ namespace VoxelEngine.Settings
 
         // ----- Audio -----
         public static float MasterVolume     { get => PlayerPrefs.GetFloat(K_VOL, DEFAULT_VOLUME); set { PlayerPrefs.SetFloat(K_VOL, value); Apply(); } }
+        public static bool AudioMuted
+        {
+            get => PlayerPrefs.GetInt(K_AUDIO_MUTED, MasterVolume <= 0.0001f ? 1 : 0) != 0;
+            set { PlayerPrefs.SetInt(K_AUDIO_MUTED, value ? 1 : 0); PlayerPrefs.Save(); Apply(); }
+        }
         public static float MusicVolume      { get => PlayerPrefs.GetFloat(K_VOL_MUSIC, DEFAULT_MUSIC); set { PlayerPrefs.SetFloat(K_VOL_MUSIC, value); Apply(); } }
         public static float SfxVolume        { get => PlayerPrefs.GetFloat(K_VOL_SFX, DEFAULT_SFX); set { PlayerPrefs.SetFloat(K_VOL_SFX, value); Apply(); } }
 
@@ -451,6 +457,14 @@ namespace VoxelEngine.Settings
         };
 
         // ----- Apply / Notify -----
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+        private static void ApplySavedAudioOnStartup()
+        {
+            VoxelEngine.FX.AudioManager.ApplyVolumes(
+                AudioMuted ? 0f : Mathf.Clamp01(MasterVolume),
+                Mathf.Clamp01(MusicVolume), Mathf.Clamp01(SfxVolume));
+        }
+
         public static void ApplyAll()
         {
             MigrateIfNeeded();
@@ -564,7 +578,7 @@ namespace VoxelEngine.Settings
             // Route all three volumes through the AudioManager (AudioMixer when
             // present, AudioListener fallback otherwise).
             VoxelEngine.FX.AudioManager.ApplyVolumes(
-                Mathf.Clamp01(MasterVolume), Mathf.Clamp01(MusicVolume), Mathf.Clamp01(SfxVolume));
+                AudioMuted ? 0f : Mathf.Clamp01(MasterVolume), Mathf.Clamp01(MusicVolume), Mathf.Clamp01(SfxVolume));
 
             int targetDisplay = Mathf.Clamp(DisplayIndex, 0, Mathf.Max(0, Display.displays.Length - 1));
             if (targetDisplay > 0 && targetDisplay < Display.displays.Length && !Display.displays[targetDisplay].active)
@@ -619,6 +633,7 @@ namespace VoxelEngine.Settings
             MouseSensitivity = DEFAULT_SENS;
             InvertY          = DEFAULT_INVERT_Y;
             MasterVolume     = DEFAULT_VOLUME;
+            AudioMuted       = false;
             MusicVolume      = DEFAULT_MUSIC;
             SfxVolume        = DEFAULT_SFX;
             AutosaveSeconds  = DEFAULT_AUTOSAVE;

@@ -1,6 +1,6 @@
 # IndustrialCrusaders — Active Systems Map
 
-**Branch:** `Dev` · **Audit version:** `18.19.0-dev` · **Scope audited:** fractionation, gas routing, maritime engine fuel, flare disposal, and world inspection.
+**Branch:** `Dev` · **Audit version:** `18.19.1-dev` · **Scope audited:** audio initialization, settings UI, save deletion, and confirmation flow.
 
 This file is the one-page answer to "what owns what". Keep it current: one row per system, the script that owns the state, and what it must not start doing. If a system is not in this table, it is either editor-only or it has been deleted — there is no third case.
 
@@ -34,6 +34,8 @@ This file is the one-page answer to "what owns what". Keep it current: one row p
 | **Storage / logistics** | `Storage/StorageNetwork`, `StorageUI`, `Transport/LogisticsNetwork`, `Transport/ItemPortRouting` | racks, disks, ports, drone dispatch | scan for peers per frame |
 | **Navigation** | `Navigation/GridRoutePlanner`, `RoadRoutePlanner`, `NavFlightAutopilot`, `RoadWheelAutopilot` | routes, autopilot, waymarks | raycast per frame per agent |
 | **UI shell** | `UI/GameUIController` (mount owner), `UI/UIState` (the per-frame world-input ownership snapshot), `UI/UITheme`, `UI/RadialWheelController` + `RadialWheelBase` | which panel is up, **who owns the mouse** and shared radial-wheel prompt state | let two layers own the same key; rebuild an unchanged radial prompt |
+| **Audio preferences** | `Settings/GameSettings`, `FX/AudioManager`, `UI/SettingsUI` | persisted mute/volume and startup application to mixer/listener; Audio tab control state | wait for a settings interaction before applying saved audio |
+| **World save management** | `Menu/MainMenuController`, `Menu/WorldSession` | saved-world listing and explicit delete confirmation | delete a world directly from its row without confirmation |
 | **HUD layers** | `UI/InteractionHud`, `UI/WorldInspectionHud`, `BuildCostHud`, `VitalsHud`, `PingMarkerHud`, `TeamLocatorHud`, `CockpitAlertHud`, … | contextual prompts, cached crosshair inspection, and markers; inspection text is dirty-checked | rebuild a string when nothing changed |
 | **Persistence** | `Persistence/WorldStatePersistence` (7,027 lines — the single save authority) | world, player, grid and machine saves | be a second place that resolves item ids |
 | **Editor / authoring** | `Editor/Core/VoxelEngineSetupWindow` (17,585 lines), `Editor/**` | every prefab, item, recipe and research node | run at runtime; `#if UNITY_EDITOR` only |
