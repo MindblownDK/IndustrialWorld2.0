@@ -605,6 +605,17 @@ namespace VoxelEngine.UI
                 return true;
             }
 
+            var cargoPad = CachedComponent<VoxelEngine.Transport.CargoLaunchPad>(hit.collider);
+            if (cargoPad != null)
+            {
+                info.title = cargoPad.PadName;
+                info.detail = $"INTERPLANETARY CARGO · {cargoPad.role.ToString().ToUpperInvariant()}";
+                info.status = $"{cargoPad.Status} · HOLD {cargoPad.HeldItemCount} items · INBOUND " +
+                    VoxelEngine.Transport.CargoFlightRegistry.CountInboundTo(cargoPad.PadName)
+                    + $" · HANDOFF {cargoPad.handoffMode}: {cargoPad.HandoffStatus}";
+                return true;
+            }
+
             var groundPad = CachedComponent<VoxelEngine.Navigation.StaticRefuelPad>(hit.collider);
             if (groundPad != null)
             {

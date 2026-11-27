@@ -46,14 +46,42 @@ namespace VoxelEngine.Transport
         Receive = 1,
     }
 
-    /// <summary>A shipment in transit between two bodies.</summary>
+    public enum CargoPadHandoffMode { Off = 0, RailStation = 1, DroneNetwork = 2 }
+
+    [System.Serializable]
+    public sealed class CargoManifestItem
+    {
+        public ItemDefinition Item;
+        public int Count;
+        public CargoManifestItem(ItemDefinition item, int count) { Item = item; Count = count; }
+    }
+
+    /// <summary>A shipment and its mixed-item manifest in transit between two bodies.</summary>
     public class CargoFlight
     {
         public string OriginPad;
         public string DestinationPad;
         public string DestinationBody;
-        public ItemDefinition Item;
-        public int Count;
+        public List<CargoManifestItem> Manifest = new();
+
+        public ItemDefinition Item
+        {
+            get
+            {
+                for (int i = 0; i < Manifest.Count; i++)
+                    if (Manifest[i] != null && Manifest[i].Count > 0 && Manifest[i].Item != null) return Manifest[i].Item;
+                return null;
+            }
+        }
+        public int Count
+        {
+            get
+            {
+                int total = 0;
+                for (int i = 0; i < Manifest.Count; i++) total += Manifest[i]?.Count ?? 0;
+                return total;
+            }
+        }
 
         /// <summary>Seconds of flight remaining.</summary>
         public float Remaining;
@@ -80,12 +108,13 @@ namespace VoxelEngine.Transport
 
         [Header("Operation")]
         public PadRole role = PadRole.Send;
+        [Tooltip("On RECEIVE pads, forward held cargo into the nearest compatible train or drone-logistics buffer.")]
+        public CargoPadHandoffMode handoffMode;
 
         [Tooltip("Pad this one ships to, by name. Only meaningful for a SEND pad.")]
         public string destinationPad = "";
 
-        [Tooltip("Items per launch. A launch is all-or-nothing: a pad waits until it has " +
-                 "a full load, so the player is not billed a whole flight for one ingot.")]
+        [Tooltip("Total items per launch across all item types. A pad waits for a full manifest.")]
         public int launchSize = 100;
 
         [Tooltip("Power drawn while fuelling a launch.")]
@@ -105,6 +134,21 @@ namespace VoxelEngine.Transport
         [SerializeField] private ItemContainer _hold;
 
         public string Status { get; private set; } = "Idle";
+        public string HandoffStatus { get; private set; } = "Off";
+        public int HeldItemCount
+        {
+            get
+            {
+                int total = 0;
+                var hold = Hold;
+                for (int i = 0; i < hold.Size; i++)
+                {
+                    var slot = hold.GetSlot(i);
+                    if (slot != null && !slot.IsEmpty) total += slot.count;
+                }
+                return total;
+            }
+        }
 
         /// <summary>
         /// Role backing field. Changing the role flips which way the ports face, so the
@@ -271,6 +315,7 @@ namespace VoxelEngine.Transport
                 Status = inbound > 0
                     ? $"Receiving  ·  {inbound} flight(s) inbound"
                     : "Receiving  ·  nothing inbound";
+                TickHandoff();
                 return;
             }
 
@@ -306,12 +351,9 @@ namespace VoxelEngine.Transport
                 return;
             }
 
-            // A launch is all-or-nothing. Shipping partial loads would mean a trickle of
-            // flights each costing a full fuelling cycle, which is the opposite of what
-            // bulk freight is for.
-            if (!TryTakeFullLoad(out var item, out int count))
+            if (!TryTakeFullLoad(out var manifest))
             {
-                Status = $"Loading  ·  need {launchSize} of one item";
+                Status = $"Loading · need {Mathf.Max(1, launchSize)} items in hold";
                 if (_power != null) _power.wattsPerSecond = powerDraw * 0.1f;
                 return;
             }
@@ -324,42 +366,138 @@ namespace VoxelEngine.Transport
                 OriginPad = PadName,
                 DestinationPad = target.PadName,
                 DestinationBody = target.BodyName,
-                Item = item,
-                Count = count,
+                Manifest = manifest,
                 Remaining = seconds,
                 Total = seconds,
             });
 
-            Status = $"Launched {count} x {item.displayName} to {target.PadName}";
+            int total = 0;
+            for (int i = 0; i < manifest.Count; i++) total += manifest[i].Count;
+            Status = $"Launched {total} items · {manifest.Count} types to {target.PadName}";
         }
 
-        /// <summary>
-        /// Removes a full launch load of a single item, or nothing at all. Returns false
-        /// when no single item has reached the launch size.
-        /// </summary>
-        private bool TryTakeFullLoad(out ItemDefinition item, out int count)
+        /// <summary>Removes a complete mixed manifest only after the hold can fill it.</summary>
+        private bool TryTakeFullLoad(out List<CargoManifestItem> manifest)
         {
-            item = null;
-            count = 0;
-
+            manifest = null;
             var hold = Hold;
+            int remaining = Mathf.Max(1, launchSize), availableTotal = 0;
             for (int i = 0; i < hold.Size; i++)
             {
                 var slot = hold.GetSlot(i);
+                if (slot != null && !slot.IsEmpty) availableTotal += slot.count;
+            }
+            if (availableTotal < remaining) return false;
+
+            manifest = new List<CargoManifestItem>(hold.Size);
+            for (int i = 0; i < hold.Size && remaining > 0; i++)
+            {
+                var slot = hold.GetSlot(i);
                 if (slot == null || slot.IsEmpty || slot.item == null) continue;
+                var item = slot.item;
+                int take = Mathf.Min(remaining, hold.CountOf(item));
+                if (take <= 0) continue;
+                int removed = hold.Remove(item, take);
+                if (removed <= 0) continue;
+                manifest.Add(new CargoManifestItem(item, removed));
+                remaining -= removed;
+            }
 
-                int available = hold.CountOf(slot.item);
-                if (available < launchSize) continue;
+            if (remaining > 0)
+            {
+                for (int i = 0; i < manifest.Count; i++)
+                    hold.Insert(new ItemStack(manifest[i].Item, manifest[i].Count));
+                manifest = null;
+                return false;
+            }
+            hold.RaiseChanged();
+            return true;
+        }
 
-                int taken = hold.Remove(slot.item, launchSize);
-                if (taken <= 0) continue;
+        private void TickHandoff()
+        {
+            if (handoffMode == CargoPadHandoffMode.Off)
+            {
+                HandoffStatus = "Off";
+                return;
+            }
+            if (HeldItemCount == 0)
+            {
+                HandoffStatus = "No cargo to forward";
+                return;
+            }
 
-                hold.RaiseChanged();
-                item = slot.item;
-                count = taken;
-                return true;
+            int moved = 0;
+            const int budget = 20;
+            if (handoffMode == CargoPadHandoffMode.RailStation)
+            {
+                VoxelEngine.Building.RailStation station = null;
+                float bestSq = VoxelEngine.Transport.DronePort.ServiceRadius * VoxelEngine.Transport.DronePort.ServiceRadius;
+                for (int i = 0; i < VoxelEngine.Building.RailStation.All.Count; i++)
+                {
+                    var candidate = VoxelEngine.Building.RailStation.All[i];
+                    if (candidate == null || candidate.role != VoxelEngine.Building.StationRole.Load
+                        || (candidate.filter != null && !HasHeldItem(candidate.filter))) continue;
+                    float distance = (candidate.transform.position - transform.position).sqrMagnitude;
+                    if (distance >= bestSq) continue;
+                    bestSq = distance;
+                    station = candidate;
+                }
+                if (station != null) moved = TransferHoldTo(station.Hold, budget, station.filter);
+            }
+            else if (handoffMode == CargoPadHandoffMode.DroneNetwork)
+            {
+                var network = VoxelEngine.Transport.LogisticsNetwork.Instance;
+                if (network != null)
+                {
+                    foreach (var chest in network.AllChests)
+                    {
+                        if (moved >= budget) break;
+                        if (chest == null || chest.container == null || !chest.SuppliesNetwork
+                            || (chest.transform.position - transform.position).sqrMagnitude
+                                > VoxelEngine.Transport.DronePort.ServiceRadius * VoxelEngine.Transport.DronePort.ServiceRadius) continue;
+                        moved += TransferHoldTo(chest.container, budget - moved, null);
+                    }
+                }
+            }
+
+            HandoffStatus = moved > 0
+                ? $"Forwarded {moved} items · {handoffMode}"
+                : handoffMode == CargoPadHandoffMode.RailStation
+                    ? "Waiting for matching LOAD station"
+                    : "Waiting for nearby drone-network Provider chest";
+        }
+
+        private bool HasHeldItem(ItemDefinition item)
+        {
+            for (int i = 0; i < Hold.Size; i++)
+            {
+                var slot = Hold.GetSlot(i);
+                if (slot != null && !slot.IsEmpty && slot.item == item) return true;
             }
             return false;
+        }
+
+        private int TransferHoldTo(ItemContainer destination, int budget, ItemDefinition filter)
+        {
+            if (destination == null || budget <= 0) return 0;
+            int moved = 0;
+            for (int i = 0; i < Hold.Size && moved < budget; i++)
+            {
+                var slot = Hold.GetSlot(i);
+                if (slot == null || slot.IsEmpty || slot.item == null || (filter != null && slot.item != filter)) continue;
+                int offeredCount = Mathf.Min(slot.count, budget - moved);
+                var parcel = new ItemStack { item = slot.item, count = offeredCount, durability = slot.durability, payload = slot.payload };
+                var leftover = destination.Insert(parcel);
+                int accepted = offeredCount - (leftover?.count ?? 0);
+                if (accepted > 0) moved += Hold.Remove(slot.item, accepted);
+            }
+            if (moved > 0)
+            {
+                Hold.RaiseChanged();
+                destination.RaiseChanged();
+            }
+            return moved;
         }
 
         /// <summary>Puts a delivered shipment into this pad's hold.</summary>

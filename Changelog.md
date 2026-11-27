@@ -1,9 +1,52 @@
 # IndustrialCrusaders — Changelog
 
 **Branch:** `Dev`  
-**Current Version:** `18.21.0`
+**Current Version:** `18.23.0`
 
 All release notes are maintained here so `Roadmap.md` remains focused on planned work and execution status.
+
+### [18.23.0] Automatic Cargo Pad Network Handoff
+
+**Type:** MINOR - receiving pads can forward delivered cargo into nearby train-station or drone-logistics buffers. Handoff selection persists additively; legacy saves default to Off.
+
+**GitHub title:** `[18.23.0] Route received cargo into train and drone networks`
+
+#### Added
+
+- **Receiving pads can forward held cargo to a nearby LOAD rail station or registered drone-network Provider/Buffer chest**, using the existing station and logistics owners rather than a parallel inventory manager.
+- **Handoff is opt-in and bounded to 20 items per one-second pad tick**; station filters and destination capacity are honoured, and unaccepted items remain in the receiving pad.
+- **The selected handoff mode persists with pad state**, and top-left inspection reports the mode and live handoff status while aiming at a pad.
+
+#### Validation
+
+- `git diff --check`, C# delimiter checks, and targeted routing/persistence/HUD checks passed.
+- Unity compilation and runtime/playtest validation were not available; no build or in-game success is claimed.
+
+#### Manual Unity steps
+
+- None. The existing CargoLaunchPad component exposes the handoff mode; no scene/prefab wiring or setup-wizard change is required.
+
+### [18.22.0] Mixed-Item Interplanetary Cargo Manifests
+
+**Type:** MINOR - cargo pad launches may contain multiple item types. Existing single-item saves remain loadable; no prefab or setup changes.
+
+**GitHub title:** `[18.22.0] Ship mixed-item cargo manifests`
+
+#### Added
+
+- **Cargo pads now launch a full configured item count across mixed item types**, instead of waiting for one item type alone to reach the threshold.
+- **Flights carry per-item manifest entries.** The destination accepts each stack as capacity allows; any remainder stays in transit and retries, so partial delivery or a full hold cannot destroy cargo.
+- **Save data stores each manifest line by item ID** and restores older single-item flight records through the legacy fields.
+- **CargoPadHud and top-left inspection report manifest size, held items, inbound flights, and pad status.**
+
+#### Validation
+
+- `git diff --check`, C# delimiter checks, and targeted cargo/save wiring checks passed.
+- Unity compilation and runtime/playtest validation were not available; no build or in-game success is claimed.
+
+#### Manual Unity steps
+
+- None. No scene, prefab, setup-wizard, network, or `.meta` changes.
 
 ### [18.21.0] Orbital Map Route Visibility
 

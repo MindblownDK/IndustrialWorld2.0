@@ -183,8 +183,8 @@ namespace VoxelEngine.UI
             _body.Add(roleRow);
 
             Info(_pad.role == PadRole.Send
-                ? $"Ships a full load of {_pad.launchSize} identical items to the chosen pad."
-                : "Receives incoming shipments into this pad's hold.", T.TextMuted);
+                ? $"Ships a full manifest of {_pad.launchSize} items; mixed types are accepted."
+                : "Receives incoming mixed manifests into this pad's hold.", T.TextMuted);
 
             // ── Destination ──
             if (_pad.role == PadRole.Send)
@@ -260,8 +260,11 @@ namespace VoxelEngine.UI
                     ? new Color(0.95f, 0.72f, 0.35f) : new Color(0.45f, 0.88f, 0.60f));
                 row.Add(arrow);
 
-                var text = new Label($"{flight.Count} x {flight.Item.displayName}  " +
-                                     $"{(outbound ? "to " + flight.DestinationPad : "from " + flight.OriginPad)}");
+                string cargo = flight.Manifest.Count == 1 && flight.Item != null
+                    ? $"{flight.Count} x {flight.Item.displayName}"
+                    : $"{flight.Count} items · {flight.Manifest.Count} types";
+                var text = new Label(cargo + "  " +
+                                     (outbound ? "to " + flight.DestinationPad : "from " + flight.OriginPad));
                 text.style.flexGrow = 1;
                 text.style.fontSize = 10;
                 text.style.color = new StyleColor(Color.white);

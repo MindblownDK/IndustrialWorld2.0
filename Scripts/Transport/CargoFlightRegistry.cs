@@ -85,9 +85,8 @@ namespace VoxelEngine.Transport
         {
             if (flight == null || flight.Item == null || flight.Count <= 0) return;
             _flights.Add(flight);
-            Debug.Log($"[Cargo] {flight.OriginPad} launched {flight.Count} x " +
-                      $"{flight.Item.displayName} to {flight.DestinationPad} " +
-                      $"({flight.Total:0} s).");
+            Debug.Log($"[Cargo] {flight.OriginPad} launched {flight.Count} items / " +
+                      $"{flight.Manifest.Count} types to {flight.DestinationPad} ({flight.Total:0} s).");
         }
 
         /// <summary>
@@ -122,26 +121,25 @@ namespace VoxelEngine.Transport
                     continue;
                 }
 
-                int stored = pad.Deliver(flight.Item, flight.Count);
-                if (stored <= 0)
+                for (int m = flight.Manifest.Count - 1; m >= 0; m--)
                 {
-                    // Destination full: circle rather than dump. Same rule - a full hold
-                    // costs the player time, never cargo.
-                    flight.Remaining = 5f;
-                    continue;
+                    var cargo = flight.Manifest[m];
+                    if (cargo == null || cargo.Item == null || cargo.Count <= 0)
+                    { flight.Manifest.RemoveAt(m); continue; }
+                    cargo.Count -= pad.Deliver(cargo.Item, cargo.Count);
+                    if (cargo.Count <= 0) flight.Manifest.RemoveAt(m);
                 }
 
-                if (stored < flight.Count)
+                if (flight.Manifest.Count == 0)
                 {
-                    // Partial delivery: keep the remainder in flight instead of losing it.
-                    flight.Count -= stored;
-                    flight.Remaining = 5f;
-                    continue;
+                    Debug.Log($"[Cargo] {flight.DestinationPad} received a complete manifest.");
+                    _flights.RemoveAt(i);
                 }
-
-                Debug.Log($"[Cargo] {flight.DestinationPad} received {stored} x " +
-                          $"{flight.Item.displayName}.");
-                _flights.RemoveAt(i);
+                else
+                {
+                    // A full hold or partial delivery keeps every undelivered stack in flight.
+                    flight.Remaining = 5f;
+                }
             }
         }
 

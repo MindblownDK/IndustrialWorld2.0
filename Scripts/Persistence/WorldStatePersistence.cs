@@ -1087,6 +1087,7 @@ namespace VoxelEngine.Persistence
                     entry.hasCargoPad = true;
                     entry.cargoPadName = cargoPad.HasCustomName ? cargoPad.PadName : "";
                     entry.cargoPadRole = (int)cargoPad.role;
+                    entry.cargoPadHandoff = (int)cargoPad.handoffMode;
                     entry.cargoPadDestination = cargoPad.destinationPad ?? "";
                     entry.cargoPadBody = cargoPad.BodyName;
                 }
@@ -4358,6 +4359,8 @@ namespace VoxelEngine.Persistence
                     if (System.Enum.IsDefined(typeof(VoxelEngine.Transport.PadRole), sb.cargoPadRole))
                         restoredPad.Role = (VoxelEngine.Transport.PadRole)sb.cargoPadRole;
                     restoredPad.destinationPad = sb.cargoPadDestination ?? "";
+                    if (System.Enum.IsDefined(typeof(VoxelEngine.Transport.CargoPadHandoffMode), sb.cargoPadHandoff))
+                        restoredPad.handoffMode = (VoxelEngine.Transport.CargoPadHandoffMode)sb.cargoPadHandoff;
                     // The recorded body matters most: a pad is restored while the player
                     // may be standing on a completely different world, so it must never
                     // re-sample the active body on load.
@@ -5922,8 +5925,15 @@ namespace VoxelEngine.Persistence
             public string destinationBody;
             public string itemId;
             public int count;
+            public List<SavedCargoManifestItem> manifest = new();
             public float remaining;
             public float total;
+        }
+
+        [Serializable] private class SavedCargoManifestItem
+        {
+            public string itemId;
+            public int count;
         }
 
         [Serializable] private class SavedStationRoom
@@ -6302,10 +6312,11 @@ namespace VoxelEngine.Persistence
             public List<string> itemFilterIds = new();
             public bool hasExporterStock;
             public int exporterStockTarget;
-            // Additive 11.24.0: interplanetary cargo pad identity and routing.
+            // Additive 11.24.0: interplanetary cargo pad identity/routing; 18.23.0 adds saved handoff mode.
             public bool hasCargoPad;
             public string cargoPadName = "";
             public int cargoPadRole;
+            public int cargoPadHandoff;
             public string cargoPadDestination = "";
             public string cargoPadBody = "";
             // Additive 11.15.0: rail station identity/role and switch routing.
@@ -6727,57 +6738,72 @@ namespace VoxelEngine.Persistence
         }
 
         // ── Interplanetary cargo (11.24.0-dev) ────────────────────────────────
-        // The manifest is saved by ITEM ID rather than by reference, the same way every
-        // other container in this save does it, so a flight survives the item database
-        // being rebuilt.
+        // Each manifest line is saved by ITEM ID rather than by reference, so mixed
+        // shipments survive the item database being rebuilt. Empty manifest fields keep
+        // older single-item flight saves loadable.
         private void SaveCargoFlights(SaveData save)
         {
             var flights = VoxelEngine.Transport.CargoFlightRegistry.Flights;
             for (int i = 0; i < flights.Count; i++)
             {
                 var flight = flights[i];
-                if (flight == null || flight.Item == null || flight.Count <= 0) continue;
-                save.cargoFlights.Add(new SavedCargoFlight
+                if (flight == null || flight.Manifest == null || flight.Count <= 0) continue;
+                var entry = new SavedCargoFlight
                 {
                     originPad = flight.OriginPad,
                     destinationPad = flight.DestinationPad,
                     destinationBody = flight.DestinationBody,
-                    itemId = flight.Item.itemId,
-                    count = flight.Count,
                     remaining = flight.Remaining,
                     total = flight.Total,
-                });
+                };
+                for (int m = 0; m < flight.Manifest.Count; m++)
+                {
+                    var cargo = flight.Manifest[m];
+                    if (cargo == null || cargo.Item == null || cargo.Count <= 0) continue;
+                    entry.manifest.Add(new SavedCargoManifestItem { itemId = cargo.Item.itemId, count = cargo.Count });
+                }
+                if (entry.manifest.Count == 0) continue;
+                entry.itemId = entry.manifest[0].itemId; // 11.24 single-item field remains loadable
+                entry.count = entry.manifest[0].count;
+                save.cargoFlights.Add(entry);
             }
         }
 
         private void RestoreCargoFlights(SaveData save)
         {
-            // Always clear: a stale flight from a previous world would otherwise deliver
-            // cargo into this one.
             VoxelEngine.Transport.CargoFlightRegistry.Clear();
             if (save.cargoFlights == null || save.cargoFlights.Count == 0) return;
 
             var restored = new List<VoxelEngine.Transport.CargoFlight>(save.cargoFlights.Count);
             foreach (var entry in save.cargoFlights)
             {
-                if (entry == null || entry.count <= 0) continue;
-                if (!_itemById.TryGetValue(entry.itemId, out var item) || item == null)
-                {
-                    Debug.LogWarning("[WorldState] Cargo flight referenced unknown item '" +
-                                     entry.itemId + "'; the shipment was dropped.");
-                    continue;
-                }
-
-                restored.Add(new VoxelEngine.Transport.CargoFlight
+                if (entry == null) continue;
+                var flight = new VoxelEngine.Transport.CargoFlight
                 {
                     OriginPad = entry.originPad,
                     DestinationPad = entry.destinationPad,
                     DestinationBody = entry.destinationBody,
-                    Item = item,
-                    Count = entry.count,
                     Remaining = entry.remaining,
                     Total = entry.total,
-                });
+                };
+                if (entry.manifest != null && entry.manifest.Count > 0)
+                {
+                    foreach (var cargo in entry.manifest)
+                    {
+                        if (cargo == null || cargo.count <= 0 || string.IsNullOrEmpty(cargo.itemId)) continue;
+                        if (_itemById.TryGetValue(cargo.itemId, out var item) && item != null)
+                            flight.Manifest.Add(new VoxelEngine.Transport.CargoManifestItem(item, cargo.count));
+                        else Debug.LogWarning("[WorldState] Cargo manifest referenced unknown item '" + cargo.itemId + "'.");
+                    }
+                }
+                else if (entry.count > 0 && !string.IsNullOrEmpty(entry.itemId)
+                    && _itemById.TryGetValue(entry.itemId, out var legacyItem) && legacyItem != null)
+                {
+                    flight.Manifest.Add(new VoxelEngine.Transport.CargoManifestItem(legacyItem, entry.count));
+                }
+
+                if (flight.Count > 0) restored.Add(flight);
+                else Debug.LogWarning("[WorldState] Cargo flight had no restorable manifest and was skipped.");
             }
 
             VoxelEngine.Transport.CargoFlightRegistry.Restore(restored);

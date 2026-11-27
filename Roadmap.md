@@ -1,9 +1,9 @@
 # 🏭 IndustrialCrusaders — Factory-Forward Development Roadmap
 
 **Branch:** `Dev`  
-**Current Version:** `18.21.0`
-**Roadmap Version:** `18.21.0`
-**Date:** 27-11-2026
+**Current Version:** `18.23.0`
+**Roadmap Version:** `18.23.0`
+**Date:** 28-11-2026
 **Status:** Working dev version.
 **Release Notes:** [`Changelog.md`](Changelog.md)
 
@@ -30,6 +30,16 @@
 
 ## 0. Recently Done
 
+### 18.23.0 - Automatic Cargo Pad Network Handoff
+- Receiving pads route held cargo into a nearby LOAD station or drone-network Provider/Buffer chest; transfer is bounded to 20 items per one-second pad tick
+- Handoff mode persists with pad state; unavailable or full destinations leave cargo in the pad and inspection reports the handoff status
+- No new manager, scene wiring, or setup step
+
+### 18.22.0 - Mixed-Item Cargo Manifests
+- Cargo pads launch a configured total load across multiple item types; partial destination capacity leaves only the undelivered stacks in transit
+- Per-item flight manifests save by item ID, while legacy single-item cargo saves still restore
+- Pad inspection and the flight board report held/inbound cargo and mixed-manifest size
+
 ### 18.21.0 - Orbital Map Route Visibility
 - The orbital map draws schematic endpoint links and each shuttle's active next stop for up to 16 armed waymark loops within the device's tracking range
 - Map data refreshes at 0.25 s; pooled labels and the existing autopilot registry avoid frame-rate scene scans
@@ -44,16 +54,6 @@
 - Route shuttles deflect around local obstacles with throttled non-alloc probes and align/brake fitted docking ports at connector stops
 - Load/unload switches use registered ship cargo stores and nearby logistics Provider/Buffer chests; choices persist with paused loops
 - Atmospheric flight and strategic hazard rerouting remain open
-
-### 18.19.0-dev - Crude Fractionation Fuel & Off-Gas Loop
-- Tier-matched engine fuel use/output/heat and grade readout; existing per-engine liquid selections remain untouched
-- Crude fractionation stores and routes its 2% off-gas as `ExhaustGas`, pauses at a full buffer, and persists the buffer additively; stationary flares burn plant-buffer or connected-tank gas
-- Top-left inspection reports fractionation backup, engine grade match, and flare burn state
-
-### 18.18.0-dev - Top-Left World Inspection Overlay
-- The inspection card consumes `PlayerInteractionTool`'s cached crosshair hit and typed component cache, keeping its long-range ray as a fallback
-- Machine state, power-node bottlenecks, grid battery/cargo, storage, and fluid/gas tank summaries use only compact, high-signal values; UI blockers and unresolved terrain/sky keep the card hidden
-- Existing `WorldInspectionHud` remains the sole owner of the top-left overlay; no new manager, save field, network field, prefab, or `.meta` file
 
 ### Locked Decisions
 - **Networking stack:** Fish-Net (free, MIT, actively maintained, better performance headroom than Mirror, cleaner API than NGO for this scale).
@@ -2076,11 +2076,11 @@ Statuses are evidence-based and move forward only after code/content review and 
    - Open: relay power or data between worlds - needs the interplanetary power/data layer that does not exist yet.
 
 5. **Interplanetary Cargo Rocket** - ~~schedule launches between planets~~ ~~carry bulk resources~~ *(11.24.0-dev)* - **COMPLETE**
-   - `CargoLaunchPad` (named, SEND/RECEIVE, full-load launches), `CargoFlightRegistry` (central, keeps flying while worlds are unloaded), `CargoPadHud` (console + flight board). Setup step 91.
+   - `CargoLaunchPad` (named SEND/RECEIVE mixed-manifest launches and bounded network handoff), `CargoFlightRegistry` (central flights), `CargoPadHud` (console + flight board), and `WorldStatePersistence` (item-ID manifests and saved handoff mode). Setup step 91; manifests shipped in 18.22.0 and handoff in 18.23.0.
    - **Scope rule:** implemented as PADS, not a rocket vehicle. Grids already fly to orbit; a second non-grid flying entity is the split the rail rework is removing. See item 1.
    - **Simulation rule:** flights live centrally, not on pads, because a flight outlives its endpoints' loaded state.
    - **Safety rule:** missing pad, full hold and partial delivery all hold or retry - cargo is never silently destroyed.
-   - Open: multi-item manifests, and routing cargo onward from a receiving pad into a train or drone network automatically.
+   - ~~Open: multi-item manifests.~~ *(18.22.0: flights carry mixed item stacks and preserve them through save/load.)* ~~Open: route receiving-pad cargo onward into train or drone logistics.~~ *(18.23.0: opt-in bounded handoff to a nearby LOAD station or Provider/Buffer chest.)*
 
 #### Improved Features
 
