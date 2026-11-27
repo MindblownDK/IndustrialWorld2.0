@@ -22,6 +22,7 @@ using UnityEngine;
 using VoxelEngine.Gas;
 using VoxelEngine.GridSystem;
 using VoxelEngine.Items;
+using VoxelEngine.Transport;
 
 namespace VoxelEngine.Navigation
 {
@@ -449,18 +450,40 @@ namespace VoxelEngine.Navigation
         int ServiceItems(GridEntity ship)
         {
             if (itemSlotsPerSecond <= 0) return 0;
-            // Items already cross a docked pair — the docking port's buffer does that, and it does it
-            // with routing the player configured. Re-implementing it here would have given item flow two
-            // masters, so the connector's contribution is the rate at which it *asks* for slots and the
-            // queue that decides when it is allowed to ask at all.
-            int moved = 0, budget = Mathf.Max(1, Mathf.CeilToInt(itemSlotsPerSecond * TICK_SECONDS));
-            foreach (var block in Grid.AllBlocks)
+            if (!ship.TryGetComponent<GridRouteAutopilot>(out var ap)
+                || (!ap.loadCargoAtStops && !ap.unloadCargoAtStops)) return 0;
+
+            bool docked = false;
+            foreach (var block in ship.AllBlocks)
+                if (block is GridDockingPort port && port.IsDocked && port.autoExport) { docked = true; break; }
+            ap.ReportCargoDocked(docked);
+            if (!docked)
             {
-                if (moved >= budget) break;
-                if (block is not GridDockingPort port || !port.IsDocked || !port.autoExport) continue;
-                moved += budget - moved;    // the port moves what its routing allows; we only account
-                                            // for the request, and the panel shows the request
+                ap.ReportCargoOperations(!ap.unloadCargoAtStops, !ap.loadCargoAtStops);
+                return 0;
             }
+
+            var network = LogisticsNetwork.Instance;
+            if (network == null)
+            {
+                ap.ReportCargoOperations(!ap.unloadCargoAtStops, !ap.loadCargoAtStops);
+                return 0;
+            }
+            int budget = Mathf.Max(1, Mathf.CeilToInt(itemSlotsPerSecond * TICK_SECONDS));
+            int moved = 0;
+            bool unloadComplete = !ap.unloadCargoAtStops || ap.CargoUnloadComplete;
+            bool loadComplete = !ap.loadCargoAtStops || ap.CargoLoadComplete;
+            if (ap.unloadCargoAtStops && !unloadComplete)
+            {
+                moved = network.TransferCargoAt(ship, transform.position, false, budget, out bool more);
+                unloadComplete = !more;
+            }
+            else if (ap.loadCargoAtStops && !loadComplete)
+            {
+                moved = network.TransferCargoAt(ship, transform.position, true, budget, out bool more);
+                loadComplete = !more;
+            }
+            ap.ReportCargoOperations(unloadComplete, loadComplete);
             return moved;
         }
 

@@ -383,6 +383,19 @@ namespace VoxelEngine.Navigation
             }, ap.stopWhenCargoEmpty ? VoxelEngine.UI.UITheme.AccentGreen : VoxelEngine.UI.UITheme.BgSlot));
             p.Add(condRow);
 
+            var cargoRow = Row();
+            cargoRow.Add(VoxelEngine.UI.UITheme.SmallButton(ap.unloadCargoAtStops ? "UNLOAD AT STOPS: ON" : "UNLOAD AT STOPS: OFF", () =>
+            {
+                ap.unloadCargoAtStops = !ap.unloadCargoAtStops;
+                VoxelEngine.UI.GameUIController.Instance?.RefreshCurrentPanel();
+            }, ap.unloadCargoAtStops ? VoxelEngine.UI.UITheme.AccentGreen : VoxelEngine.UI.UITheme.BgSlot));
+            cargoRow.Add(VoxelEngine.UI.UITheme.SmallButton(ap.loadCargoAtStops ? "LOAD AT STOPS: ON" : "LOAD AT STOPS: OFF", () =>
+            {
+                ap.loadCargoAtStops = !ap.loadCargoAtStops;
+                VoxelEngine.UI.GameUIController.Instance?.RefreshCurrentPanel();
+            }, ap.loadCargoAtStops ? VoxelEngine.UI.UITheme.AccentGreen : VoxelEngine.UI.UITheme.BgSlot));
+            p.Add(cargoRow);
+
             var ctrlRow = Row();
             ctrlRow.Add(VoxelEngine.UI.UITheme.SmallButton(ap.IsArmed ? "DISARM" : "ARM LOOP", () =>
             {

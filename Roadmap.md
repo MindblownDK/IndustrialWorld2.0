@@ -778,15 +778,16 @@ changes what the existing block visuals mean, never what the ship does.
 
 Grid ships can record, calculate, validate, and automate repeatable routes.
 
-*(1 and 2 shipped in 9.34.0-dev — `Scripts/Navigation/GridRoute*.cs` and `RouteBook.cs`, authored by
-Setup Step 65. Item 3's first line — fly the route, stop here — shipped in 9.35.0-dev with the loop
-and the refuel pad; avoidance, dock approaches and cargo scheduling are still open.)*
+*(Route recording and pricing shipped in 9.34.0-dev; the first route loop shipped in 9.35.0-dev.
+**18.20.0 completes the automation loop:** throttled non-alloc obstacle probes, port-aligned braking
+approaches, and bounded load/unload at docked stops through the registered logistics and grid-item
+stores. No new setup step or save schema is required.)*
 
 ### Grid Waymarks, Named Connectors & the Auto-Run Shuttle Loop
 
-*(shipped in 9.35.0-dev — `Scripts/Navigation/GridWaymark.cs`, `GridConnectorBlock.cs`,
-`GridRouteAutopilot.cs`, `GridConnectorUI.cs`, authored by Setup Step 66; the sections below marked
-"Open" are still open)*
+*(Waymarks, connectors and the base loop shipped in 9.35.0-dev. **Ship-route automation completed in
+18.20.0** in `GridRouteAutopilot`, `GridRouteUI`, `GridConnectorBlock` and `LogisticsNetwork`; no
+scene, prefab or setup changes are required.)*
 
 A ship should be able to be *told a job* rather than flown: mark the two ends, name the place it
 refuels, tell it how full to come back, and let it run the trip until the numbers say stop. This is
@@ -849,12 +850,14 @@ spends the thing the route book was built to hold.
      a real command channel (steer, throttle limited to the route's planned speed, brake, hold, stop at
      the waymark) — **not** a fake pilot seated in the cockpit. Faking a pilot would give an unmanned
      shuttle the pilot's camera, seat and input privileges for free, and it would be the wrong seam.
-   - The autopilot may: hold the planned speed profile, brake for gravity wells and atmospheres using the
-     same figures the plan refused with, stop at a waymark within its arrival envelope, decelerate hard
-     when a warning appears, and yield the instant a player boards (resuming after a short settle).
-   - The autopilot may not: avoid terrain, perform a dock sequence, schedule cargo operations, reroute
-     around a hazard, or use a jump leg. Those remain open — this closes "fly the route and stop here",
-     roadmap item 3's first line, and nothing more.
+   - The autopilot holds its planned speed profile, brakes against live thrust and mass, stops at waymarks,
+     yields to manual thrust, probes ahead with a throttled non-alloc sphere cast, and aligns a fitted
+     docking port during the final approach. These route-loop capabilities shipped in 18.20.0.
+   - Route-stop cargo load/unload is player-configured and uses registered ship cargo stores plus nearby
+     Provider/Buffer chests through `LogisticsNetwork`; transfers are bounded by the connector's existing
+     item rate and require a docked ship. Cargo options persist with the existing paused-loop save record.
+   - Remaining autonomy exclusions are atmospheric flight and dynamic rerouting around strategic hazards.
+     The current obstacle response is local deflection, not a route replanner.
    - Autonomy is granted by the recorder block: a grid flies a loop only if it can cost one. That keeps
      the cost function and the flight controller arguing with the same numbers, which is the entire
      point of having built the book first.
@@ -864,8 +867,9 @@ spends the thing the route book was built to hold.
      registry key. A waymark's label lives on the block that answers to it (`blockName`, already
      persisted), and the live list is built by scanning sources — so a destroyed pad loses its waymark
      by ceasing to exist rather than leaving a record nobody cleans up. Additive keys that did ship:
-     `SavedGrid.loops` (ends, mode, targets, armed stops) and `SavedWaypoint.waymarkName`. A loop that
-     was flying resumes **paused** at the same leg, never teleported and never restarted mid-leg.
+     `SavedGrid.loops` (ends, mode, targets, armed stops, plus the 18.20.0 load/unload-at-stop toggles)
+     and `SavedWaypoint.waymarkName`. A loop that was flying resumes **paused** at the same leg, never
+     teleported and never restarted mid-leg.
    - Right-clicking a connector opens it as a waymark: name, per-service flow, targets, which ships are
      scheduled to visit, and what is currently preventing a transfer.
    - Setup authors connector prefabs, items and recipes (Large and Small) linked to the Grid Utilities
@@ -914,10 +918,10 @@ spends the thing the route book was built to hold.
      the pumping is not, because the two supplies are genuinely different problems.
    - **Ground rigs are free:** a car or lorry here is a grid with wheels, so it takes the same service —
      and a rig with no fuel tank asks for no fuel rather than hanging at the hose forever.
-   - **Still open on the pad:** it never pumps back into a world run (the base drives its graphs, the pad
-     only empties what it was given), and it will not reach into a visiting ship's cargo to take items —
-     unloading is a docked port's export or the drum's Output face. No pricing, no broker, no filter beyond
-     what the faces already do.
+   - **Still intentionally open on the static pad:** it never pumps back into a world run (the base drives
+     its graphs, the pad only empties what it was given) and has no direct ship-cargo broker. Ship route
+     load/unload is instead handled at named grid-connector stops in 18.20.0; static-pad visits are refused
+     when cargo operations are armed.
 
 1. **Manual Route Calculation**
    - Select `Calculate Route To` and choose a discovered planet, moon, station, base, asteroid field, or waypoint.
@@ -931,9 +935,9 @@ spends the thing the route book was built to hold.
    - Routes are editable, reversible, nameable, and visible on the star map. *(editable, reversible and
      nameable shipped in 9.34.0-dev; star-map visibility is still open, see the waymark round below)*
 
-3. **Grid Autopilot** *(first line shipped 9.35.0-dev: hold the planned profile, brake for wells and
-   atmosphere, stop at a named waymark, service at a pad, yield to a boarding pilot — via
-   `GridEntity.ApplyAutonomousFlightThrust`. The rest of this list is open.)*
+3. **Grid Autopilot** *(initial waymark loop shipped 9.35.0-dev; terrain avoidance, final-port alignment,
+   and bounded docked cargo load/unload completed in 18.20.0. Atmospheric flight and strategic hazard
+   rerouting remain open.)*
    - Enabling Autopilot lets a grid follow a validated route, manage cruise thrust, reserve braking power, avoid terrain, and perform configured docking approaches.
    - Autopilot pauses and alerts the player if mass, damage, power, fuel, territory, weather, or route obstruction makes the plan unsafe.
    - Cargo schedules can trigger loading, unloading, charging, refueling, and return journeys.
@@ -1786,7 +1790,7 @@ Statuses are evidence-based and move forward only after code/content review and 
    - Manually calculate distance, travel time, required thrust, power/fuel cost, and reserve margin to a selected body or waypoint.
    - Uses live ship mass, cargo, batteries, fuel, hydrogen, generation, efficiency, and damage state.
    - Record piloted paths between planets, stations, bases, mines, and docks.
-   - Autopilot follows validated routes, avoids hazards, manages braking reserves, and performs configured cargo/charging/refueling stops. *(12.22.0-dev ships the first autopilot leg: seated/unseated fly-to-nav-target cruise with braking curve, stick override/resume and arrival hold. 12.23.0-dev adds warp legs: auto-aim/charge/fire with cruise resume. Hazard avoidance, dock approach, cargo ops and atmospheric legs remain.)*
+   - Autopilot follows validated routes, avoids local terrain, manages braking reserves, aligns docking ports, and performs configured cargo/charging/refueling stops. *(12.22.0-dev ships the first nav-target leg; 12.23.0-dev adds warp legs; 18.20.0 completes route-loop terrain deflection, docking approach, and docked cargo load/unload. Atmospheric legs and strategic hazard rerouting remain open.)*
    - Route safety reacts to weather, gravity, territory, pollution signatures, hostile encounters, and changed ship contents.
 
 #### Improved Features

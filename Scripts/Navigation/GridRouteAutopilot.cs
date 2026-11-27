@@ -16,8 +16,8 @@
 //      fly until the arithmetic refuses, then sit where you are and say why. It is offered because it
 //      is a real thing a player wants to do, and confirm-once because it is a real way to lose a ship.
 //
-// What it does not do, and will not until its own round: avoid terrain, fly a dock approach, schedule
-// cargo operations, reroute around a hazard. (Warp legs shipped in 12.37.0: an armed
+// Terrain probes are throttled and non-allocating; docking uses the fitted ports, and cargo moves
+// through the existing logistics registry at a served stop. (Warp legs shipped in 12.37.0: an armed
 // loop longer than one hop aims, charges and fires the ship's own warp drive.)
 
 using System.Collections.Generic;
@@ -74,6 +74,8 @@ namespace VoxelEngine.Navigation
         [Range(0f, 1f)] public float haltOnWorstBlockHurt01 = 0.25f;
         public bool stopWhenCargoFull = true;
         public bool stopWhenCargoEmpty = false;
+        public bool unloadCargoAtStops;
+        public bool loadCargoAtStops;
 
         [Header("Handling")]
         [Tooltip("How close, in cells, counts as having arrived at a pad.")]
@@ -107,6 +109,13 @@ namespace VoxelEngine.Navigation
         float _serviceClock;
         Vector3 _holdPoint;
         bool _holdPointValid;
+        float _obstacleProbeAt;
+        float _avoidUntil;
+        Vector3 _avoidDirection;
+        GridDockingPort _dockTarget;
+        bool _cargoUnloadComplete = true;
+        bool _cargoLoadComplete = true;
+        bool _cargoDocked;
 
         // ── Warp legs (12.37.0) ──────────────────────────────────────────────
         // The same engagement the flight autopilot uses, wired into the shuttle loop:
@@ -132,6 +141,16 @@ namespace VoxelEngine.Navigation
         public bool WantsHydrogen => targetHydrogen01 > 0.001f && Hydrogen01 < Mathf.Clamp01(targetHydrogen01);
         public bool WantsFuel => targetFuel01 > 0.001f && Fuel01 < Mathf.Clamp01(targetFuel01);
         public bool TargetsMet => !WantsPower && !WantsHydrogen && !WantsFuel;
+        public bool CargoOperationsComplete => (!unloadCargoAtStops || _cargoUnloadComplete) && (!loadCargoAtStops || _cargoLoadComplete);
+        public bool CargoUnloadComplete => _cargoUnloadComplete;
+        public bool CargoLoadComplete => _cargoLoadComplete;
+        public bool AvoidingTerrain => Time.time < _avoidUntil;
+        public void ReportCargoDocked(bool docked) => _cargoDocked = docked;
+        public void ReportCargoOperations(bool unloadComplete, bool loadComplete)
+        {
+            _cargoUnloadComplete = unloadComplete;
+            _cargoLoadComplete = loadComplete;
+        }
 
         public float Charge01
         {
@@ -361,18 +380,29 @@ namespace VoxelEngine.Navigation
         void ServiceTick()
         {
             _serviceClock += 0.2f;
-            if (TargetsMet)
+            if (TargetsMet && CargoOperationsComplete)
             {
                 LastServiceSeconds = _serviceClock;
                 _serviceClock = 0f;
+                bool headingIn = State == AutoRunState.ServiceInbound;
                 var pad = ServingPad;
                 ServingPad = null;
-                if (pad != null) pad.Eject(Grid);           // the pad's queue is the pad's business, but a
-            }                                               // ship that is done announces that it is done
+                if (pad != null) pad.Eject(Grid);
+                if (headingIn)
+                {
+                    RunsCompleted++;
+                    if (mode == AutoRunMode.OneWayThenPark) { Disarm("One-way run finished."); return; }
+                    if (mode == AutoRunMode.FixedRunCount && RunsCompleted >= Mathf.Max(1, fixedRuns))
+                    { Disarm("Fixed run count reached (" + RunsCompleted + ")."); return; }
+                }
+                State = headingIn ? AutoRunState.Outbound : AutoRunState.Inbound;
+                PushLog(headingIn ? "Inbound leg complete · run " + RunsCompleted : "Service complete · returning inbound");
+            }
             else if (serviceTimeoutSeconds > 0.01f && _serviceClock > serviceTimeoutSeconds)
             {
-                HoldStation("Timed out waiting for service: " + DeficitLine() + ".");
-                if (ServingPad != null) { ServingPad.Eject(Grid); ServingPad = null; }
+                string reason = "Timed out waiting for service: " + DeficitLine() + ".";
+                if (ServingPad != null) ServingPad.Eject(Grid);
+                Disarm(reason);
             }
         }
 
@@ -438,17 +468,23 @@ namespace VoxelEngine.Navigation
         Vector3 AimPoint(ShipRoute route, GridEntity grid, bool reverse)
         {
             var origin = SpaceOrigin.Instance;
+            _dockTarget = null;
             string label = reverse ? route.startWaymark : route.endWaymark;
             var src = string.IsNullOrWhiteSpace(label) ? null : GridWaymark.FindSource(label);
             if (src is IRefuelPad aim)
             {
                 ServingPad = aim;
+                if (aim is GridConnectorBlock connector && connector.Grid != null)
+                    foreach (var block in connector.Grid.AllBlocks)
+                        if (block is GridDockingPort dock && dock.Enabled) { _dockTarget = dock; break; }
                 float cs = aim is GridConnectorBlock ? (aim as GridConnectorBlock).EffectiveCellSize : 1f;
                 Vector3 here = origin != null ? origin.transform.position : grid.transform.position;
-                Vector3 away = (here - aim.WaymarkWorldPosition);
+                Vector3 away = _dockTarget != null ? _dockTarget.transform.up : (here - aim.WaymarkWorldPosition);
                 away = away.sqrMagnitude > 0.01f ? away.normalized
                     : (aim is Component c ? c.transform.up : Vector3.up);
-                return aim.WaymarkWorldPosition + away * (Mathf.Max(1f, holdRadiusCells) * cs);
+                return _dockTarget != null
+                    ? _dockTarget.transform.position + _dockTarget.transform.up * (cs * 0.75f)
+                    : aim.WaymarkWorldPosition + away.normalized * (Mathf.Max(1f, holdRadiusCells) * cs);
             }
             var wps = route.waypoints;
             if (wps.Count > 0)
@@ -486,6 +522,13 @@ namespace VoxelEngine.Navigation
                                            / Mathf.Max(1f, grid.TotalMass) * 0.5f);
             float settle = Mathf.Max(0.5f, settleSpeedMs);
             float holdR = Mathf.Max(0.5f, holdRadiusCells) * (grid.gridSize.CellSize());
+            float approachR = _dockTarget != null ? Mathf.Max(0.5f, grid.gridSize.CellSize() * 0.5f) : holdR;
+            ProbeRouteObstacle(grid, to, dist, approachR);
+            if (_dockTarget != null && dist < Mathf.Max(holdR * 8f, 120f))
+            {
+                var ownDock = FindShipDock(grid);
+                if (ownDock != null) SteerAxisToward(grid, ownDock.transform.up, -_dockTarget.transform.up);
+            }
 
             if (IsHoldingForTransfer)
             {
@@ -493,13 +536,13 @@ namespace VoxelEngine.Navigation
                 // noses into the queue is a shuttle that stays in the queue; one that flies through it
                 // is a shuttle that has to start the approach again.
                 float slow = Mathf.Min(cap, Mathf.Max(settle, dist * 0.8f));
-                Vector3 wanted = dist > holdR * 1.5f ? to / Mathf.Max(0.001f, dist) * slow
-                    : (dist > holdR ? to / Mathf.Max(0.001f, dist) * settle : Vector3.zero);
-                grid.SetAutonomousFlight(wanted, "AUTO RUN — " + PadLabel());
+                Vector3 wanted = dist > approachR * 1.5f ? to / Mathf.Max(0.001f, dist) * slow
+                    : (dist > approachR ? to / Mathf.Max(0.001f, dist) * settle : Vector3.zero);
+                grid.SetAutonomousFlight(AvoidDirection(wanted), "AUTO RUN — " + PadLabel() + (AvoidingTerrain ? " · avoiding terrain" : ""));
                 return;
             }
 
-            if (dist <= holdR && speedOf(grid) <= settle)
+            if (dist <= approachR && speedOf(grid) <= settle)
             {
                 // Arrived. If the waymark is a connector, ask for service; if it is a pin, the leg is
                 // simply over and the loop turns around, which is the whole of what a shuttle is.
@@ -509,11 +552,11 @@ namespace VoxelEngine.Navigation
             }
 
             float stopDistance = speedOf(grid) * speedOf(grid) / (2f * accel);
-            if (dist < stopDistance + holdR)
+            if (dist < stopDistance + approachR)
             {
                 // Braking hard enough to land inside the envelope: point the drive at where we came
                 // from and let the ship's own authority do the arithmetic.
-                grid.SetAutonomousFlight(-to.normalized * Mathf.Min(cap, speedOf(grid)),
+                grid.SetAutonomousFlight(AvoidDirection(-to.normalized * Mathf.Min(cap, speedOf(grid))),
                     "AUTO RUN — braking for " + WaymarkLabel());
                 return;
             }
@@ -527,8 +570,48 @@ namespace VoxelEngine.Navigation
             // dampeners to forgive it. This is the line that decides whether a loop reads as a shuttle
             // or as a rock with intentions.
             float profile = cap * Mathf.InverseLerp(holdR * 2.5f, stopDistance + holdR * 6f, dist);
-            grid.SetAutonomousFlight(to / Mathf.Max(0.001f, dist) * Mathf.Max(settle * 1.5f, profile),
-                "AUTO RUN — " + WaymarkLabel());
+            Vector3 command = to / Mathf.Max(0.001f, dist) * Mathf.Max(settle * 1.5f, profile);
+            grid.SetAutonomousFlight(AvoidDirection(command), "AUTO RUN — " + WaymarkLabel() + (AvoidingTerrain ? " · avoiding terrain" : ""));
+        }
+
+        static readonly RaycastHit[] RouteHits = new RaycastHit[16];
+
+        void ProbeRouteObstacle(GridEntity grid, Vector3 to, float dist, float holdR)
+        {
+            if (Time.time < _obstacleProbeAt || dist < holdR * 2f) return;
+            _obstacleProbeAt = Time.time + 0.5f;
+            Vector3 dir = to / Mathf.Max(0.001f, dist);
+            float range = Mathf.Min(dist - holdR, Mathf.Clamp(speedOf(grid) * 4f, 30f, 400f));
+            if (range <= 0f) return;
+            int count = Physics.SphereCastNonAlloc(grid.transform.position, Mathf.Max(0.5f, grid.gridSize.CellSize()),
+                dir, RouteHits, range, ~0, QueryTriggerInteraction.Ignore);
+            int nearest = -1;
+            for (int i = 0; i < count; i++)
+            {
+                var hit = RouteHits[i];
+                if (hit.collider == null || hit.collider.GetComponentInParent<GridEntity>() == grid) continue;
+                if (nearest < 0 || hit.distance < RouteHits[nearest].distance) nearest = i;
+            }
+            if (nearest < 0) return;
+            var obstacle = RouteHits[nearest];
+            Vector3 slide = Vector3.ProjectOnPlane(dir, obstacle.normal);
+            if (slide.sqrMagnitude < 0.01f) slide = Vector3.Cross(dir, Vector3.up);
+            if (slide.sqrMagnitude < 0.01f) slide = Vector3.Cross(dir, Vector3.right);
+            _avoidDirection = (slide.normalized + obstacle.normal * 0.65f + dir * 0.35f).normalized;
+            _avoidUntil = Time.time + 1.25f;
+        }
+
+        Vector3 AvoidDirection(Vector3 command)
+        {
+            if (!AvoidingTerrain || command.sqrMagnitude < 0.01f) return command;
+            return Vector3.Lerp(command.normalized, _avoidDirection, 0.7f).normalized * command.magnitude;
+        }
+
+        static GridDockingPort FindShipDock(GridEntity grid)
+        {
+            foreach (var block in grid.AllBlocks)
+                if (block is GridDockingPort dock && dock.Enabled) return dock;
+            return null;
         }
 
         // ── Warp legs ────────────────────────────────────────────────────────
@@ -690,11 +773,19 @@ namespace VoxelEngine.Navigation
             bool headingIn = State == AutoRunState.Inbound;
             string label = headingIn ? startWaymark : endWaymark;
             var src = string.IsNullOrWhiteSpace(label) ? null : GridWaymark.FindSource(label);
+            if ((loadCargoAtStops || unloadCargoAtStops) && src is not GridConnectorBlock)
+            {
+                Disarm("Cargo operations need a named grid connector stop with a logistics network.");
+                return;
+            }
 
-            if (src is IRefuelPad pad && (targetCharge01 > 0.01f || targetFuel01 > 0.01f || targetHydrogen01 > 0.01f))
+            if (src is IRefuelPad pad && (targetCharge01 > 0.01f || targetFuel01 > 0.01f || targetHydrogen01 > 0.01f || loadCargoAtStops || unloadCargoAtStops))
             {
                 ServingPad = pad;
                 _serviceClock = 0f;
+                _cargoUnloadComplete = !unloadCargoAtStops;
+                _cargoLoadComplete = !loadCargoAtStops;
+                _cargoDocked = false;
                 State = headingIn ? AutoRunState.ServiceInbound : AutoRunState.ServiceOutbound;
                 PushLog("At " + label + " · queue depth " + pad.QueueDepth);
                 return;
@@ -763,8 +854,14 @@ namespace VoxelEngine.Navigation
 
         string DeficitLine()
         {
-            var bits = new List<string>(3);
+            var bits = new List<string>(4);
             if (WantsPower) bits.Add("charge " + (Charge01 * 100f).ToString("0") + "%/" + (targetCharge01 * 100f).ToString("0") + "%");
+            if (!CargoOperationsComplete)
+            {
+                string pending = (loadCargoAtStops && !_cargoLoadComplete ? "load " : "")
+                               + (unloadCargoAtStops && !_cargoUnloadComplete ? "unload " : "");
+                bits.Add(pending + "cargo" + (_cargoDocked ? "" : " · waiting for docking"));
+            }
             if (WantsFuel) bits.Add("fuel " + (Fuel01 * 100f).ToString("0") + "%/" + (targetFuel01 * 100f).ToString("0") + "%");
             if (WantsHydrogen) bits.Add("H2 " + (Hydrogen01 * 100f).ToString("0") + "%/" + (targetHydrogen01 * 100f).ToString("0") + "%");
             return bits.Count == 0 ? "targets met" : string.Join(", ", bits);
@@ -841,6 +938,7 @@ namespace VoxelEngine.Navigation
                     _ => "AT PAD",
                 };
                 string extra = IsHoldingForTransfer ? " · " + DeficitLine() : (string.IsNullOrEmpty(BlockReason) ? "" : " · " + BlockReason);
+                if (AvoidingTerrain) extra += " · avoiding terrain";
                 return st + " · runs " + RunsCompleted + extra;
             }
         }

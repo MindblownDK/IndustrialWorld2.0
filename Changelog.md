@@ -1,9 +1,35 @@
 # IndustrialCrusaders — Changelog
 
 **Branch:** `Dev`  
-**Current Version:** `18.19.1-dev`
+**Current Version:** `18.20.0`
 
 All release notes are maintained here so `Roadmap.md` remains focused on planned work and execution status.
+
+### [18.20.0] Complete Ship-Route Automation
+
+**Type:** MINOR - throttled terrain avoidance, docking approach and alignment, and configured cargo load/unload at route stops. Two additive loop-save fields; older saves default both cargo operations off.
+
+**GitHub title:** `[18.20.0] Complete ship-route automation`
+
+#### Added
+
+- **Route autopilot obstacle deflection uses a reusable `SphereCastNonAlloc` buffer at a 0.5-second probe interval**, skipping the ship's own colliders. The existing velocity profile and route planner remain the authority for the intended leg and braking.
+- **Connector approaches now brake into a tighter docking envelope and align an installed ship docking port against the target grid port.** Existing manual thrust still takes precedence.
+- **Completed pad service now advances the shuttle to its next leg; a service timeout disarms with the outstanding deficit instead of leaving a repeating blocked loop.**
+- **Route UI toggles can load and/or unload cargo at served stops.** The connector processes a bounded batch at its existing item rate only while the ship is docked; transfers use registered ship `GridCargoContainer` stores and nearby logistics Provider/Buffer chests, preserving container capacity and filters.
+- **Cargo stop choices persist with the existing loop save record** and restored loops remain paused, like other route settings.
+- **`SYSTEMS.md` and `Roadmap.md` record completion.** Atmospheric flight and strategic hazard rerouting remain out of scope.
+
+#### Validation
+
+- `git diff --check` and targeted source/manifest checks passed.
+- Unity compilation and runtime/playtest validation were not available; no build or in-game success is claimed.
+
+#### Manual Unity steps
+
+1. No scene, prefab, or setup-wizard changes are required. Use the existing Grid Route panel to arm **LOAD AT STOPS** and/or **UNLOAD AT STOPS**.
+2. Use a named `GridConnectorBlock` as the route stop. Fit the ship with a `GridCargoContainer` and enabled `GridDockingPort`; place an enabled docking port on the connector's grid for the final approach.
+3. Place a logistics Provider or Buffer chest within 48 m of the serving connector. Cargo transfer begins after the shuttle is docked; item throughput follows the connector's configured item rate. If the approach does not dock, the route status reports `waiting for docking` and the existing service timeout reports the stall. Non-connector waymarks are refused for configured cargo operations with a clear hold reason.
 
 ### [18.19.1-dev] Apply Saved Mute State and Confirm World Deletion
 

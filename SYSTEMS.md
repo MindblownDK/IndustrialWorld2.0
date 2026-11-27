@@ -1,6 +1,6 @@
 # IndustrialCrusaders — Active Systems Map
 
-**Branch:** `Dev` · **Audit version:** `18.19.1-dev` · **Scope audited:** audio initialization, settings UI, save deletion, and confirmation flow.
+**Branch:** `Dev` · **Audit version:** `18.20.0` · **Scope audited:** ship-route terrain avoidance, docking approach, and stop cargo operations.
 
 This file is the one-page answer to "what owns what". Keep it current: one row per system, the script that owns the state, and what it must not start doing. If a system is not in this table, it is either editor-only or it has been deleted — there is no third case.
 
@@ -31,8 +31,8 @@ This file is the one-page answer to "what owns what". Keep it current: one row p
 | **Ecology / pollution** | `Environment/Pollution/PollutionService`, `PollutionEmitter`, `EcologyPressure` | the authoritative pollution field and its readings | be sampled by more than the systems that need it |
 | **Weather** | `Weather/WeatherManager`, `WeatherParticles`, `WeatherLighting`, `WeatherClimateProfile` | state machine, particles, sky | allocate a profile per frame |
 | **Item identity** | `Items/ItemDefinition`, `ItemContainer`, `Inventory`, `Persistence/WorldStatePersistence` (`FindItemById`), `Items/ItemPersistenceCatalog`, `Items/ItemIdAliases` | item ids, stacks, **the one id → asset table** | be re-derived by `Resources.FindObjectsOfTypeAll` |
-| **Storage / logistics** | `Storage/StorageNetwork`, `StorageUI`, `Transport/LogisticsNetwork`, `Transport/ItemPortRouting` | racks, disks, ports, drone dispatch | scan for peers per frame |
-| **Navigation** | `Navigation/GridRoutePlanner`, `RoadRoutePlanner`, `NavFlightAutopilot`, `RoadWheelAutopilot` | routes, autopilot, waymarks | raycast per frame per agent |
+| **Storage / logistics** | `Storage/StorageNetwork`, `StorageUI`, `Transport/LogisticsNetwork`, `Transport/ItemPortRouting`, `GridSystem/GridItemNetwork` | racks, disks, ports, drone dispatch, bounded cargo transfers at route stops | scan for peers per frame; route transfer bypasses registered stores or provider roles |
+| **Navigation** | `Navigation/GridRoutePlanner`, `GridRouteAutopilot`, `GridRouteUI`, `GridConnectorBlock`, `RoadRoutePlanner`, `NavFlightAutopilot`, `RoadWheelAutopilot` | priced grid routes, throttled non-alloc obstacle probes, docking alignment, and waymark cargo-stop state | raycast per frame per agent; move ship storage/logistics ownership into navigation |
 | **UI shell** | `UI/GameUIController` (mount owner), `UI/UIState` (the per-frame world-input ownership snapshot), `UI/UITheme`, `UI/RadialWheelController` + `RadialWheelBase` | which panel is up, **who owns the mouse** and shared radial-wheel prompt state | let two layers own the same key; rebuild an unchanged radial prompt |
 | **Audio preferences** | `Settings/GameSettings`, `FX/AudioManager`, `UI/SettingsUI` | persisted mute/volume and startup application to mixer/listener; Audio tab control state | wait for a settings interaction before applying saved audio |
 | **World save management** | `Menu/MainMenuController`, `Menu/WorldSession` | saved-world listing and explicit delete confirmation | delete a world directly from its row without confirmation |

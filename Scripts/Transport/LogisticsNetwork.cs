@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using UnityEngine;
 using VoxelEngine.Building;
 using VoxelEngine.Items;
+using VoxelEngine.GridSystem;
 
 namespace VoxelEngine.Transport
 {
@@ -277,6 +278,60 @@ namespace VoxelEngine.Transport
                 foreach (var c in _requesters)
                     if (!c.SuppliesNetwork) yield return c;   // a Buffer was already yielded above
             }
+        }
+
+        /// <summary>Moves a bounded batch between a stopped ship's registered cargo holds and
+        /// nearby Provider/Buffer chests. Called only by the serving connector, never per frame.</summary>
+        public int TransferCargoAt(GridEntity ship, Vector3 position, bool load, int budget, out bool more)
+        {
+            more = false;
+            if (ship == null || budget <= 0) return 0;
+            var stores = GridItemNetwork.Instance.GetStores(ship);
+            int moved = 0;
+            float rangeSqr = DefaultRange * DefaultRange;
+            for (int c = 0; c < _providers.Count && moved < budget; c++)
+            {
+                var chest = _providers[c];
+                if (chest == null || chest.container == null || !chest.SuppliesNetwork
+                    || (chest.transform.position - position).sqrMagnitude > rangeSqr) continue;
+                for (int s = 0; s < stores.Count && moved < budget; s++)
+                {
+                    if (stores[s] is not GridCargoContainer cargo || cargo.container == null) continue;
+                    ItemContainer from = load ? chest.container : cargo.container;
+                    ItemContainer to = load ? cargo.container : chest.container;
+                    for (int i = 0; i < from.Size && moved < budget; i++)
+                    {
+                        var slot = from.GetSlot(i);
+                        if (slot.IsEmpty) continue;
+                        int want = Mathf.Min(slot.count, budget - moved);
+                        var offered = slot.Clone();
+                        offered.count = want;
+                        var left = to.Insert(offered);
+                        int accepted = want - (left != null ? left.count : 0);
+                        if (accepted > 0) moved += from.Remove(slot.item, accepted);
+                    }
+                }
+            }
+            if (moved >= budget && load)
+            {
+                for (int c = 0; c < _providers.Count && !more; c++)
+                {
+                    var chest = _providers[c];
+                    if (chest == null || !chest.SuppliesNetwork || (chest.transform.position - position).sqrMagnitude > rangeSqr) continue;
+                    for (int i = 0; i < chest.container.Size; i++)
+                        if (!chest.container.GetSlot(i).IsEmpty) { more = true; break; }
+                }
+            }
+            else if (moved >= budget)
+            {
+                for (int s = 0; s < stores.Count && !more; s++)
+                {
+                    if (stores[s] is not GridCargoContainer cargo || cargo.container == null) continue;
+                    for (int i = 0; i < cargo.container.Size; i++)
+                        if (!cargo.container.GetSlot(i).IsEmpty) { more = true; break; }
+                }
+            }
+            return moved;
         }
 
         // WORLD-WIDE totals. These count every logistic chest that exists, regardless of

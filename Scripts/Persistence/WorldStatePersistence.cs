@@ -2622,6 +2622,8 @@ namespace VoxelEngine.Persistence
                     haltOnWorstBlockHurt01 = autopilot.haltOnWorstBlockHurt01,
                     stopWhenCargoFull = autopilot.stopWhenCargoFull,
                     stopWhenCargoEmpty = autopilot.stopWhenCargoEmpty,
+                    loadCargoAtStops = autopilot.loadCargoAtStops,
+                    unloadCargoAtStops = autopilot.unloadCargoAtStops,
                 });
             }
             if (grid.Body != null)
@@ -3358,6 +3360,8 @@ namespace VoxelEngine.Persistence
                     ap.haltOnWorstBlockHurt01 = Mathf.Clamp01(savedLoop.haltOnWorstBlockHurt01);
                     ap.stopWhenCargoFull = savedLoop.stopWhenCargoFull;
                     ap.stopWhenCargoEmpty = savedLoop.stopWhenCargoEmpty;
+                    ap.loadCargoAtStops = savedLoop.loadCargoAtStops;
+                    ap.unloadCargoAtStops = savedLoop.unloadCargoAtStops;
                     ap.RestorePaused(savedLoop.runsCompleted);
                 }
             }
@@ -6041,6 +6045,8 @@ namespace VoxelEngine.Persistence
             public float haltOnWorstBlockHurt01 = 0.25f;
             public bool stopWhenCargoFull = true;
             public bool stopWhenCargoEmpty = false;
+            public bool loadCargoAtStops;
+            public bool unloadCargoAtStops;
         }
 
         [Serializable] private class SavedWaypoint
