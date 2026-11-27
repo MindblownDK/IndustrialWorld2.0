@@ -1,6 +1,6 @@
 # IndustrialCrusaders — Active Systems Map
 
-**Branch:** `Dev` · **Audit version:** `18.25.0` · **Scope audited:** stationary refinery offline batch catch-up, process persistence, and aimed inspection.
+**Branch:** `Dev` · **Audit version:** `18.26.0` · **Scope audited:** GridBiofarm offline oxygen catch-up, grid-block persistence, and aimed inspection.
 
 This file is the one-page answer to "what owns what". Keep it current: one row per system, the script that owns the state, and what it must not start doing. If a system is not in this table, it is either editor-only or it has been deleted — there is no third case.
 
@@ -28,6 +28,7 @@ This file is the one-page answer to "what owns what". Keep it current: one row p
 | **Water** | `WaterSim/*` (`FluidManager`, `ConservativeFluidSolver`, `WaterMeshBuilder`) | liquid simulation and water meshes | rebuild a mesh per frame |
 | **Farming** | `Farming/FarmPlot`, `PlantBox`, `CropPlanter`, `TreeFarmPlot`, `Sprinkler`, `GridFarmPlotBase` | crop growth, water, irrigation | bypass `Sprinkler.Irrigates` / `Sprinkler.Active`, or give bed types conflicting sprinkler radii and sampling intervals |
 | **Static Biofarm / offline life support** | `Building/Biofarm`, `Simulation/OfflineProduction`, `Crafting/MachineProcessState`, `Persistence/WorldStatePersistence`, `UI/WorldInspectionHud` | *(18.24.0)* saved oxygen buffer/fuel plus capped wake-time catch-up using available biomass, piped water and buffer room; aimed inspection | tick while unloaded; award oxygen without inputs or capacity; add a second offline clock or save owner |
+| **GridBiofarm / offline life support** | `GridSystem/GridBiofarm`, `Simulation/OfflineProduction`, `Persistence/WorldStatePersistence`, `UI/WorldInspectionHud` | *(18.26.0)* saved biomass input, water/O₂ buffers and cosmic service time; capped wake-time catch-up from local stock; aimed readout | tick while unloaded; consume network stock not held in saved buffers; replay catch-up on grid-state replication |
 | **Fauna / hostiles** | `Fauna/PassiveAnimalSpawner`, `Combat/EnemySpawner`, `Combat/HostileSleepManager`, `Combat/EnemyRigAnimator` | spawn, cull, sleep, pose | run a full ecology sample per frame per spawner |
 | **Ecology / pollution** | `Environment/Pollution/PollutionService`, `PollutionEmitter`, `EcologyPressure` | the authoritative pollution field and its readings | be sampled by more than the systems that need it |
 | **Weather** | `Weather/WeatherManager`, `WeatherParticles`, `WeatherLighting`, `WeatherClimateProfile` | state machine, particles, sky | allocate a profile per frame |

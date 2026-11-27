@@ -39,6 +39,12 @@ namespace VoxelEngine.GridSystem
         public bool IsProducing { get; private set; }
         public string Status { get; private set; } = "Idle";
         public float BiomassTimeRemaining { get; private set; }
+        public float LastOfflineOxygen { get; private set; }
+        public float OfflinePendingSeconds => _offlinePendingSeconds;
+        public double OfflineLastServicedAt => _offline.lastServicedAt;
+
+        [SerializeField] private VoxelEngine.Simulation.OfflineClock _offline;
+        private float _offlinePendingSeconds;
 
         public override float PowerDraw => IsProducing ? powerDraw : 0f;
         public override float ContentMass =>
@@ -51,10 +57,44 @@ namespace VoxelEngine.GridSystem
         public override void OnPlaced()
         {
             base.OnPlaced();
+            EnsureBiomassInput();
+            if (_offline.lastServicedAt <= 0d) _offline.Touch();
+            if (string.IsNullOrEmpty(blockName) || blockName == "Armor Block") blockName = "Biofarm";
+        }
+
+        public void EnsureBiomassInput()
+        {
             if (biomassInput == null) biomassInput = new ItemContainer("Biomass", 6);
             else biomassInput.Resize(6);
             biomassInput.AcceptFilter = (item, wanted) => IsBiomass(item) ? wanted : 0;
-            if (string.IsNullOrEmpty(blockName) || blockName == "Armor Block") blockName = "Biofarm";
+        }
+
+        public void RestoreOfflineState(float water, float oxygen, float fuelSeconds,
+            double lastServicedAt, float pendingSeconds, bool settleCatchUp)
+        {
+            EnsureBiomassInput();
+            waterStored = Mathf.Clamp(water, 0f, Mathf.Max(0f, waterCapacity));
+            o2Stored = Mathf.Clamp(oxygen, 0f, Mathf.Max(0f, o2Capacity));
+            BiomassTimeRemaining = Mathf.Max(0f, fuelSeconds);
+            double now = VoxelEngine.Simulation.OfflineClock.Now;
+            _offline.lastServicedAt = double.IsNaN(lastServicedAt) || double.IsInfinity(lastServicedAt)
+                || lastServicedAt < 0d || lastServicedAt > now ? now : lastServicedAt;
+            LastOfflineOxygen = 0f;
+            _offlinePendingSeconds = settleCatchUp
+                ? Mathf.Max(0f, pendingSeconds) + _offline.Claim()
+                : 0f;
+        }
+
+        private void OnEnable()
+        {
+            // Explicitly restored state schedules its saved interval in RestoreOfflineState.
+            if (_offline.lastServicedAt <= 0d) return;
+            _offlinePendingSeconds += _offline.Claim();
+        }
+        private void OnDisable()
+        {
+            _offline.Touch();
+            _offlinePendingSeconds = 0f;
         }
 
         private void Update()
@@ -69,6 +109,13 @@ namespace VoxelEngine.GridSystem
 
         private void FixedUpdate()
         {
+            _offline.Touch();
+            if (_offlinePendingSeconds > 0f && Grid != null)
+            {
+                float pending = _offlinePendingSeconds;
+                _offlinePendingSeconds = 0f;
+                if (Enabled) SettleOfflineProduction(pending);
+            }
             if (!Enabled) { Status = "Disabled"; IsProducing = false; return; }
             if (Grid == null) { Status = "No Grid"; IsProducing = false; return; }
 
@@ -117,6 +164,33 @@ namespace VoxelEngine.GridSystem
                 float moved = GridGasNetwork.Instance.FillGasFrom(this, VoxelEngine.Gas.GasType.Oxygen, Mathf.Min(o2Stored, 30f * dt));
                 o2Stored -= moved;
             }
+        }
+
+        private void SettleOfflineProduction(float seconds)
+        {
+            LastOfflineOxygen = 0f;
+            if (seconds <= 0f || oxygenPerSecond <= 0f || o2Stored >= o2Capacity) return;
+
+            float fuel = BiomassTimeRemaining;
+            for (int i = 0; i < biomassInput.Size; i++)
+            {
+                var slot = biomassInput.GetSlot(i);
+                if (slot != null && !slot.IsEmpty && IsBiomass(slot.item))
+                    fuel += slot.count * Mathf.Max(0f, secondsPerBiomass);
+            }
+            float waterRate = Mathf.Max(0f, waterConsumptionLps);
+            float waterSeconds = waterRate > 0f ? waterStored / waterRate : seconds;
+            float work = Mathf.Min(seconds, Mathf.Min(fuel,
+                Mathf.Min(waterSeconds, (o2Capacity - o2Stored) / oxygenPerSecond)));
+            if (work <= 0f) return;
+
+            while (BiomassTimeRemaining < work && secondsPerBiomass > 0f && TryConsumeBiomassItem()) { }
+            if (BiomassTimeRemaining < work) return;
+            BiomassTimeRemaining -= work;
+            waterStored = Mathf.Max(0f, waterStored - Mathf.Min(waterStored, work * waterRate));
+            LastOfflineOxygen = Mathf.Min(o2Capacity - o2Stored, oxygenPerSecond * work);
+            o2Stored += LastOfflineOxygen;
+            Status = $"Offline +{LastOfflineOxygen:0.#} O₂";
         }
 
         private void PullWaterFromTanks(float dt)

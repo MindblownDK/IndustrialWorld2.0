@@ -1,8 +1,8 @@
 # 🏭 IndustrialCrusaders — Factory-Forward Development Roadmap
 
 **Branch:** `Dev`  
-**Current Version:** `18.25.0`
-**Roadmap Version:** `18.25.0`
+**Current Version:** `18.26.0`
+**Roadmap Version:** `18.26.0`
 **Date:** 28-11-2026
 **Status:** Working dev version.
 **Release Notes:** [`Changelog.md`](Changelog.md)
@@ -30,6 +30,11 @@
 
 ## 0. Recently Done
 
+### 18.26.0 - Offline Grid Biofarm Production
+- GridBiofarms settle capped O₂ output from saved biomass, internal water, and buffer capacity on wake
+- Grid-block persistence carries biomass input and cosmic service clock; replicated state applies without catch-up
+- Aimed inspection reports O₂, water, fuel, and latest offline yield
+
 ### 18.25.0 - Offline Refinery Production
 - Stationary Oil Refinery and Distillation Plant settle saved batches using the existing 45%-efficiency / 12-hour clock
 - Recipe, module, item and fluid constraints still govern catch-up; settlement is bounded to 512 completed batches
@@ -38,7 +43,7 @@
 ### 18.24.0 - Offline Static Biofarm Production
 - Static Biofarms settle oxygen catch-up on wake under the existing 45%-efficiency / 12-hour cap
 - Catch-up consumes stored biomass fuel and piped water, stops at oxygen-buffer capacity, and persists through machine-process state
-- Aimed inspection reports oxygen buffer, fuel time and latest offline yield; GridBiofarm catch-up remains open
+- Aimed inspection reports oxygen buffer, fuel time and latest offline yield
 
 ### 18.23.0 - Automatic Cargo Pad Network Handoff
 - Receiving pads route held cargo into a nearby LOAD station or drone-network Provider/Buffer chest; transfer is bounded to 20 items per one-second pad tick
@@ -49,11 +54,6 @@
 - Cargo pads launch a configured total load across multiple item types; partial destination capacity leaves only the undelivered stacks in transit
 - Per-item flight manifests save by item ID, while legacy single-item cargo saves still restore
 - Pad inspection and the flight board report held/inbound cargo and mixed-manifest size
-
-### 18.21.0 - Orbital Map Route Visibility
-- The orbital map draws schematic endpoint links and each shuttle's active next stop for up to 16 armed waymark loops within the device's tracking range
-- Map data refreshes at 0.25 s; pooled labels and the existing autopilot registry avoid frame-rate scene scans
-- Top-left inspection identifies grid/ground waymarks and reports armed shuttle status
 
 ### Locked Decisions
 - **Networking stack:** Fish-Net (free, MIT, actively maintained, better performance headroom than Mirror, cleaner API than NGO for this scale).
@@ -2100,7 +2100,7 @@ Statuses are evidence-based and move forward only after code/content review and 
    - **Cost rule:** catch-up on wake, never background ticking. Cost is zero while away and does not scale with how much the player has built.
    - **Clock rule:** the saved cosmic clock is the only valid time source across a session boundary.
    - **Balance rule:** offline is 45% of live, capped at 12 h, so presence always beats absence.
-   - ~~Open: static Biofarm oxygen catch-up.~~ *(18.24.0: saved process state settles capped oxygen production on wake, consuming available biomass and piped water.)* ~~Open: stationary refinery catch-up.~~ *(18.25.0: Oil Refinery and Distillation Plant settle saved batches with existing recipe/tank rules.)* Open: GridBiofarm catch-up.
+   - ~~Open: static Biofarm oxygen catch-up.~~ *(18.24.0: saved process state settles capped oxygen production on wake, consuming available biomass and piped water.)* ~~Open: stationary refinery catch-up.~~ *(18.25.0: Oil Refinery and Distillation Plant settle saved batches with existing recipe/tank rules.)* ~~Open: GridBiofarm catch-up.~~ *(18.26.0: grid-block oxygen, water, biomass and service clock save and settle on wake.)*
 
 9. **Interplanetary Save Data** - ~~save orbital stations~~ ~~asteroid positions~~ ~~rocket schedules~~ ~~save schema v2~~ *(11.30.0-dev)* - **COMPLETE**
    - Orbital stations already saved as Keplerian elements (11.13.0), cargo schedules in 11.24.0, and asteroid positions are DERIVED from the world seed so saving them would be wrong, not missing.

@@ -684,6 +684,13 @@ namespace VoxelEngine.UI
                 info.detail = connector != null ? "GRID WAYMARK CONNECTOR" : "GRID BLOCK";
                 info.status = DescribePower(gridBlock.gameObject);
                 info.status = AppendGridSummary(gridBlock, info.status);
+                if (gridBlock is VoxelEngine.GridSystem.GridBiofarm biofarm)
+                {
+                    info.detail = "GRID BIOFARM · LIFE SUPPORT";
+                    string readout = $"O₂ {biofarm.o2Stored:0.#}/{biofarm.o2Capacity:0.#} · WATER {biofarm.waterStored:0.#} · FUEL {biofarm.BiomassTimeRemaining:0}s";
+                    if (biofarm.LastOfflineOxygen > 0.01f) readout += $" · OFFLINE +{biofarm.LastOfflineOxygen:0.#} O₂";
+                    info.status = string.IsNullOrEmpty(info.status) ? readout : $"{info.status} · {readout}";
+                }
                 if (connector != null)
                 {
                     string label = string.IsNullOrWhiteSpace(connector.WaymarkLabel) ? "UNNAMED" : connector.WaymarkLabel;

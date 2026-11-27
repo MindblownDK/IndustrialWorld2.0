@@ -1,9 +1,30 @@
 # IndustrialCrusaders — Changelog
 
 **Branch:** `Dev`  
-**Current Version:** `18.25.0`
+**Current Version:** `18.26.0`
 
 All release notes are maintained here so `Roadmap.md` remains focused on planned work and execution status.
+
+### [18.26.0] Offline Grid Biofarm Production
+
+**Type:** MINOR - GridBiofarms settle capped oxygen production on world restore from their saved fuel, water, oxygen buffer, and biomass input. Network snapshots restore state without triggering catch-up.
+
+**GitHub title:** `[18.26.0] Keep grid biofarms producing oxygen while away`
+
+#### Added
+
+- **GridBiofarms now settle offline oxygen on world restore** using the existing 45%-efficiency, 12-hour-capped `OfflineClock`; catch-up consumes only the block's saved biomass and water and stops at its O₂ capacity.
+- **GridBiofarm water, oxygen, fuel, biomass input, and cosmic clock persist in the existing grid-block save payload**, while live grid snapshots do not run offline settlement.
+- **Top-left inspection reports GridBiofarm O₂, water, fuel, and latest offline oxygen yield.**
+
+#### Validation
+
+- `git diff --check`, C# delimiter checks, and targeted grid-state/container/clock/HUD source checks passed.
+- Unity compilation and runtime/playtest validation were not available; no build or in-game success is claimed.
+
+#### Manual Unity steps
+
+- None. Existing GridBiofarm blocks and grid save/restore are used; no setup-wizard, scene, prefab, or `.meta` changes.
 
 ### [18.25.0] Offline Refinery Production
 

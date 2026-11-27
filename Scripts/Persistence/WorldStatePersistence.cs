@@ -1897,6 +1897,14 @@ namespace VoxelEngine.Persistence
                     armorUpgradeStation.ModuleSlot,
                     armorUpgradeStation.OutputSlot);
 
+            // 18.26.0: grid biofarm biomass is its only item container.
+            var gridBiofarm = go.GetComponentInChildren<VoxelEngine.GridSystem.GridBiofarm>(true);
+            if (gridBiofarm != null)
+            {
+                gridBiofarm.EnsureBiomassInput();
+                return SerializeContainer(gridBiofarm.biomassInput);
+            }
+
             // 18.5.0-dev: the grid farm plots keep two containers - the seed bin and the
             // harvest bin - so a stack of seeds and a waiting crop both survive a reload.
             var farmPlot = go.GetComponentInChildren<VoxelEngine.GridSystem.GridFarmPlotBase>(true);
@@ -2773,6 +2781,16 @@ namespace VoxelEngine.Persistence
                 savedBlock.trainScheduleIndex = scheduleBlock.CurrentIndex;
             }
 
+            if (block is VoxelEngine.GridSystem.GridBiofarm biofarmBlock)
+            {
+                savedBlock.hasGridBiofarmState = true;
+                savedBlock.gridBiofarmWater = biofarmBlock.waterStored;
+                savedBlock.gridBiofarmOxygen = biofarmBlock.o2Stored;
+                savedBlock.gridBiofarmFuel = biofarmBlock.BiomassTimeRemaining;
+                savedBlock.gridBiofarmLastServicedAt = biofarmBlock.OfflineLastServicedAt;
+                savedBlock.gridBiofarmPendingSeconds = biofarmBlock.OfflinePendingSeconds;
+            }
+
             if (block is VoxelEngine.GridSystem.GridSteamEngine engineBlock)
             {
                 savedBlock.hasSteamEngineState = true;
@@ -2918,7 +2936,7 @@ namespace VoxelEngine.Persistence
             return savedBlock;
         }
 
-        private void ApplyGridBlockState(GridBlock block, GameObject go, SavedGridBlock saved)
+        private void ApplyGridBlockState(GridBlock block, GameObject go, SavedGridBlock saved, bool settleOffline = true)
         {
             // Exact pose restore (ground lifts / port-centred ports snaps); old
             // saves lack the fields and keep the pure lattice pose instead.
@@ -3007,6 +3025,10 @@ namespace VoxelEngine.Persistence
 
             if (saved.container != null) RestoreContainer(go, saved.container);
             if (saved.runtime != null) RestoreFactoryRuntime(go, saved.runtime);
+            if (saved.hasGridBiofarmState && block is VoxelEngine.GridSystem.GridBiofarm restoredBiofarm)
+                restoredBiofarm.RestoreOfflineState(saved.gridBiofarmWater, saved.gridBiofarmOxygen,
+                    saved.gridBiofarmFuel, saved.gridBiofarmLastServicedAt,
+                    saved.gridBiofarmPendingSeconds, settleOffline);
         }
 
         /// <summary>One grid block's live state as JSON - the same payload the save
@@ -3028,7 +3050,7 @@ namespace VoxelEngine.Persistence
             if (block == null || string.IsNullOrEmpty(json)) return;
             var saved = JsonUtility.FromJson<SavedGridBlock>(json);
             if (saved == null) return;
-            ApplyGridBlockState(block, block.gameObject, saved);
+            ApplyGridBlockState(block, block.gameObject, saved, settleOffline: false);
         }
 
         /// <summary>Build one NEW block onto an existing grid from the same JSON the
@@ -5453,6 +5475,15 @@ namespace VoxelEngine.Persistence
                 return;
             }
 
+            // 18.26.0: restore the GridBiofarm's biomass input before offline settlement.
+            var gridBiofarmRestore = go.GetComponentInChildren<VoxelEngine.GridSystem.GridBiofarm>(true);
+            if (gridBiofarmRestore != null)
+            {
+                gridBiofarmRestore.EnsureBiomassInput();
+                DeserializeInto(gridBiofarmRestore.biomassInput, sc);
+                return;
+            }
+
             // 18.5.0-dev: mirror of TryFindContainer for the grid farm plots - the seed bin
             // and the harvest bin both come back with their contents.
             var farmPlotRestore = go.GetComponentInChildren<VoxelEngine.GridSystem.GridFarmPlotBase>(true);
@@ -6131,6 +6162,13 @@ namespace VoxelEngine.Persistence
             public bool hasSteamEngineState;
             public float steamEngineWater;
             public bool steamEngineFiring = true;
+            // Additive 18.26.0: GridBiofarm buffers, fuel and cosmic offline clock.
+            public bool hasGridBiofarmState;
+            public float gridBiofarmWater;
+            public float gridBiofarmOxygen;
+            public float gridBiofarmFuel;
+            public double gridBiofarmLastServicedAt;
+            public float gridBiofarmPendingSeconds;
             public bool hasGridDisplayState;
             public int gridDisplayKind;
             public int gridDisplaySource;
