@@ -1,8 +1,8 @@
 # 🏭 IndustrialCrusaders — Factory-Forward Development Roadmap
 
 **Branch:** `Dev`  
-**Current Version:** `18.20.1`
-**Roadmap Version:** `18.20.1`
+**Current Version:** `18.21.0`
+**Roadmap Version:** `18.21.0`
 **Date:** 27-11-2026
 **Status:** Working dev version.
 **Release Notes:** [`Changelog.md`](Changelog.md)
@@ -30,8 +30,13 @@
 
 ## 0. Recently Done
 
+### 18.21.0 - Orbital Map Route Visibility
+- The orbital map draws schematic endpoint links and each shuttle's active next stop for up to 16 armed waymark loops within the device's tracking range
+- Map data refreshes at 0.25 s; pooled labels and the existing autopilot registry avoid frame-rate scene scans
+- Top-left inspection identifies grid/ground waymarks and reports armed shuttle status
+
 ### 18.20.1 - Remove Hot-Path Query Allocations
-- Player interaction and inspection fallback use reusable non-alloc hit buffers; nearest valid targets are resolved without allocating or sorting a new hit array
+- Player interaction and inspection fallback use reusable non-alloc hit buffers; nearest valid targets resolve without allocating or sorting a new hit array
 - Distillation recipe containers are cached; flare plant proximity refreshes at 0.5 s while burn and fluid rates remain delta-based
 - No save, network, prefab, setup, or `.meta` changes
 
@@ -49,11 +54,6 @@
 - The inspection card consumes `PlayerInteractionTool`'s cached crosshair hit and typed component cache, keeping its long-range ray as a fallback
 - Machine state, power-node bottlenecks, grid battery/cargo, storage, and fluid/gas tank summaries use only compact, high-signal values; UI blockers and unresolved terrain/sky keep the card hidden
 - Existing `WorldInspectionHud` remains the sole owner of the top-left overlay; no new manager, save field, network field, prefab, or `.meta` file
-
-### 18.17.1-dev - Off-Screen Marker Arrow Fix
-- Both marker layers use one documented `AimRotationDegrees` helper; positions, distances, and on-screen markers are unchanged
-- Pings and teammate arrows now point to their off-screen targets consistently
-- No API, save, or network changes
 
 ### Locked Decisions
 - **Networking stack:** Fish-Net (free, MIT, actively maintained, better performance headroom than Mirror, cleaner API than NGO for this scale).
@@ -877,7 +877,7 @@ spends the thing the route book was built to hold.
      machine, and a machine should be earned. Naming is not gated: a label is not a technology.
 
 6. **Settled for the first round**
-   - This is the **next round after 9.34.0-dev**, ahead of the inspector overlay.
+   - Route automation's first playable loop shipped in 18.20.0; map visibility for named loop endpoints and live legs shipped in 18.21.0.
    - **Arrival is by block size, and the difference is real:** the large connector is a magnetic lock
      (the docking port's capture and `FixedJoint`) with the full rate, and a shuttle that misses the
      approach cone holds off and tries again rather than transferring at half speed. The small connector
@@ -893,10 +893,8 @@ spends the thing the route book was built to hold.
      the trip unaffordable it leaves the queue and says so rather than sitting at the connector
      indefinitely.
 
-7. **Open**
-   - Whether the star map draws waymarks and the active loop, and with what marker budget. (The route
-     rendering deferred in 9.34.0-dev wants to be paid here, in the same round that makes routes
-     flyable — an invisible schedule is a scary thing.)
+7. **Shipped in 18.21.0**
+   - ~~Star-map waymark and active-loop visibility, with a bounded marker budget.~~ *(`OrbitalMapScreen`: live named endpoints and shuttle legs, capped at 16 loops and filtered by map-device range.)*
 
 8. **Settled after the first round — the pad that is not on a grid** *(shipped in 9.36.0-dev, Step 67)*
    - 9.35.0-dev could only refuel between two grids, which left the ordinary case unserved: a base on the
@@ -933,7 +931,7 @@ spends the thing the route book was built to hold.
    - A piloted journey can be recorded as waypoints, approach vectors, safe altitudes, docking actions, and speed limits.
    - Recorded paths can connect planets, stations, mining sites, and cargo docks.
    - Routes are editable, reversible, nameable, and visible on the star map. *(editable, reversible and
-     nameable shipped in 9.34.0-dev; star-map visibility is still open, see the waymark round below)*
+     nameable shipped in 9.34.0-dev; active loop and waymark visibility shipped in 18.21.0)*
 
 3. **Grid Autopilot** *(initial waymark loop shipped 9.35.0-dev; terrain avoidance, final-port alignment,
    and bounded docked cargo load/unload completed in 18.20.0. Atmospheric flight and strategic hazard

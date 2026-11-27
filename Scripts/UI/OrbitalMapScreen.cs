@@ -50,6 +50,19 @@ namespace VoxelEngine.UI
         private static ScrollView _list;
         private static bool _open;
         private static bool _blocking;
+        private static float _nextRefreshAt;
+        private const int MaxRouteLoops = 16;
+        private static readonly List<RouteOverlay> _routeOverlays = new(16);
+        private static readonly List<Label> _routeLabelPool = new(32);
+        private static readonly HashSet<string> _routeLabelNames = new(System.StringComparer.OrdinalIgnoreCase);
+
+        private struct RouteOverlay
+        {
+            public string RouteName, StatusLine, StartName, EndName;
+            public double3 StartKm, EndKm, ShipKm;
+            public VoxelEngine.Navigation.AutoRunState State;
+            public bool StartInRange, EndInRange, ShipInRange;
+        }
 
         // View state
         private static double _zoom = 1d;
@@ -67,6 +80,7 @@ namespace VoxelEngine.UI
         private static readonly Color SatelliteInk = new(0.35f, 0.80f, 1.00f);
         private static readonly Color StationInk = new(1.00f, 0.72f, 0.24f);
         private static readonly Color VesselInk = new(0.92f, 0.94f, 1.00f);
+        private static readonly Color RouteInk = new(0.24f, 0.88f, 0.92f, 0.82f);
 
         public static bool IsOpen => _open;
 
@@ -313,7 +327,11 @@ namespace VoxelEngine.UI
                 UIState.PauseConsumedFrame = Time.frameCount;
             }
 
-            if (_open) RefreshData();
+            if (_open && Time.unscaledTime >= _nextRefreshAt)
+            {
+                _nextRefreshAt = Time.unscaledTime + 0.25f;
+                RefreshData();
+            }
         }
 
         private static void TryOpen()
@@ -331,6 +349,7 @@ namespace VoxelEngine.UI
             if (_screen == null) return;
             NavigationTarget.EnsureRestored();
             _open = true;
+            _nextRefreshAt = 0f;
             _screen.style.display = DisplayStyle.Flex;
             if (!_blocking) { UIState.PushBlock(); _blocking = true; }
             Cursor.lockState = CursorLockMode.None;
@@ -356,6 +375,7 @@ namespace VoxelEngine.UI
             if (_device == null) { Close(); return; }
 
             OrbitalTrackingService.Refresh(_device.trackingRangeKm);
+            RefreshRouteOverlays();
 
             int tracked = 0, contacts = 0;
             var entries = OrbitalTrackingService.Entries;
@@ -365,7 +385,8 @@ namespace VoxelEngine.UI
             }
 
             _statusLabel.text = $"{_device.displayName.ToUpperInvariant()}  ·  {_device.CapabilityLabel}  ·  " +
-                                $"{tracked}/{contacts} CONTACTS IN RANGE  ·  RANGE {OrbitalTrackingService.FormatKm(_device.trackingRangeKm)}";
+                                $"{tracked}/{contacts} CONTACTS IN RANGE  ·  RANGE {OrbitalTrackingService.FormatKm(_device.trackingRangeKm)}" +
+                                (_routeOverlays.Count > 0 ? $"  ·  {_routeOverlays.Count} ACTIVE ROUTE{(_routeOverlays.Count == 1 ? "" : "S")}" : "");
             _focusLabel.text = string.IsNullOrEmpty(_focusName) ? "" : "Focus: " + _focusName;
             _navLabel.text = NavigationTarget.HasTarget ? "NAV TARGET: " + NavigationTarget.TargetName : "";
             var apFlight = VoxelEngine.Navigation.NavFlightAutopilot.Active;
@@ -376,6 +397,43 @@ namespace VoxelEngine.UI
             BuildList(entries);
             LayoutLabels();
             _canvas.MarkDirtyRepaint();
+        }
+
+        private static void RefreshRouteOverlays()
+        {
+            _routeOverlays.Clear();
+            var origin = SpaceOrigin.Instance;
+            if (origin == null) return;
+
+            var loops = VoxelEngine.Navigation.GridRouteAutopilot.Instances;
+            double range = _device != null ? _device.trackingRangeKm : 0d;
+            double3 viewer = origin.ViewerCosmicKm;
+            for (int i = 0; i < loops.Count && _routeOverlays.Count < MaxRouteLoops; i++)
+            {
+                var loop = loops[i];
+                if (loop == null || !loop.IsArmed || loop.RouteGrid == null) continue;
+                var start = VoxelEngine.Navigation.GridWaymark.FindSource(loop.startWaymark);
+                var end = VoxelEngine.Navigation.GridWaymark.FindSource(loop.endWaymark);
+                if (start == null || end == null) continue;
+
+                double3 startKm = origin.GetCosmicKm(start.WaymarkWorldPosition);
+                double3 endKm = origin.GetCosmicKm(end.WaymarkWorldPosition);
+                double3 shipKm = origin.GetCosmicKm(loop.RouteGrid.transform.position);
+                _routeOverlays.Add(new RouteOverlay
+                {
+                    RouteName = string.IsNullOrWhiteSpace(loop.routeName) ? "AUTO RUN" : loop.routeName,
+                    StatusLine = loop.StatusLine,
+                    StartName = start.WaymarkLabel,
+                    EndName = end.WaymarkLabel,
+                    StartKm = startKm,
+                    EndKm = endKm,
+                    ShipKm = shipKm,
+                    State = loop.State,
+                    StartInRange = math.length(startKm - viewer) <= range,
+                    EndInRange = math.length(endKm - viewer) <= range,
+                    ShipInRange = math.length(shipKm - viewer) <= range,
+                });
+            }
         }
 
         private static void BuildList(IReadOnlyList<MapEntry> entries)
@@ -398,6 +456,26 @@ namespace VoxelEngine.UI
                 none.style.color = new StyleColor(T.TextMuted);
                 none.style.marginBottom = 8;
                 _list.Add(none);
+            }
+
+            if (_routeOverlays.Count > 0)
+            {
+                AddSection("ACTIVE WAYMARK ROUTES");
+                for (int i = 0; i < _routeOverlays.Count; i++)
+                {
+                    var route = _routeOverlays[i];
+                    var row = new Label($"{route.RouteName} · {route.StatusLine}\n{route.StartName} → {route.EndName}");
+                    row.style.whiteSpace = WhiteSpace.Normal;
+                    row.style.fontSize = 9;
+                    row.style.color = new StyleColor(RouteInk);
+                    row.style.marginBottom = 5;
+                    _list.Add(row);
+                }
+                var note = new Label("SCHEMATIC LINKS · NOT A FLIGHT PATH");
+                note.style.fontSize = 8;
+                note.style.color = new StyleColor(T.TextMuted);
+                note.style.marginBottom = 6;
+                _list.Add(note);
             }
 
             AddSection("BODIES");
@@ -665,6 +743,42 @@ namespace VoxelEngine.UI
                 }
             }
 
+            // Named shuttle routes sit above orbital paths and below contact markers.
+            for (int i = 0; i < _routeOverlays.Count; i++)
+            {
+                var route = _routeOverlays[i];
+                Vector2 start = Project(route.StartKm, anchor, centre, pxPerKm);
+                Vector2 end = Project(route.EndKm, anchor, centre, pxPerKm);
+                if (route.StartInRange && route.EndInRange)
+                {
+                    painter.strokeColor = RouteInk;
+                    painter.lineWidth = 1.5f;
+                    painter.BeginPath();
+                    painter.MoveTo(start);
+                    painter.LineTo(end);
+                    painter.Stroke();
+                }
+                if (route.StartInRange) PaintRouteMarker(painter, start);
+                if (route.EndInRange) PaintRouteMarker(painter, end);
+
+                bool inbound = route.State == VoxelEngine.Navigation.AutoRunState.Inbound
+                    || route.State == VoxelEngine.Navigation.AutoRunState.ServiceInbound;
+                bool legActive = route.State == VoxelEngine.Navigation.AutoRunState.Outbound
+                    || route.State == VoxelEngine.Navigation.AutoRunState.Inbound
+                    || route.State == VoxelEngine.Navigation.AutoRunState.ServiceOutbound
+                    || route.State == VoxelEngine.Navigation.AutoRunState.ServiceInbound;
+                if (legActive && route.ShipInRange && (inbound ? route.StartInRange : route.EndInRange))
+                {
+                    Vector2 ship = Project(route.ShipKm, anchor, centre, pxPerKm);
+                    painter.strokeColor = new Color(RouteInk.r, RouteInk.g, RouteInk.b, 0.42f);
+                    painter.lineWidth = 1f;
+                    painter.BeginPath();
+                    painter.MoveTo(ship);
+                    painter.LineTo(inbound ? start : end);
+                    painter.Stroke();
+                }
+            }
+
             // Bodies and contacts.
             _bodyDiscs.Clear();
             for (int i = 0; i < entries.Count; i++)
@@ -772,6 +886,19 @@ namespace VoxelEngine.UI
         private static readonly List<(Vector2 p, float rPx, double3 posKm, double radKm)> _bodyDiscs = new();
 
         // ── Name labels ──────────────────────────────────────────────────────────
+        private static void PaintRouteMarker(Painter2D painter, Vector2 point)
+        {
+            painter.strokeColor = RouteInk;
+            painter.lineWidth = 1.3f;
+            painter.BeginPath();
+            painter.Arc(point, 5f, 0f, 360f);
+            painter.Stroke();
+            painter.fillColor = RouteInk;
+            painter.BeginPath();
+            painter.Arc(point, 1.5f, 0f, 360f);
+            painter.Fill();
+        }
+
         // Drawn as pooled Labels in an overlay rather than via MeshGenerationContext.DrawText,
         // which needs a font resolved at paint time and is not dependable across Unity
         // versions. Pooling keeps a busy system from churning elements every refresh.
@@ -835,6 +962,52 @@ namespace VoxelEngine.UI
                 label.style.unityFontStyleAndWeight = marked ? FontStyle.Bold : FontStyle.Normal;
             }
             HideLabelsFrom(used);
+            _routeLabelNames.Clear();
+            int routeUsed = 0;
+            for (int i = 0; i < _routeOverlays.Count; i++)
+            {
+                var route = _routeOverlays[i];
+                if (route.StartInRange && _routeLabelNames.Add(route.StartName))
+                    routeUsed = PlaceRouteLabel(route.StartName, route.StartKm, r, centre, anchor, pxPerKm, routeUsed);
+                if (route.EndInRange && _routeLabelNames.Add(route.EndName))
+                    routeUsed = PlaceRouteLabel(route.EndName, route.EndKm, r, centre, anchor, pxPerKm, routeUsed);
+            }
+            HideRouteLabelsFrom(routeUsed);
+        }
+
+        private static int PlaceRouteLabel(string name, double3 position, Rect rect, Vector2 centre,
+            double3 anchor, double pxPerKm, int used)
+        {
+            if (string.IsNullOrWhiteSpace(name)) return used;
+            Vector2 p = Project(position, anchor, centre, pxPerKm);
+            if (p.x < -100 || p.y < -100 || p.x > rect.width + 100 || p.y > rect.height + 100) return used;
+            Label label = used < _routeLabelPool.Count ? _routeLabelPool[used] : NewRouteLabel();
+            used++;
+            label.text = name;
+            label.style.display = DisplayStyle.Flex;
+            label.style.left = p.x + 7f;
+            label.style.top = p.y - 7f;
+            label.style.color = new StyleColor(RouteInk);
+            label.style.fontSize = 9;
+            label.style.unityFontStyleAndWeight = FontStyle.Bold;
+            return used;
+        }
+
+        private static Label NewRouteLabel()
+        {
+            var label = new Label();
+            label.style.position = Position.Absolute;
+            label.pickingMode = PickingMode.Ignore;
+            label.style.letterSpacing = 0.5f;
+            _labelLayer.Add(label);
+            _routeLabelPool.Add(label);
+            return label;
+        }
+
+        private static void HideRouteLabelsFrom(int index)
+        {
+            for (int i = index; i < _routeLabelPool.Count; i++)
+                _routeLabelPool[i].style.display = DisplayStyle.None;
         }
 
         private static Label NewLabel()

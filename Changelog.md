@@ -1,9 +1,30 @@
 # IndustrialCrusaders — Changelog
 
 **Branch:** `Dev`  
-**Current Version:** `18.20.1`
+**Current Version:** `18.21.0`
 
 All release notes are maintained here so `Roadmap.md` remains focused on planned work and execution status.
+
+### [18.21.0] Orbital Map Route Visibility
+
+**Type:** MINOR - named waymark and active shuttle-loop visibility. No save, network, prefab, or setup changes.
+
+**GitHub title:** `[18.21.0] Show active waymark routes on orbital map`
+
+#### Added
+
+- **The orbital map draws schematic links between named start/end waymarks and each ship's active next stop** for up to 16 armed loops, filtered to the equipped map's tracking range. The sidebar lists each route and its live autopilot status; the lines are not flight paths.
+- **The map refreshes route/contact data every 0.25 seconds** and uses the autopilot's small live-instance list plus pooled route labels rather than a scene scan each frame.
+- **Top-left inspection now identifies grid connectors and ground refuel pads as waymarks** and shows queue state; aiming at a shuttle grid block includes its armed auto-route status.
+
+#### Validation
+
+- `git diff --check`, C# delimiter checks, and targeted owner/wiring checks passed.
+- Unity compilation and runtime/playtest validation were not available; no build or in-game success is claimed.
+
+#### Manual Unity steps
+
+- None. No scene, prefab, setup-wizard, save, network, or `.meta` changes.
 
 ### [18.20.1] Remove Hot-Path Query Allocations
 

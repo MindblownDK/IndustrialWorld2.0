@@ -39,6 +39,13 @@ namespace VoxelEngine.Navigation
     [DefaultExecutionOrder(-10)]     // decide first, so the grid's physics step sees this tick's command
     public class GridRouteAutopilot : MonoBehaviour
     {
+        private static readonly List<GridRouteAutopilot> s_instances = new(16);
+        public static IReadOnlyList<GridRouteAutopilot> Instances => s_instances;
+        public GridEntity RouteGrid => Grid;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetInstances() => s_instances.Clear();
+
         [Header("Loop")]
         [Tooltip("The route flown outward. Its recorded points are the road; the waymarks below are " +
                  "what the ends of that road are called now.")]
@@ -217,8 +224,9 @@ namespace VoxelEngine.Navigation
                 Grid.ClearAutonomousFlight();
         }
 
-        void OnDestroy() { ClearOwnedFlight(); }
-        void OnDisable() { ClearOwnedFlight(); }
+        void OnEnable() { if (!s_instances.Contains(this)) s_instances.Add(this); }
+        void OnDestroy() { s_instances.Remove(this); ClearOwnedFlight(); }
+        void OnDisable() { s_instances.Remove(this); ClearOwnedFlight(); }
 
         void Update()
         {

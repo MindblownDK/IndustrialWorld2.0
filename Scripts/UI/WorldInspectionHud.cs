@@ -605,6 +605,15 @@ namespace VoxelEngine.UI
                 return true;
             }
 
+            var groundPad = CachedComponent<VoxelEngine.Navigation.StaticRefuelPad>(hit.collider);
+            if (groundPad != null)
+            {
+                info.title = string.IsNullOrWhiteSpace(groundPad.WaymarkLabel) ? "Refuel Pad" : groundPad.WaymarkLabel;
+                info.detail = "WAYMARK · GROUND REFUEL";
+                info.status = $"{(groundPad.WaymarkAcceptsTraffic ? "READY" : "OFFLINE")} · QUEUE {groundPad.QueueDepth}";
+                return true;
+            }
+
             bool usesTargetCache = _interactionTool != null
                 && _interactionTool.CachedTargetCollider == hit.collider;
             var machine = usesTargetCache ? _interactionTool.GetCachedTarget<IMachine>() : null;
@@ -637,9 +646,17 @@ namespace VoxelEngine.UI
             if (gridBlock != null)
             {
                 info.title = string.IsNullOrWhiteSpace(gridBlock.blockName) ? gridBlock.name : gridBlock.blockName;
-                info.detail = "GRID BLOCK";
+                var connector = gridBlock as VoxelEngine.Navigation.GridConnectorBlock;
+                info.detail = connector != null ? "GRID WAYMARK CONNECTOR" : "GRID BLOCK";
                 info.status = DescribePower(gridBlock.gameObject);
                 info.status = AppendGridSummary(gridBlock, info.status);
+                if (connector != null)
+                {
+                    string label = string.IsNullOrWhiteSpace(connector.WaymarkLabel) ? "UNNAMED" : connector.WaymarkLabel;
+                    string waymark = $"WAYMARK {label} · QUEUE {connector.QueueDepth}";
+                    info.status = string.IsNullOrEmpty(info.status) ? waymark : $"{info.status} · {waymark}";
+                }
+                info.status = AppendRouteStatus(gridBlock.Grid, info.status);
                 var gpf = gridBlock.GetComponent<BlockPaint>();
                 if (gpf != null && gpf.Finish != PaintFinishId.None)
                     info.status = string.IsNullOrEmpty(info.status)
@@ -925,6 +942,15 @@ namespace VoxelEngine.UI
             else if (node != null && node.network != null && node.network.bottleneckWatts < float.MaxValue)
                 status = AppendStatus(status, $"Bottleneck {node.network.bottleneckWatts:0} W");
             return status;
+        }
+
+        private static string AppendRouteStatus(GridEntity grid, string status)
+        {
+            if (grid == null) return status;
+            var route = grid.GetComponent<VoxelEngine.Navigation.GridRouteAutopilot>();
+            return route != null && route.IsArmed
+                ? AppendStatus(status, "AUTO ROUTE · " + route.StatusLine)
+                : status;
         }
 
         private static void ShowInventoryItem(ItemStack stack)
