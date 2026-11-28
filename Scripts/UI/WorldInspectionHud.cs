@@ -439,6 +439,16 @@ namespace VoxelEngine.UI
             info = default;
             if (hit.collider == null) return false;
 
+            var solar = CachedComponent<GridSolarPanel>(hit.collider);
+            if (solar != null)
+            {
+                info.title = string.IsNullOrWhiteSpace(solar.blockName) ? "SOLAR PANEL" : solar.blockName.ToUpperInvariant();
+                info.detail = "GRID POWER · SOLAR";
+                info.status = $"{solar.SunlightStatus} · {solar.CurrentOutput:0}/{solar.maxOutput:0} W";
+                ApplyPlacedHealth(solar.GetComponentInParent<PlacedBlock>(), ref info);
+                return true;
+            }
+
             var tree = hit.collider.GetComponentInParent<VoxelEngine.Trees.Tree>();
             if (tree != null)
             {

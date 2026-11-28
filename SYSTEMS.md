@@ -1,6 +1,6 @@
 # IndustrialCrusaders — Active Systems Map
 
-**Branch:** `Dev` · **Audit version:** `18.30.0` · **Scope audited:** persisted satellite relay range upgrades, power cost, and orbital coverage.
+**Branch:** `Dev` · **Audit version:** `18.31.0` · **Scope audited:** solar panel generation diagnostics in aimed inspection; persisted satellite relay range upgrades, power cost, and orbital coverage.
 
 This file is the one-page answer to "what owns what". Keep it current: one row per system, the script that owns the state, and what it must not start doing. If a system is not in this table, it is either editor-only or it has been deleted — there is no third case.
 
@@ -23,6 +23,7 @@ This file is the one-page answer to "what owns what". Keep it current: one row p
 | **Recipes / processing** | `Simulation/MachineRecipe`, `Simulation/MachineDefinition`, `Crafting/ProcessingExecutor`, `Crafting/RecipeRegistry`, `Crafting/OilRefinery`, `Crafting/DistillationPlant` | what a machine consumes and produces; cached recipe-container views and saved in-flight batches | allocate executor input/output arrays or fluid views while waiting for a recipe |
 | **Fractionation / engine fuel / flaring** | `Crafting/DistillationPlant`, `Crafting/OilRefinery`, `Simulation/OfflineProduction`, `Crafting/MachineProcessState`, `Gas/GasNetwork`, `Industrial/FlareStack`, `Maritime/GridMaritimeEngine`, `UI/WorldInspectionHud` | *(18.25.0)* crude off-gas buffer/routing, tier-grade match, refinery catch-up (45% / 12 h / 512 batches), and aimed offline-yield readouts | run batches while unloaded; exceed input/output/tank rules or catch-up cap; allocate recipe-container arrays/fluid views while waiting; change existing recipes, liquid enum identities, or tuned fuel grades |
 | **Power** | `Power/PowerNetwork`, `Power/PowerNode`, `Power/PowerNetworkManager`, `Simulation/VoltageSystemConfig` + `VoltageStationBase` | watts, voltage tiers, bottlenecks | run on the render frame |
+| **Solar generation** | `GridSystem/GridSolarPanel`, `UI/WorldInspectionHud` | interval-sampled sunlight/weather/air output and aimed state diagnostics | add a parallel power model; probe the world or rebuild HUD text every frame |
 | **Liquids / gas / pressure / heat** | `Fluids/FluidNetworkManager`, `Gas/GasNetwork`, `Pressure/GridPressureSystem` + `RoomAtmosphereService`, `Thermal/ThermalService`, `Industrial/FlareStack` | fluid, gas, room and heat fields; bounded 0.5 s flare-neighbour refresh | each own a private tick clock; scan flare neighbours every frame |
 | **Voxel world** | `Cosmos/SphereWorld`, `GpuVoxel/GpuPlanetEngine`, `Core/Chunk`, `Meshing/*`, `Persistence/ChunkStorage` | chunk stream, meshing, colliders, save data | sweep every loaded chunk per frame |
 | **Water** | `WaterSim/*` (`FluidManager`, `ConservativeFluidSolver`, `WaterMeshBuilder`) | liquid simulation and water meshes | rebuild a mesh per frame |

@@ -1,8 +1,8 @@
 # 🏭 IndustrialCrusaders — Factory-Forward Development Roadmap
 
 **Branch:** `Dev`  
-**Current Version:** `18.30.0`
-**Roadmap Version:** `18.30.0`
+**Current Version:** `18.31.0`
+**Roadmap Version:** `18.31.0`
 **Date:** 28-11-2026
 **Status:** Working dev version.
 **Release Notes:** [`Changelog.md`](Changelog.md)
@@ -30,6 +30,11 @@
 
 ## 0. Recently Done
 
+### 18.31.0 - Solar Panel Output Diagnostics
+- Aimed inspection reports a panel's sampled output and rated maximum
+- Readout distinguishes night, misalignment, local shadow, reduced conditions, disabled state, and missing sun source
+- Uses the existing panel sample interval and cached, throttled inspection HUD
+
 ### 18.30.0 - Satellite Relay Range Upgrades
 - Payload panels select Standard, Amplifier, or High Gain relay range with power cost shown
 - Each relay upgrade level adds 120 W and scales satellite link/contact radius by 1.5×, up to 2×
@@ -49,11 +54,6 @@
 - The Saves panel exposes the last atomic `.previous` world snapshot and its timestamp/size beside autosave slots
 - Restore confirmation precedes a save-reader validation and atomic replacement; the replaced file is retained as a rollback copy
 - Existing autosave slots, automatic corrupt-save recovery, and save schema remain unchanged
-
-### 18.26.0 - Offline Grid Biofarm Production
-- GridBiofarms settle capped O₂ output from saved biomass, internal water, and buffer capacity on wake
-- Grid-block persistence carries biomass input and cosmic service clock; replicated state applies without catch-up
-- Aimed inspection reports O₂, water, fuel, and latest offline yield
 
 ### Locked Decisions
 - **Networking stack:** Fish-Net (free, MIT, actively maintained, better performance headroom than Mirror, cleaner API than NGO for this scale).
@@ -1908,7 +1908,7 @@ Statuses are evidence-based and move forward only after code/content review and 
      - Gas giant moons: ion storms.
    - Weather affects:
      - Wind speed → turbine output and degradation.
-     - Solar panel efficiency (per panel, from the sky above it — 17.31.0-dev).
+     - Solar panel efficiency (per panel, from the sky above it — 17.31.0-dev); aimed panel inspection now reports sampled output and limiting condition (18.31.0).
      - Pollution washout: rain scrubs only the cells its band is over (17.32.0-dev).
      - Terrain: rising ground wets its windward face and shadows its lee (17.33.0-dev).
      - Climate: humid biomes keep their rain, arid ones dry it before it lands (17.34.0-dev).

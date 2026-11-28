@@ -36,6 +36,7 @@ namespace VoxelEngine.GridSystem
         public float Efficiency01 => maxOutput > 0f ? Mathf.Clamp01(PowerOutput / maxOutput) : 0f;
         public float LocalSmog01 => _localSmog01;
         public float PollutionEfficiency01 => _pollutionEfficiency01;
+        public string SunlightStatus { get; private set; } = "WAITING";
 
         private void Update()
         {
@@ -44,21 +45,22 @@ namespace VoxelEngine.GridSystem
             _timer = 0;
 
             float sunDot = 0f;
+            bool hasSun = false, belowHorizon = false, shadowed = false;
             Vector3 sunDir = GetSunDirection();
 
             if (sunDir.sqrMagnitude > 0.01f)
             {
-                Vector3 panelNormal = transform.up;
-                sunDot = Mathf.Clamp01(Vector3.Dot(panelNormal, sunDir));
-
-                // LINE-OF-SIGHT to the sun: on a sphere, the planet itself blocks the sun on the
-                // night side. Check if the sun is below the local horizon (occluded by the planet).
-                if (!CanSeeSun(sunDir))
-                    sunDot = 0f;
+                hasSun = true;
+                sunDot = Mathf.Clamp01(Vector3.Dot(transform.up, sunDir));
+                belowHorizon = !CanSeeSun(sunDir);
+                if (belowHorizon) sunDot = 0f;
 
                 // Also check for local obstructions (buildings, terrain).
                 if (sunDot > 0f && Physics.Raycast(transform.position + transform.up * 0.3f, sunDir, 100f))
-                    sunDot *= 0.1f; // shadowed by a nearby object
+                {
+                    sunDot *= 0.1f;
+                    shadowed = true;
+                }
             }
 
             // Weather & Planetary Seasons affect solar output.
@@ -90,6 +92,13 @@ namespace VoxelEngine.GridSystem
             _pollutionEfficiency01 = Mathf.Lerp(1f, 0.65f, _localSmog01);
             _currentOutput = maxOutput * sunDot * weatherMult * seasonSolarMult
                 * _pollutionEfficiency01;
+            SunlightStatus = !Enabled ? "DISABLED"
+                : !hasSun ? "NO SUN SOURCE"
+                : belowHorizon ? "NIGHT"
+                : sunDot <= 0f ? "PANEL MISALIGNED"
+                : shadowed ? "SHADOWED"
+                : _currentOutput > 1f ? "GENERATING"
+                : "WEATHER / AIR REDUCED";
         }
 
         /// <summary>

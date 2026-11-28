@@ -1,9 +1,26 @@
 # IndustrialCrusaders — Changelog
 
 **Branch:** `Dev`  
-**Current Version:** `18.30.0`
+**Current Version:** `18.31.0`
 
 All release notes are maintained here so `Roadmap.md` remains focused on planned work and execution status.
+
+### [18.31.0] Solar Panel Output Diagnostics
+
+**Type:** MINOR - adds a compact aimed readout for solar panel generation state and its limiting condition; power generation rules are unchanged.
+
+**GitHub title:** `[18.31.0] Show solar panel output diagnostics`
+
+#### Added
+
+- Aimed inspection reports current and rated output alongside a concise state: generating, night, misaligned, shadowed, weather/air reduced, disabled, or no sun source.
+- The solar panel samples the diagnostic state on its existing interval; the inspection HUD uses its existing throttled, cached-target probe.
+- No save format, prefab wiring, power balance, or setup step changes.
+
+#### Validation
+
+- `git diff --check`, C# lexical delimiter checks, and targeted solar-status/HUD source assertions passed.
+- Unity compilation and runtime/playtest validation were not available; no build or in-game success is claimed.
 
 ### [18.30.0] Satellite Relay Range Upgrades
 
