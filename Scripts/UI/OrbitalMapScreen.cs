@@ -386,6 +386,7 @@ namespace VoxelEngine.UI
 
             _statusLabel.text = $"{_device.displayName.ToUpperInvariant()}  ·  {_device.CapabilityLabel}  ·  " +
                                 $"{tracked}/{contacts} CONTACTS IN RANGE  ·  RANGE {OrbitalTrackingService.FormatKm(_device.trackingRangeKm)}" +
+                                (OrbitalTrackingService.SatelliteRelayCount > 0 ? $"  ·  SAT RELAYS {OrbitalTrackingService.SatelliteRelayCount}" : "") +
                                 (_routeOverlays.Count > 0 ? $"  ·  {_routeOverlays.Count} ACTIVE ROUTE{(_routeOverlays.Count == 1 ? "" : "S")}" : "");
             _focusLabel.text = string.IsNullOrEmpty(_focusName) ? "" : "Focus: " + _focusName;
             _navLabel.text = NavigationTarget.HasTarget ? "NAV TARGET: " + NavigationTarget.TargetName : "";

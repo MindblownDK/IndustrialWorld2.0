@@ -691,6 +691,14 @@ namespace VoxelEngine.UI
                     if (gridBiofarm.LastOfflineOxygen > 0.01f) readout += $" · OFFLINE +{gridBiofarm.LastOfflineOxygen:0.#} O₂";
                     info.status = string.IsNullOrEmpty(info.status) ? readout : $"{info.status} · {readout}";
                 }
+                if (gridBlock is VoxelEngine.GridSystem.GridSatellitePayload satellitePayload)
+                {
+                    info.detail = $"ORBITAL PAYLOAD · {satellitePayload.KindLabel}";
+                    string blocked = satellitePayload.BlockedReason();
+                    var body = blocked == null ? satellitePayload.ObservedBody : null;
+                    string relay = blocked ?? (body != null ? $"RELAY READY · {body.DisplayName}" : "NOT RELAYING");
+                    info.status = string.IsNullOrEmpty(info.status) ? relay : $"{info.status} · {relay}";
+                }
                 if (connector != null)
                 {
                     string label = string.IsNullOrWhiteSpace(connector.WaymarkLabel) ? "UNNAMED" : connector.WaymarkLabel;

@@ -1,9 +1,30 @@
 # IndustrialCrusaders — Changelog
 
 **Branch:** `Dev`  
-**Current Version:** `18.27.0`
+**Current Version:** `18.28.0`
 
 All release notes are maintained here so `Roadmap.md` remains focused on planned work and execution status.
+
+### [18.28.0] Satellite-Extended Orbital Map Coverage
+
+**Type:** MINOR - powered payloads on stable, in-range satellites relay orbital contacts one native map range farther. No save schema, manager, or setup changes.
+
+**GitHub title:** `[18.28.0] Extend orbital map coverage through satellites`
+
+#### Added
+
+- **Powered satellite payloads within the equipped map's native range now relay nearby construct contacts** through one additional range hop; the map still lists uncovered contacts as out of range.
+- **The orbital map header counts active relays**, and the top-left inspection HUD reports each aimed payload's operating reason or observed body.
+- **Relay positions reuse a small static buffer and refresh with the existing map snapshot**; there is no background scan or per-frame allocation.
+
+#### Validation
+
+- `git diff --check`, C# delimiter checks, and targeted orbital range/relay/HUD source checks passed.
+- Unity compilation and runtime/playtest validation were not available; no build or in-game success is claimed.
+
+#### Manual Unity steps
+
+- None. Existing satellite payload blocks and orbital map are used; no setup-wizard, scene, prefab, or `.meta` changes.
 
 ### [18.27.0] Restore Previous World Save
 

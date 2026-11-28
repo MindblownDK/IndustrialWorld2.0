@@ -97,7 +97,7 @@ namespace VoxelEngine.Cosmos
         /// <summary>The construct this entry describes, when it is a player grid.</summary>
         public readonly GridEntity Grid;
 
-        /// <summary>False when the construct is outside the equipped map's tracking range.</summary>
+        /// <summary>False when neither the equipped map nor a reachable satellite relay covers this construct.</summary>
         public readonly bool InRange;
 
         public MapEntry(string name, MapEntryKind kind, MapMotionState motion, double3 positionKm,
@@ -146,21 +146,24 @@ namespace VoxelEngine.Cosmos
     public static class OrbitalTrackingService
     {
         private static readonly List<MapEntry> _entries = new(64);
+        private static readonly List<double3> _satelliteRelays = new(8);
 
         /// <summary>The most recent snapshot. Rebuilt by <see cref="Refresh"/>.</summary>
         public static IReadOnlyList<MapEntry> Entries => _entries;
+        public static int SatelliteRelayCount => _satelliteRelays.Count;
 
         /// <summary>Sim time of the last refresh, for the map header.</summary>
         public static double LastRefreshSimSeconds { get; private set; }
 
         /// <summary>
-        /// Rebuilds the snapshot. <paramref name="trackingRangeKm"/> comes from the equipped
-        /// map device: constructs beyond it are still listed, but flagged out of range, so the
-        /// player can see that a better instrument would reach them.
+        /// Rebuilds the snapshot. A powered satellite payload within the map device's native
+        /// range relays contacts one additional native-range hop; farther constructs remain
+        /// listed but flagged out of range.
         /// </summary>
         public static void Refresh(double trackingRangeKm = double.PositiveInfinity)
         {
             _entries.Clear();
+            _satelliteRelays.Clear();
 
             var registry = CosmicRegistry.Instance;
             if (registry == null || !registry.IsReady) return;
@@ -171,10 +174,30 @@ namespace VoxelEngine.Cosmos
             var origin = SpaceOrigin.Instance;
             if (origin != null) viewerKm = origin.ViewerCosmicKm;
 
+            bool unbounded = double.IsPositiveInfinity(trackingRangeKm);
+            double rangeSq = trackingRangeKm * trackingRangeKm;
+            AddSatelliteRelays(origin, viewerKm, rangeSq, unbounded);
             AddSun(registry);
             AddBodies(registry);
             AddAsteroidBelt(registry);
-            AddCraft(registry, viewerKm, trackingRangeKm);
+            AddCraft(registry, viewerKm, rangeSq, unbounded);
+        }
+
+        private static void AddSatelliteRelays(SpaceOrigin origin, double3 viewerKm,
+            double rangeSq, bool unbounded)
+        {
+            if (origin == null) return;
+            var payloads = GridSatellitePayload.All;
+            for (int i = 0; i < payloads.Count; i++)
+            {
+                var payload = payloads[i];
+                if (payload == null || !payload.IsOperational || payload.Grid == null) continue;
+                var grid = payload.Grid;
+                Vector3 position = grid.Body != null ? grid.Body.worldCenterOfMass : grid.transform.position;
+                double3 relayKm = origin.GetCosmicKm(position);
+                if (unbounded || math.lengthsq(relayKm - viewerKm) <= rangeSq)
+                    _satelliteRelays.Add(relayKm);
+            }
         }
 
         // ── Celestial bodies ─────────────────────────────────────────────────────
@@ -279,7 +302,7 @@ namespace VoxelEngine.Cosmos
                 default, 0d));
         }
 
-        private static void AddCraft(CosmicRegistry registry, double3 viewerKm, double trackingRangeKm)
+        private static void AddCraft(CosmicRegistry registry, double3 viewerKm, double rangeSq, bool unbounded)
         {
             var origin = SpaceOrigin.Instance;
 
@@ -298,8 +321,9 @@ namespace VoxelEngine.Cosmos
                 Vector3 scenePos = grid.Body != null ? grid.Body.worldCenterOfMass : grid.transform.position;
                 double3 cosmicKm = origin != null ? origin.GetCosmicKm(scenePos) : default;
 
-                bool inRange = double.IsPositiveInfinity(trackingRangeKm)
-                    || math.length(cosmicKm - viewerKm) <= trackingRangeKm;
+                bool inRange = unbounded || math.lengthsq(cosmicKm - viewerKm) <= rangeSq;
+                for (int r = 0; !inRange && r < _satelliteRelays.Count; r++)
+                    inRange = math.lengthsq(cosmicKm - _satelliteRelays[r]) <= rangeSq;
 
                 MapEntryKind kind = identity.Class switch
                 {
