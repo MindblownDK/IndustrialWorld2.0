@@ -1,9 +1,31 @@
 # IndustrialCrusaders — Changelog
 
 **Branch:** `Dev`  
-**Current Version:** `18.35.1`
+**Current Version:** `18.36.0`
 
 All release notes are maintained here so `Roadmap.md` remains focused on planned work and execution status.
+
+### [18.36.0] Stationary Process Machines on the Central Tick Manager
+
+**Type:** MINOR - migrates the Oil Refinery, Distillation Plant and static Biofarm from per-frame `Update` processing to `SimulationTickManager` / `IMachine` ticks. Save-compatible: no recipe, timing, balance, save-schema, network, prefab, or setup changes.
+
+**GitHub title:** `[18.36.0] Move Oil Refinery, Distillation Plant and Biofarm onto the simulation tick`
+
+#### Changed
+
+- **Oil Refinery, Distillation Plant and static Biofarm now register with `SimulationTickManager` and advance on the shared fixed tick** instead of a bare `Update`. This closes the last open performance item from the 18.35.1 audit: stationary process machines no longer pay a per-frame cost for every placed block.
+- **Recipe timing and offline catch-up are unchanged.** Batch progress advances by the tick interval (`dt`) instead of `Time.deltaTime`; summed over a second the advance is identical, so production rates, fractions, off-gas buffering and the 12 h / 45% offline payout all behave exactly as before.
+- **Distillation Plant world dials stay on the render frame** while only the processing moves to the tick: needle easing is cosmetic and allocation-free, so the gauges keep their smooth swing without re-introducing per-frame factory work.
+- **Each machine now exposes the shared `IMachine` contract** (`MachineName`, `IsActive`, `IsOnline`, `Progress01`, `CurrentWattage`, `UserEnabled`, `SimulationTick`), so the inspection HUD can read their live status through the same path as every other processor.
+
+#### Validation
+
+- `git diff --check` and C# delimiter checks passed on all changed files.
+- Unity compilation and runtime/playtest validation were not available; no build or in-game success is claimed.
+
+#### Manual Unity steps
+
+- None. No scene, prefab, setup-wizard, save, network, or `.meta` changes. Existing saves and placed machines keep working unchanged.
 
 ### [18.35.1] Audit 18.21.0-18.35.0 Freight and Orbital Fixes
 

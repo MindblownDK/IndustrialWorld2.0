@@ -41,7 +41,7 @@ namespace VoxelEngine.Crafting
     [RequireComponent(typeof(CraftingStation))]
     [RequireComponent(typeof(PortConfig))]
     [RequireComponent(typeof(ItemPortRouting))]
-    public class DistillationPlant : MonoBehaviour, IItemPortHost, IMachineProcessState
+    public class DistillationPlant : MonoBehaviour, IItemPortHost, IMachineProcessState, VoxelEngine.Simulation.IMachine
     {
         public const int INPUT_SLOTS  = 2;
         public const int OUTPUT_SLOTS = 4;
@@ -105,6 +105,11 @@ namespace VoxelEngine.Crafting
         public int LastOfflineBatches { get; private set; }
         public bool OfflineCatchUpCapped { get; private set; }
 
+        // ── IMachine ──────────────────────────────────────────────────
+        public string MachineName => "Distillation Plant";
+        public bool IsActive => _current != null && _progress > 0f;
+        public bool UserEnabled { get; set; } = true;
+
         public float Progress01           => _current == null ? 0 : _progress / EffectiveBatchTime(_current);
         public ProcessingRecipe Current   => _current;
         public bool  IsOnline             => _power != null && _power.IsPowered;
@@ -151,6 +156,7 @@ namespace VoxelEngine.Crafting
         private void Awake()
         {
             EnsureContainers();
+            VoxelEngine.Simulation.SimulationTickManager.EnsureInstance();
             if (knownRecipes == null) knownRecipes = new List<ProcessingRecipe>();
             EnsureTanks();
             if (gaugeNeedles == null || gaugeNeedles.Count == 0 || gaugeNeedles[0] == null)
@@ -160,8 +166,18 @@ namespace VoxelEngine.Crafting
             _power.connectRadius = 2.6f;
         }
 
-        private void OnEnable() => SettleOfflineProduction(_offline.Claim());
-        private void OnDisable() => _offline.Touch();
+        private void OnEnable()
+        {
+            VoxelEngine.Simulation.SimulationTickManager.EnsureInstance();
+            VoxelEngine.Simulation.SimulationTickManager.Instance?.Register(this, this);
+            SettleOfflineProduction(_offline.Claim());
+        }
+
+        private void OnDisable()
+        {
+            VoxelEngine.Simulation.SimulationTickManager.Instance?.Unregister(this);
+            _offline.Touch();
+        }
 
         public void EnsureContainers()
         {
@@ -286,9 +302,24 @@ namespace VoxelEngine.Crafting
             return _portContainers;
         }
 
-        private void Update()
+        // Visual-only: world dial needles ease toward their tank fill on the render frame.
+        // Gauge motion is cosmetic and allocation-free, so all processing moved to the tick.
+        private void Update() => UpdateGauges();
+
+        // Driven by SimulationTickManager on a fixed tick (audit 18.35.1 #11): the plant's power
+        // draw, off-gas routing, recipe pick and batch progress no longer run per frame.
+        public void SimulationTick(float dt)
         {
             EnsureContainers();
+
+            // Player hard-disable: stop drawing power and pause processing.
+            if (!UserEnabled)
+            {
+                CurrentWattage = 0f;
+                if (_power != null) _power.wattsPerSecond = 0f;
+                return;
+            }
+
             _offline.Touch();
             RouteOffGas();
 
@@ -300,9 +331,6 @@ namespace VoxelEngine.Crafting
             CurrentWattage = wantWatts;
             if (_power != null) _power.wattsPerSecond = wantWatts;
 
-            // Drive the world dials from the tanks they represent.
-            UpdateGauges();
-
             if (!IsOnline) return;
 
             if (_current == null) _current = FindRecipe();
@@ -310,7 +338,7 @@ namespace VoxelEngine.Crafting
             if (OffGasStored >= Mathf.Max(1f, offGasBufferCapacity) - 0.01f) return;
 
             // 18.15.0-dev: a Speed module advances the cut faster.
-            _progress += Time.deltaTime * Mathf.Max(0.01f, Modules.speedMultiplier);
+            _progress += dt * Mathf.Max(0.01f, Modules.speedMultiplier);
             if (_progress >= EffectiveBatchTime(_current))
                 CompleteBatch();
         }

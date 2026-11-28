@@ -26,7 +26,7 @@ namespace VoxelEngine.Building
     [RequireComponent(typeof(PlacedBlock))]
     [RequireComponent(typeof(PortConfig))]
     [RequireComponent(typeof(ItemPortRouting))]
-    public class Biofarm : MonoBehaviour, IItemPortHost, VoxelEngine.Crafting.IMachineProcessState
+    public class Biofarm : MonoBehaviour, IItemPortHost, VoxelEngine.Crafting.IMachineProcessState, VoxelEngine.Simulation.IMachine
     {
         [Header("Biofarm Tuning — expensive but reliable")]
         [Tooltip("Watts drawn while producing")]
@@ -51,6 +51,14 @@ namespace VoxelEngine.Building
         public float LastOfflineOxygen { get; private set; }
         public float Buffer01 => bufferCapacity > 0 ? Mathf.Clamp01(OxygenBuffer / bufferCapacity) : 0f;
 
+        // ── IMachine ──────────────────────────────────────────────────
+        public string MachineName => "Biofarm";
+        public bool IsActive => IsRunning;
+        public bool IsOnline => _power == null || _power.IsPowered;
+        public float Progress01 => Buffer01;
+        public float CurrentWattage { get; private set; }
+        public bool UserEnabled { get; set; } = true;
+
         private PowerConsumer _power;
         private float _pushTimer;
         private float _waterCheckTimer;
@@ -66,11 +74,22 @@ namespace VoxelEngine.Building
         private void Awake()
         {
             EnsureContainers();
+            VoxelEngine.Simulation.SimulationTickManager.EnsureInstance();
             _power = GetComponent<PowerConsumer>();
         }
 
-        private void OnEnable() => _offlinePendingSeconds += _offline.Claim();
-        private void OnDisable() => _offline.Touch();
+        private void OnEnable()
+        {
+            VoxelEngine.Simulation.SimulationTickManager.EnsureInstance();
+            VoxelEngine.Simulation.SimulationTickManager.Instance?.Register(this, this);
+            _offlinePendingSeconds += _offline.Claim();
+        }
+
+        private void OnDisable()
+        {
+            VoxelEngine.Simulation.SimulationTickManager.Instance?.Unregister(this);
+            _offline.Touch();
+        }
 
         public void CaptureProcessState(VoxelEngine.Crafting.MachineProcessState state)
         {
@@ -177,10 +196,21 @@ namespace VoxelEngine.Building
             return _portContainers;
         }
 
-        private void Update()
+        // Driven by SimulationTickManager on a fixed tick (audit 18.35.1 #11): the biofarm's
+        // water probe, biomass feed, oxygen production and tank push no longer run per frame.
+        // The 1.2 s water re-check and 0.5 s oxygen-push cadence are preserved by accumulating dt.
+        public void SimulationTick(float dt)
         {
             EnsureContainers();
-            float dt = Time.deltaTime;
+
+            // Player hard-disable: stop producing and report zero draw.
+            if (!UserEnabled)
+            {
+                IsRunning = false;
+                Status = "Disabled";
+                CurrentWattage = 0f;
+                return;
+            }
 
             _waterCheckTimer += dt;
             if (_waterCheckTimer >= 1.2f)
@@ -200,6 +230,7 @@ namespace VoxelEngine.Building
             {
                 IsRunning = false;
                 Status = "No Power";
+                CurrentWattage = 0f;
                 return;
             }
 
@@ -207,6 +238,7 @@ namespace VoxelEngine.Building
             {
                 IsRunning = false;
                 Status = "No Piped Water";
+                CurrentWattage = 0f;
                 return;
             }
 
@@ -216,6 +248,7 @@ namespace VoxelEngine.Building
                 {
                     IsRunning = false;
                     Status = "No Biomass";
+                    CurrentWattage = 0f;
                     return;
                 }
             }
@@ -224,11 +257,13 @@ namespace VoxelEngine.Building
             {
                 IsRunning = false;
                 Status = "Oxygen Full";
+                CurrentWattage = 0f;
             }
             else
             {
                 IsRunning = true;
                 Status = "Producing";
+                CurrentWattage = powerDraw;
 
                 float needWater = waterConsumptionLps * dt;
                 if (!ConsumePipedWater(needWater))
@@ -236,6 +271,7 @@ namespace VoxelEngine.Building
                     IsRunning = false;
                     Status = "No Piped Water";
                     _hasWaterConnection = false;
+                    CurrentWattage = 0f;
                     return;
                 }
 

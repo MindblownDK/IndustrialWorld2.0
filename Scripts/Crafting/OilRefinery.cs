@@ -38,7 +38,7 @@ namespace VoxelEngine.Crafting
     [RequireComponent(typeof(CraftingStation))]
     [RequireComponent(typeof(PortConfig))]
     [RequireComponent(typeof(ItemPortRouting))]
-    public class OilRefinery : MonoBehaviour, IItemPortHost, IMachineProcessState
+    public class OilRefinery : MonoBehaviour, IItemPortHost, IMachineProcessState, VoxelEngine.Simulation.IMachine
     {
         public const int INPUT_SLOTS   = 2;
         public const int OUTPUT_SLOTS  = 4;
@@ -91,9 +91,15 @@ namespace VoxelEngine.Crafting
         public int LastOfflineBatches { get; private set; }
         public bool OfflineCatchUpCapped { get; private set; }
 
+        // ── IMachine ──────────────────────────────────────────────────
+        public string MachineName => "Oil Refinery";
+        public bool IsActive => _current != null && _progress > 0f;
+        public bool UserEnabled { get; set; } = true;
+
         private void Awake()
         {
             EnsureContainers();
+            VoxelEngine.Simulation.SimulationTickManager.EnsureInstance();
             _power = GetComponent<PowerConsumer>();
             if (_power == null) _power = gameObject.AddComponent<PowerConsumer>();
             _power.connectRadius = 1.8f;
@@ -102,8 +108,18 @@ namespace VoxelEngine.Crafting
             RecalculateUpgrades();
         }
 
-        private void OnEnable() => SettleOfflineProduction(_offline.Claim());
-        private void OnDisable() => _offline.Touch();
+        private void OnEnable()
+        {
+            VoxelEngine.Simulation.SimulationTickManager.EnsureInstance();
+            VoxelEngine.Simulation.SimulationTickManager.Instance?.Register(this, this);
+            SettleOfflineProduction(_offline.Claim());
+        }
+
+        private void OnDisable()
+        {
+            VoxelEngine.Simulation.SimulationTickManager.Instance?.Unregister(this);
+            _offline.Touch();
+        }
 
         private void OnDestroy()
         {
@@ -187,9 +203,20 @@ namespace VoxelEngine.Crafting
             return _portContainers;
         }
 
-        private void Update()
+        // Driven by SimulationTickManager on a fixed tick instead of per-frame Update(),
+        // so the refinery no longer pays a per-frame cost for every placed block (audit 18.35.1 #11).
+        public void SimulationTick(float dt)
         {
             EnsureContainers();
+
+            // Player hard-disable: stop drawing power and pause processing.
+            if (!UserEnabled)
+            {
+                CurrentWattage = 0f;
+                if (_power != null) _power.wattsPerSecond = 0f;
+                return;
+            }
+
             _offline.Touch();
 
             // Drive power draw.
@@ -204,7 +231,7 @@ namespace VoxelEngine.Crafting
             if (_current == null) _current = FindRecipe();
             if (_current == null) { _progress = 0; return; }
 
-            _progress += Time.deltaTime * SpeedMultiplier;
+            _progress += dt * SpeedMultiplier;
             if (_progress >= EffectiveBatchTime(_current))
                 CompleteBatch();
         }

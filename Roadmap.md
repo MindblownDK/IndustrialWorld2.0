@@ -1,8 +1,8 @@
 # 🏭 IndustrialCrusaders — Factory-Forward Development Roadmap
 
 **Branch:** `Dev`  
-**Current Version:** `18.35.1`
-**Roadmap Version:** `18.35.1`
+**Current Version:** `18.36.0`
+**Roadmap Version:** `18.36.0`
 **Date:** 28-11-2026
 **Status:** Working dev version.
 **Release Notes:** [`Changelog.md`](Changelog.md)
@@ -30,6 +30,11 @@
 
 ## 0. Recently Done
 
+### 18.36.0 - Stationary Process Machines on the Tick Manager
+- Oil Refinery, Distillation Plant and static Biofarm tick via SimulationTickManager/IMachine
+- Per-frame Update processing removed; recipe timing and offline catch-up are unchanged
+- Shared IMachine status surfaces each machine in the inspection HUD
+
 ### 18.35.1 - Audit 18.21.0-18.35.0
 - Saved drone flights keep every resolvable stack when one item id is unknown
 - Docked-vehicle loading at a Drone Port completes when the vehicle hold is full
@@ -49,11 +54,6 @@
 - Docked ports recharge a 4 Wh drone reserve at the existing network cadence
 - Dispatch reserves priced flight energy; a launched drone finishes through grid outages
 - Battery charge persists and is visible in the port panel and aimed inspection HUD
-
-### 18.32.0 - Mixed-Item Drone Port Loads
-- One flight carries several requested item types within its effective item capacity
-- Delivered, stored, returned, and retry-held stacks remain item-accurate
-- Save/load preserves mixed manifests and reads legacy single-item flights
 
 ### Locked Decisions
 - **Networking stack:** Fish-Net (free, MIT, actively maintained, better performance headroom than Mirror, cleaner API than NGO for this scale).
