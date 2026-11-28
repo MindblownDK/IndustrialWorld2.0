@@ -445,12 +445,15 @@ namespace VoxelEngine.UI
             {
                 info.title = string.IsNullOrWhiteSpace(dronePort.portName) ? "DRONE PORT" : dronePort.portName.ToUpperInvariant();
                 info.detail = "LONG-DISTANCE FREIGHT";
+                string battery = $"BATTERY {dronePort.BatteryWh:0.0}/{dronePort.batteryCapacityWh:0.#} WH";
                 info.status = dronePort.IsBlocked
-                    ? $"CARGO HELD · {dronePort.CargoTypeCount} TYPES / {dronePort.CargoCount} ITEMS"
+                    ? $"CARGO HELD · {dronePort.CargoTypeCount} TYPES / {dronePort.CargoCount} ITEMS · {battery}"
                     : dronePort.IsInFlight && dronePort.CargoTypeCount > 0
-                        ? $"IN TRANSIT · {dronePort.CargoTypeCount} TYPES / {dronePort.CargoCount} ITEMS"
-                        : dronePort.IsInFlight ? "RETURNING EMPTY"
-                        : dronePort.IsPowered ? $"READY · {dronePort.EffectivePayload} ITEMS / TRIP" : "UNPOWERED";
+                        ? $"IN TRANSIT · {dronePort.CargoTypeCount} TYPES / {dronePort.CargoCount} ITEMS · {battery}"
+                        : dronePort.IsInFlight ? $"RETURNING EMPTY · {battery}"
+                        : dronePort.IsCharging ? $"CHARGING · {battery}"
+                        : dronePort.BatteryWh > 0.01f ? $"STORED · {battery}"
+                        : dronePort.IsPowered ? $"EMPTY · {battery}" : $"NO POWER · {battery}";
                 return true;
             }
 

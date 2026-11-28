@@ -1,9 +1,32 @@
 # IndustrialCrusaders — Changelog
 
 **Branch:** `Dev`  
-**Current Version:** `18.32.0`
+**Current Version:** `18.33.0`
 
 All release notes are maintained here so `Roadmap.md` remains focused on planned work and execution status.
+
+### [18.33.0] Drone Port Battery Charging
+
+**Type:** MINOR - Drone Ports store a small flight-energy reserve, charge while docked, and persist battery state. A launched flight reserves its full energy before takeoff, so an outage cannot strand it.
+
+**GitHub title:** `[18.33.0] Add rechargeable drone flight batteries`
+
+#### Added
+
+- Each Drone Port's drone carries a 4 Wh battery; an unmodified 400 m round trip costs about 1.9 Wh at the existing 140 W flight rate.
+- Docked ports request 140 W of additional grid power while charging, sampled on the existing two-second DroneNetwork tick; flight energy is deducted at dispatch.
+- Source ports dispatch only when their battery covers the full priced trip; a powered destination remains required to receive cargo.
+- Battery state persists in world saves; legacy saves initialize existing ports fully charged.
+- The port panel and aimed inspection HUD report charge and charging/flight state.
+
+#### Validation
+
+- `git diff --check`, C# lexical delimiter checks, and targeted battery/dispatch/persistence/HUD source assertions passed.
+- Unity compilation and runtime/playtest validation were not available; no build or in-game success is claimed.
+
+#### Manual Unity steps
+
+- None. Existing Drone Port prefabs receive safe defaults; no setup-wizard, scene, prefab, or `.meta` changes.
 
 ### [18.32.0] Mixed-Item Drone Port Loads
 

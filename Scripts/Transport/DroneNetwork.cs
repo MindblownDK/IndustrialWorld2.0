@@ -102,7 +102,10 @@ namespace VoxelEngine.Transport
 
             _timer += dt;
             if (_timer < TickInterval) return;
+            float tick = _timer;
             _timer = 0f;
+            Prune();
+            foreach (var port in _ports) port?.RechargeDocked(tick);
             RunDispatchPass();
         }
 
@@ -265,13 +268,13 @@ namespace VoxelEngine.Transport
         private bool TryLaunchFor(DronePort destination, ItemDefinition item)
         {
             DronePort best = null;
-            float bestSqr = float.MaxValue;
+            float bestSqr = float.MaxValue, bestTripSeconds = 0f;
             Vector3 origin = destination.NetworkPosition;
 
             foreach (var source in _ports)
             {
                 if (source == null || source == destination) continue;
-                if (source.IsInFlight || !source.IsPowered) continue;
+                if (source.IsInFlight) continue;
                 // A streamed-out port cannot see its chests, so it cannot load a payload.
                 // Its link stays registered; it simply cannot be the source right now.
                 if (!source.IsLoaded) continue;
@@ -280,11 +283,14 @@ namespace VoxelEngine.Transport
                 float range = Mathf.Min(source.linkRange, destination.linkRange);
                 if (sqr > range * range) continue;
                 if (sqr >= bestSqr) continue;
+                float tripSeconds = Mathf.Max(0.1f, source.RoundTripSeconds(destination));
+                if (!source.CanDispatch(tripSeconds)) continue;
 
                 source.CollectLocalChests(_remoteProviders, _remoteRequesters);
                 if (AvailableAcross(_remoteProviders, item) <= 0) continue;
 
                 bestSqr = sqr;
+                bestTripSeconds = tripSeconds;
                 best = source;
             }
 
@@ -323,8 +329,7 @@ namespace VoxelEngine.Transport
 
             Vector3 from = firstSource != null ? firstSource.transform.position : best.NetworkPosition;
             Vector3 to = PredictDeliveryPoint(destination, _launchManifest[0].item);
-            best.Dispatch(destination, _launchManifest, best.RoundTripSeconds(destination), from, to);
-            return true;
+            return best.Dispatch(destination, _launchManifest, bestTripSeconds, from, to);
         }
 
         private static bool RequestsItem(Chest chest, ItemDefinition item)

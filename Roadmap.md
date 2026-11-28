@@ -1,8 +1,8 @@
 # 🏭 IndustrialCrusaders — Factory-Forward Development Roadmap
 
 **Branch:** `Dev`  
-**Current Version:** `18.32.0`
-**Roadmap Version:** `18.32.0`
+**Current Version:** `18.33.0`
+**Roadmap Version:** `18.33.0`
 **Date:** 28-11-2026
 **Status:** Working dev version.
 **Release Notes:** [`Changelog.md`](Changelog.md)
@@ -30,6 +30,11 @@
 
 ## 0. Recently Done
 
+### 18.33.0 - Drone Port Battery Charging
+- Docked ports recharge a 4 Wh drone reserve at the existing network cadence
+- Dispatch reserves priced flight energy; a launched drone finishes through grid outages
+- Battery charge persists and is visible in the port panel and aimed inspection HUD
+
 ### 18.32.0 - Mixed-Item Drone Port Loads
 - One flight carries several requested item types within its effective item capacity
 - Delivered, stored, returned, and retry-held stacks remain item-accurate
@@ -49,11 +54,6 @@
 - Reachable powered payloads on stable satellites relay map contacts through a maximum of three map-to-satellite links
 - Each linked relay adds one native map-range envelope; disconnected contacts remain flagged out of range
 - Relay counts and aimed payload readiness are visible in the orbital map and inspection HUD
-
-### 18.28.0 - Satellite-Extended Orbital Map Coverage
-- Powered payloads on stable satellites within native map range relay contacts one additional range hop
-- The map header counts reachable relays; uncovered constructs remain visible but flagged out of range
-- Aimed payload inspection reports relay readiness and observed body
 
 ### Locked Decisions
 - **Networking stack:** Fish-Net (free, MIT, actively maintained, better performance headroom than Mirror, cleaner API than NGO for this scale).
@@ -1281,7 +1281,7 @@ Statuses are evidence-based and move forward only after code/content review and 
 | Conveyor belts | ✅ COMPLETED | Straight, corner, ramp, and vertical conveyor flows are implemented with consistent belt-surface height, precise transitions, item visuals, shape workflow, I/O arrows, and validated persistence. |
 | Conveyor chutes | ✅ COMPLETED | Straight vertical transport, snapping, moving-item visuals, inventory endpoints, and save-compatible placement are validated. Chutes intentionally remain a single authored transport form; no corner, spiral, or other chute variants are planned. |
 | Basic machines | 🟡 PARTIALLY COMPLETE | Electric Furnace, Crusher, and three Assembler tiers exist. Crusher/Assembler have recipe-selection UIs, visual animation, centralized simulation ticks, additive buffers/progress/enabled persistence, and Unity smoke Unity validation. **18.15.0-dev closes the module-system item:** one shared `MachineModules` resolver drives every machine's slots (speed, power draw, bonus yield), each machine declares the roles it honours and refuses the rest, and the Chemical Plant, Distillation Plant and Catalytic Cracker gain the slots the Refinery already had. Remaining: production statistics unification and theme overrides. |
-| Storage blocks | 🟡 PARTIALLY COMPLETE | A basic chest and the wider storage system exist. 11.1.0-dev ships the Wooden Crate → Iron Chest → Steel Chest tiers (setup step 77); **11.2.0-dev** adds the port-locked Provider and Requester chests (setup step 78); **11.4.0-dev** adds `LogisticsNetwork`, the wireless request/fulfilment pass; **11.5.0-dev** inverts the port roles to mirror the wireless ones (Provider ports IN, Requester ports OUT) and gives the request list its own saved field and picker. **11.5.1-dev** fixes the duplicate item rows in the request picker (setup step 81) and makes the panel refresh live when a request is removed. Pending Unity validation. **11.6.0-dev** adds the Buffer Chest (both roles, free faces, per-item stock target), closing the Logistic Chests line. **11.7.0-dev** adds powered Drone Ports; **18.32.0** adds capacity-bounded mixed-item flight manifests. Remaining: higher-capacity carrier hardware beyond one flight and drone recharge mechanics. |
+| Storage blocks | 🟡 PARTIALLY COMPLETE | A basic chest and the wider storage system exist. 11.1.0-dev ships the Wooden Crate → Iron Chest → Steel Chest tiers (setup step 77); **11.2.0-dev** adds the port-locked Provider and Requester chests (setup step 78); **11.4.0-dev** adds `LogisticsNetwork`, the wireless request/fulfilment pass; **11.5.0-dev** inverts the port roles to mirror the wireless ones (Provider ports IN, Requester ports OUT) and gives the request list its own saved field and picker. **11.5.1-dev** fixes the duplicate item rows in the request picker (setup step 81) and makes the panel refresh live when a request is removed. Pending Unity validation. **11.6.0-dev** adds the Buffer Chest (both roles, free faces, per-item stock target), closing the Logistic Chests line. **11.7.0-dev** adds powered Drone Ports; **18.32.0** adds capacity-bounded mixed-item flight manifests. Remaining: higher-capacity carrier hardware beyond the current per-flight item limit. |
 | Power pole, wire, and substation | 🟡 PARTIALLY COMPLETE | Manual wiring, poles, substations, transformers, compact LV/HV one-link connectors, and 8-link wall/foundation relays exist. Setup reruns preserve balance while adding missing links. |
 | Grid/static lighting and LED strips | ✅ COMPLETED | Detail/Structural single and dual spotlights, Structural LED strip, premium segmented/clean LED visuals, screen data providers, configuration UI, visible chase animation, motion activation, and saved lighting config persistence are implemented and validated. |
 | Shared Machine UI | 🟡 PARTIALLY COMPLETE | Crusher and Assembler panels now expose recipe selection, progress, power, toggles, inventory slots, scrolling, and item-port integration. Remaining work: complete unification across every machine, production statistics, and theme overrides. |
@@ -1712,13 +1712,13 @@ Statuses are evidence-based and move forward only after code/content review and 
 
 2. **Drone Ports** — ~~flying logistics drones between ports~~ *(11.7.0-dev)*
    - `DronePort` pairs with another port over 400 m and serves the logistic chests within 48 m of each end; `DroneNetwork` owns pairing, dispatch and delivery.
-   - Powered rather than battery-swapping: 20 W idle, +140 W in flight. Power gates dispatch only, so an airborne drone completes its trip.
+   - **Battery rule (18.33.0):** each drone stores 4 Wh; a docked port draws 20 W idle plus 140 W while charging. Dispatch reserves the priced round-trip energy, so an airborne drone completes through a grid outage; the powered destination remains required.
    - **Balance rule:** a drone only carries what the local wireless network cannot. Anything a provider within 48 m of the requester can supply never takes a flight, so drones never compete with local logistics.
    - ~~A visible drone mesh flying the route~~ *(11.8.0-dev)* — `TransportDrone`, presentation-only, per-port toggle.
    - **Streaming limit:** a port outside the loaded radius (~192-256 m) keeps its route but cannot trade until its chunk loads. Reported as dormant in the panel.
    - ~~Persistence for `showDrone` / `portName` / in-flight state~~ *(11.9.0-dev)* — saved by position, flight resumes on load.
    - ~~Upgradable drones~~ *(11.9.0-dev)* — universal Speed / Efficiency modules as speed / capacity, two slots per port.
-   - ~~Open: mixed-item flight manifests within the existing payload capacity.~~ *(18.32.0: bounded mixed-item loads, persistence, and per-stack retry.)* Open: higher-capacity carrier hardware beyond the current per-flight item limit, and recharge mechanics.
+   - ~~Open: mixed-item flight manifests within the existing payload capacity.~~ *(18.32.0: bounded mixed-item loads, persistence, and per-stack retry.)* ~~Open: drone recharge mechanics.~~ *(18.33.0: `DronePort` charges/reserves; `DroneNetwork` ticks on 2 s; `WorldStatePersistence` saves; no setup step.)* Open: higher-capacity carrier hardware beyond the current per-flight item limit.
 
 3. **Logistic Chests** — ~~Provider Chest~~ ~~Requester Chest~~ *(11.2.0-dev)*, ~~wireless request/fulfilment routing between them~~ *(11.4.0-dev, roles corrected 11.5.0-dev)*, ~~Buffer Chest~~ *(11.6.0-dev)* — **COMPLETE**
    - Provider Chest: pipes and belts FILL it (ports pinned to Input); `LogisticsNetwork` hands its stock to in-range requesters.

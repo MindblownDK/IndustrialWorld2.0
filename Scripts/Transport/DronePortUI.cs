@@ -28,10 +28,11 @@ namespace VoxelEngine.Transport
             p.style.width = 470;
 
             bool powered = port != null && port.IsPowered;
+            bool hasBattery = port != null && port.BatteryWh > 0.01f;
 
             var (hdr, _, _, _) = T.HeaderRow("Drone Port",
-                powered ? "ONLINE" : "NO POWER",
-                powered ? T.AccentGreen : T.AccentAmber);
+                powered ? "ONLINE" : hasBattery ? "BATTERY" : "NO POWER",
+                powered ? T.AccentGreen : hasBattery ? T.AccentCyan : T.AccentAmber);
             p.Add(hdr);
             p.Add(VoxelEngine.UI.IndustrialTheme.HazardDivider());
             p.Add(VoxelEngine.UI.IndustrialTheme.Lamps(port == null || !powered ? 0 : port.IsInFlight ? 2 : 1));
@@ -45,8 +46,9 @@ namespace VoxelEngine.Transport
 
             if (!powered)
             {
-                var warn = T.Muted("No power. A port needs power to load and launch a drone. " +
-                                   "A drone already in the air still completes its trip.");
+                var warn = T.Muted(hasBattery
+                    ? "Off-grid. Stored charge can still launch a drone; reconnect to recharge and receive cargo."
+                    : "No grid power or stored charge. Connect the port to recharge before dispatch.");
                 warn.style.whiteSpace = WhiteSpace.Normal;
                 warn.style.marginBottom = 8;
                 p.Add(warn);
@@ -63,8 +65,8 @@ namespace VoxelEngine.Transport
             if (unpowered > 0)
             {
                 var warn = T.Muted(unpowered == 1
-                    ? "One linked port has no power. It cannot send or receive until it does."
-                    : unpowered + " linked ports have no power. They cannot send or receive until they do.");
+                    ? "One linked port cannot receive cargo or recharge without grid power; a charged drone may still depart."
+                    : unpowered + " linked ports cannot receive cargo or recharge without grid power; a charged drone may still depart.");
                 warn.style.color = new StyleColor(T.AccentAmber);
                 warn.style.whiteSpace = WhiteSpace.Normal;
                 warn.style.marginBottom = 5;
@@ -81,6 +83,11 @@ namespace VoxelEngine.Transport
                 p.Add(far);
             }
             p.Add(T.StatRow("", "Link range", port.linkRange.ToString("0") + " m"));
+            string batteryState = port.IsCharging ? "CHARGING" : port.IsInFlight ? "IN FLIGHT"
+                : port.BatteryWh >= port.batteryCapacityWh - 0.01f ? "READY" : port.IsPowered ? "DOCKED" : "NO POWER";
+            p.Add(T.StatRow("", "Drone battery",
+                $"{port.BatteryWh:0.0}/{port.batteryCapacityWh:0.#} Wh · {batteryState}",
+                port.IsCharging ? T.AccentCyan : port.Battery01 > 0.25f ? T.AccentGreen : T.AccentAmber));
 
             // Show the upgraded figure, and the base alongside it when a module changes it,
             // so the player can see what the modules actually bought them.
@@ -214,6 +221,7 @@ namespace VoxelEngine.Transport
 
             p.Add(T.Spacer(6));
             var note = T.Muted("Drones only carry what the local wireless network cannot. " +
+                               "A flight reserves its full battery energy and recharges while docked. " +
                                "Anything a provider within " + DronePort.ServiceRadius.ToString("0") +
                                " m of the requester can already supply never takes a flight.");
             note.style.whiteSpace = WhiteSpace.Normal;

@@ -6994,6 +6994,8 @@ namespace VoxelEngine.Persistence
                     capacityLevel = port.capacityLevel,
                     tripsCompleted = port.TripsCompleted,
                     itemsDelivered = port.ItemsDelivered,
+                    hasBatteryState = true,
+                    batteryWh = port.BatteryWh,
                     cargoItemId = port.CargoItem != null ? port.CargoItem.itemId : "",
                     cargoCount = port.CargoCount,
                     flightRemaining = port.FlightRemaining,
@@ -7032,6 +7034,7 @@ namespace VoxelEngine.Persistence
                 if (sp.droneSpeed     > 0f) best.droneSpeed     = sp.droneSpeed;
                 best.RestoreUpgrades(sp.speedLevel, sp.capacityLevel);
                 best.RestoreTotals(sp.tripsCompleted, sp.itemsDelivered);
+                if (sp.hasBatteryState) best.RestoreBattery(sp.batteryWh);
             }
 
             // Second pass for the flights: every port must already exist and be positioned
@@ -7085,6 +7088,8 @@ namespace VoxelEngine.Persistence
             public int capacityLevel;
             public int tripsCompleted;
             public int itemsDelivered;
+            public bool hasBatteryState;
+            public float batteryWh;
             public string cargoItemId = "";
             public int cargoCount;
             public float flightRemaining;

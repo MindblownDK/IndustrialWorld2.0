@@ -29,8 +29,8 @@ namespace VoxelEngine.Transport
     ///         kind of storage.</item>
     ///   <item>The port reads unmet demand from requesters near it, finds a paired port whose
     ///         local providers can cover it, and flies the difference over.</item>
-    ///   <item>Power gates dispatch only. A drone already in the air completes its trip, so a
-    ///         brown-out strands nothing permanently.</item>
+    ///   <item>A docked port charges the drone; dispatch reserves the full flight energy, so a
+    ///         brown-out cannot strand a drone already in the air.</item>
     /// </list>
     ///
     /// Every port registers with <see cref="DroneNetwork"/>, which owns the pairing and the
@@ -47,8 +47,13 @@ namespace VoxelEngine.Transport
         [Header("Power")]
         [Tooltip("Watts drawn while the port is idle and listening.")]
         public float idleWatts = 20f;
-        [Tooltip("Extra watts drawn while a drone of this port is in flight.")]
+        [Tooltip("Battery energy used by the drone per second of flight, expressed in watts.")]
         public float flightWatts = 140f;
+        [Tooltip("Stored drone energy; an unmodified 400 m round trip needs about 1.9 Wh.")]
+        [Min(0.1f)] public float batteryCapacityWh = 4f;
+        [Tooltip("Additional grid draw while charging a docked drone.")]
+        [Min(1f)] public float rechargeWatts = 140f;
+        private float _batteryWh = -1f;
 
         [Header("Visuals")]
         [Tooltip("Show a physical drone flying the route. Purely cosmetic - the delivery is " +
@@ -216,6 +221,26 @@ namespace VoxelEngine.Transport
                 return count;
             }
         }
+        public float BatteryWh => Mathf.Clamp(_batteryWh, 0f, Mathf.Max(0f, batteryCapacityWh));
+        public float Battery01 => batteryCapacityWh > 0f ? Mathf.Clamp01(BatteryWh / batteryCapacityWh) : 0f;
+        public bool IsCharging => !IsInFlight && BatteryWh < batteryCapacityWh - 0.001f && IsPowered;
+
+        public float FlightEnergyWh(float seconds) => Mathf.Max(0f, flightWatts) * Mathf.Max(0f, seconds) / 3600f;
+        public bool CanDispatch(float seconds) => BatteryWh + 0.001f >= FlightEnergyWh(seconds);
+
+        public void RestoreBattery(float chargeWh)
+        {
+            _batteryWh = Mathf.Clamp(chargeWh, 0f, Mathf.Max(0f, batteryCapacityWh));
+            SyncPowerDraw();
+        }
+
+        public void RechargeDocked(float seconds)
+        {
+            if (!IsLoaded || IsInFlight || !IsPowered || BatteryWh >= batteryCapacityWh) return;
+            _batteryWh = Mathf.Min(batteryCapacityWh, BatteryWh + Mathf.Max(0f, rechargeWatts) * seconds / 3600f);
+            SyncPowerDraw();
+        }
+
         /// <summary>Seconds left before the drone lands and unloads.</summary>
         public float FlightRemaining { get; private set; }
         /// <summary>Total seconds this trip was priced at, so the UI can show progress.</summary>
@@ -243,15 +268,22 @@ namespace VoxelEngine.Transport
 
         public float WattsPerSecond
         {
-            get => IsInFlight ? idleWatts + flightWatts : idleWatts;
-            set { idleWatts = value; if (_power != null) _power.wattsPerSecond = value; }
+            get => RequestedWatts;
+            set { idleWatts = value; SyncPowerDraw(); }
         }
+
+        private float RequestedWatts => idleWatts
+            + (!IsInFlight && BatteryWh < batteryCapacityWh - 0.001f ? rechargeWatts : 0f);
 
         private void Awake()
         {
+            if (batteryCapacityWh <= 0f) batteryCapacityWh = 4f;
+            if (rechargeWatts <= 0f) rechargeWatts = 140f;
+            if (_batteryWh < 0f) _batteryWh = batteryCapacityWh;
             EnsurePower();
             EnsureContainers();
             RecalculateUpgrades();
+            SyncPowerDraw();
         }
 
         private void OnEnable()
@@ -296,16 +328,15 @@ namespace VoxelEngine.Transport
                 _power = GetComponent<PowerConsumer>();
                 if (_power == null) _power = gameObject.AddComponent<PowerConsumer>();
             }
-            _power.wattsPerSecond = idleWatts;
             _power.connectRadius = 4f;
+            SyncPowerDraw();
         }
 
-        /// <summary>Keep the power draw honest as the drone launches and lands.</summary>
+        /// <summary>Request charging power only while a depleted drone is docked.</summary>
         private void SyncPowerDraw()
         {
-            if (_power == null) return;
-            float want = IsInFlight ? idleWatts + flightWatts : idleWatts;
-            if (!Mathf.Approximately(_power.wattsPerSecond, want)) _power.wattsPerSecond = want;
+            if (_power != null && !Mathf.Approximately(_power.wattsPerSecond, RequestedWatts))
+                _power.wattsPerSecond = RequestedWatts;
         }
 
         // ── Dispatch ────────────────────────────────────────────────────────
@@ -322,29 +353,34 @@ namespace VoxelEngine.Transport
         }
 
         /// <summary>
-        /// Launch a drone carrying <paramref name="count"/> of <paramref name="item"/> to
-        /// <paramref name="destination"/>. The stock has already been taken out of the source
-        /// chests by the network, so the cargo lives on the drone until it lands — it is never
-        /// duplicated and never silently lost.
+        /// Launch a reserved-energy manifest to <paramref name="destination"/>. The stock has
+        /// already left the source chests, so the cargo lives on the drone until it lands and
+        /// cannot be duplicated or silently lost.
         /// </summary>
-        public void Dispatch(DronePort destination, IReadOnlyList<ItemStack> manifest, float tripSeconds,
+        public bool Dispatch(DronePort destination, IReadOnlyList<ItemStack> manifest, float tripSeconds,
                              Vector3? visualFrom = null, Vector3? visualTo = null)
         {
+            if (destination == null || manifest == null) return false;
+            float flightSeconds = Mathf.Max(0.1f, tripSeconds);
+            if (!CanDispatch(flightSeconds)) return false;
+
             CargoManifest.Clear();
             for (int i = 0; i < manifest.Count; i++)
                 if (manifest[i] != null && !manifest[i].IsEmpty)
                     CargoManifest.Add(manifest[i].Clone());
-            if (CargoManifest.Count == 0) return;
+            if (CargoManifest.Count == 0) return false;
 
+            _batteryWh = Mathf.Max(0f, BatteryWh - FlightEnergyWh(flightSeconds));
             CurrentPartner = destination;
-            FlightTotal = Mathf.Max(0.1f, tripSeconds);
-            FlightRemaining = FlightTotal;
+            FlightTotal = flightSeconds;
+            FlightRemaining = flightSeconds;
             CargoDelivered = false;
             SyncPowerDraw();
             CargoFrom = visualFrom ?? transform.position;
-            CargoTo = visualTo ?? (destination != null ? destination.NetworkPosition : transform.position);
+            CargoTo = visualTo ?? destination.NetworkPosition;
             RetireDrone();
-            if (destination != null) _drone = TransportDrone.Spawn(this, CargoFrom, CargoTo, CargoItem);
+            _drone = TransportDrone.Spawn(this, CargoFrom, CargoTo, CargoItem);
+            return true;
         }
 
         /// <summary>Where the current payload was picked up. Visual only.</summary>
