@@ -7044,22 +7044,22 @@ namespace VoxelEngine.Persistence
             foreach (var sp in save.dronePorts)
             {
                 var manifest = new List<ItemStack>();
-                bool valid = true;
                 if (sp.cargoManifest != null && sp.cargoManifest.Count > 0)
                 {
+                    // 18.35.1: one unknown id skips only its own stack, matching cargo-pad flights.
                     foreach (var entry in sp.cargoManifest)
                     {
-                        if (entry == null || entry.count <= 0 || string.IsNullOrEmpty(entry.itemId)
-                            || !_itemById.TryGetValue(entry.itemId, out var item) || item == null)
-                        { valid = false; break; }
-                        manifest.Add(new ItemStack(item, entry.count));
+                        if (entry == null || entry.count <= 0 || string.IsNullOrEmpty(entry.itemId)) continue;
+                        if (_itemById.TryGetValue(entry.itemId, out var item) && item != null)
+                            manifest.Add(new ItemStack(item, entry.count));
+                        else Debug.LogWarning("[WorldState] Drone manifest referenced unknown item '" + entry.itemId + "'.");
                     }
                 }
                 else if (sp.cargoCount > 0 && !string.IsNullOrEmpty(sp.cargoItemId)
                     && _itemById.TryGetValue(sp.cargoItemId, out var legacyItem) && legacyItem != null)
                     manifest.Add(new ItemStack(legacyItem, sp.cargoCount));
                 else continue;
-                if (!valid || manifest.Count == 0) continue;
+                if (manifest.Count == 0) continue;
 
                 VoxelEngine.Transport.DronePort owner = null, partner = null;
                 float bestOwner = 2f, bestPartner = 2f;

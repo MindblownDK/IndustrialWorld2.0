@@ -221,7 +221,8 @@ namespace VoxelEngine.Transport
                 else if (!loadComplete)
                 {
                     moved = logistics.TransferCargoAt(dock.Grid, port.NetworkPosition, true, budget, out bool more, waitForSource: true);
-                    loadComplete = !more;
+                    // Source stock with nothing moved means the vehicle hold is full: loading is done.
+                    loadComplete = !more || moved == 0;
                 }
                 dock.ReportVehicleCargoOperations(unloadComplete, loadComplete);
                 port.RecordVehicleService(moved, true);

@@ -406,9 +406,8 @@ namespace VoxelEngine.UI
             var origin = SpaceOrigin.Instance;
             if (origin == null) return;
 
+            // Coverage matches contacts: map range plus the satellite relay mesh from the same refresh.
             var loops = VoxelEngine.Navigation.GridRouteAutopilot.Instances;
-            double range = _device != null ? _device.trackingRangeKm : 0d;
-            double3 viewer = origin.ViewerCosmicKm;
             for (int i = 0; i < loops.Count && _routeOverlays.Count < MaxRouteLoops; i++)
             {
                 var loop = loops[i];
@@ -430,9 +429,9 @@ namespace VoxelEngine.UI
                     EndKm = endKm,
                     ShipKm = shipKm,
                     State = loop.State,
-                    StartInRange = math.length(startKm - viewer) <= range,
-                    EndInRange = math.length(endKm - viewer) <= range,
-                    ShipInRange = math.length(shipKm - viewer) <= range,
+                    StartInRange = OrbitalTrackingService.IsCovered(startKm),
+                    EndInRange = OrbitalTrackingService.IsCovered(endKm),
+                    ShipInRange = OrbitalTrackingService.IsCovered(shipKm),
                 });
             }
         }

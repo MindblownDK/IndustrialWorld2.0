@@ -1,8 +1,8 @@
 # 🏭 IndustrialCrusaders — Factory-Forward Development Roadmap
 
 **Branch:** `Dev`  
-**Current Version:** `18.35.0`
-**Roadmap Version:** `18.35.0`
+**Current Version:** `18.35.1`
+**Roadmap Version:** `18.35.1`
 **Date:** 28-11-2026
 **Status:** Working dev version.
 **Release Notes:** [`Changelog.md`](Changelog.md)
@@ -30,6 +30,11 @@
 
 ## 0. Recently Done
 
+### 18.35.1 - Audit 18.21.0-18.35.0
+- Saved drone flights keep every resolvable stack when one item id is unknown
+- Docked-vehicle loading at a Drone Port completes when the vehicle hold is full
+- Orbital map routes and contacts share one map-plus-relay coverage check
+
 ### 18.35.0 - Drone Port Vehicle Cargo Handoff
 - Docked grid vehicles exchange cargo with nearby Provider chests through the existing logistics path
 - Vehicle autopilot cargo settings govern metered unloading and loading on the DroneNetwork tick
@@ -49,11 +54,6 @@
 - One flight carries several requested item types within its effective item capacity
 - Delivered, stored, returned, and retry-held stacks remain item-accurate
 - Save/load preserves mixed manifests and reads legacy single-item flights
-
-### 18.31.0 - Solar Panel Output Diagnostics
-- Aimed inspection reports a panel's sampled output and rated maximum
-- Readout distinguishes night, misalignment, local shadow, reduced conditions, disabled state, and missing sun source
-- Uses the existing panel sample interval and cached, throttled inspection HUD
 
 ### Locked Decisions
 - **Networking stack:** Fish-Net (free, MIT, actively maintained, better performance headroom than Mirror, cleaner API than NGO for this scale).
@@ -894,7 +894,7 @@ spends the thing the route book was built to hold.
      indefinitely.
 
 7. **Shipped in 18.21.0**
-   - ~~Star-map waymark and active-loop visibility, with a bounded marker budget.~~ *(`OrbitalMapScreen`: live named endpoints and shuttle legs, capped at 16 loops and filtered by map-device range.)*
+   - ~~Star-map waymark and active-loop visibility, with a bounded marker budget.~~ *(`OrbitalMapScreen`: live named endpoints and shuttle legs, capped at 16 loops and filtered by map-device and satellite-relay coverage (18.35.1).)*
 
 8. **Settled after the first round — the pad that is not on a grid** *(shipped in 9.36.0-dev, Step 67)*
    - 9.35.0-dev could only refuel between two grids, which left the ordinary case unserved: a base on the
@@ -936,6 +936,8 @@ spends the thing the route book was built to hold.
 3. **Grid Autopilot** *(initial waymark loop shipped 9.35.0-dev; terrain avoidance, final-port alignment,
    and bounded docked cargo load/unload completed in 18.20.0. Atmospheric flight and strategic hazard
    rerouting remain open.)*
+   - Open (18.35.1): per-stop cargo direction - load and unload are vehicle-wide toggles, so a stop
+     with both armed (connector or Drone Port) reloads the goods it just unloaded.
    - Enabling Autopilot lets a grid follow a validated route, manage cruise thrust, reserve braking power, avoid terrain, and perform configured docking approaches.
    - Autopilot pauses and alerts the player if mass, damage, power, fuel, territory, weather, or route obstruction makes the plan unsafe.
    - Cargo schedules can trigger loading, unloading, charging, refueling, and return journeys.

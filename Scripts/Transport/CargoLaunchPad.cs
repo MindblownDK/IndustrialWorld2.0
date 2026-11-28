@@ -381,13 +381,8 @@ namespace VoxelEngine.Transport
         {
             manifest = null;
             var hold = Hold;
-            int remaining = Mathf.Max(1, launchSize), availableTotal = 0;
-            for (int i = 0; i < hold.Size; i++)
-            {
-                var slot = hold.GetSlot(i);
-                if (slot != null && !slot.IsEmpty) availableTotal += slot.count;
-            }
-            if (availableTotal < remaining) return false;
+            int remaining = Mathf.Max(1, launchSize);
+            if (HeldItemCount < remaining) return false;
 
             manifest = new List<CargoManifestItem>(hold.Size);
             for (int i = 0; i < hold.Size && remaining > 0; i++)
@@ -437,7 +432,7 @@ namespace VoxelEngine.Transport
                 {
                     var candidate = VoxelEngine.Building.RailStation.All[i];
                     if (candidate == null || candidate.role != VoxelEngine.Building.StationRole.Load
-                        || (candidate.filter != null && !HasHeldItem(candidate.filter))) continue;
+                        || (candidate.filter != null && Hold.CountOf(candidate.filter) <= 0)) continue;
                     float distance = (candidate.transform.position - transform.position).sqrMagnitude;
                     if (distance >= bestSq) continue;
                     bestSq = distance;
@@ -466,16 +461,6 @@ namespace VoxelEngine.Transport
                 : handoffMode == CargoPadHandoffMode.RailStation
                     ? "Waiting for matching LOAD station"
                     : "Waiting for nearby drone-network Provider chest";
-        }
-
-        private bool HasHeldItem(ItemDefinition item)
-        {
-            for (int i = 0; i < Hold.Size; i++)
-            {
-                var slot = Hold.GetSlot(i);
-                if (slot != null && !slot.IsEmpty && slot.item == item) return true;
-            }
-            return false;
         }
 
         private int TransferHoldTo(ItemContainer destination, int budget, ItemDefinition filter)

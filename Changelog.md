@@ -1,9 +1,38 @@
 # IndustrialCrusaders — Changelog
 
 **Branch:** `Dev`  
-**Current Version:** `18.35.0`
+**Current Version:** `18.35.1`
 
 All release notes are maintained here so `Roadmap.md` remains focused on planned work and execution status.
+
+### [18.35.1] Audit 18.21.0-18.35.0 Freight and Orbital Fixes
+
+**Type:** PATCH - audit of the fifteen MINOR rounds 18.21.0-18.35.0 with three correctness fixes and one duplicate-helper removal. No balance, save-schema, network, prefab, or setup changes.
+
+**GitHub title:** `[18.35.1] Fix freight restore, vehicle loading and relay route coverage`
+
+#### Fixed
+
+- **A saved drone flight no longer loses its whole mixed manifest when one item id is unknown.** `WorldStatePersistence` now skips only the unresolved stack with a warning and restores the rest, matching how cargo-pad flights already restore their manifests.
+- **Drone Port vehicle loading now finishes when the vehicle hold is full.** Before, if the nearby Provider chests still held stock, the docked vehicle reported `LOADING` forever and never reached `READY`. Unloading still waits and retries while the Provider chests are full, so cargo is never dropped.
+- **Orbital map route overlays now use the same coverage as contacts.** Since 18.28.0, route endpoints and live shuttle legs only checked the map device range and ignored satellite relays. `OrbitalTrackingService.IsCovered` is now the single coverage check for both contacts and routes.
+- **Removed duplicate hold-scan helpers from `CargoLaunchPad`.** The launch check reuses `HeldItemCount`, and the rail handoff filter uses `ItemContainer.CountOf`.
+
+#### Audit result
+
+- No unthrottled per-frame loops or per-frame heap allocations were added in 18.21.0-18.35.0. Drone charging, docked-vehicle service and dispatch run on the 2 s `DroneNetwork` tick. Cargo-pad handoff runs on the pad's 1 s tick. The orbital map refreshes every 0.25 s and the inspection HUD probes every 0.1 s. Solar sampling keeps its existing interval.
+- No ownership drift was found against `SYSTEMS.md`. Vehicle handoff reuses `LogisticsNetwork.TransferCargoAt`; offline catch-up reuses `OfflineClock`. Both new registries (`GridDockingPort.RegisteredPorts`, `GridRouteAutopilot.Instances`) are removed from in their destroy paths.
+- 18.34.0 shipped inside the 18.35.0 commit, and 18.22.0-18.23.0 shipped under a single untitled commit. The code and changelog entries for those versions are present.
+- Recorded as open and deliberately left unchanged in this patch: Oil Refinery, Distillation Plant and static Biofarm still produce in `Update` instead of on `SimulationTickManager`. Also, cargo load/unload is a vehicle-wide setting, so a stop with both armed reloads the goods it just unloaded.
+
+#### Validation
+
+- `git diff --check` and C# delimiter checks passed on all changed files.
+- Unity compilation and runtime/playtest validation were not available; no build or in-game success is claimed.
+
+#### Manual Unity steps
+
+- None. No scene, prefab, setup-wizard, save, network, or `.meta` changes.
 
 ### [18.35.0] Drone Port Vehicle Cargo Handoff
 

@@ -159,6 +159,19 @@ namespace VoxelEngine.Cosmos
         /// <summary>Sim time of the last refresh, for the map header.</summary>
         public static double LastRefreshSimSeconds { get; private set; }
 
+        private static double3 _viewerKm;
+        private static double _rangeSq;
+        private static bool _unbounded = true;
+
+        /// <summary>True when the last refresh's map range or a reachable satellite relay covers a cosmic position.</summary>
+        public static bool IsCovered(double3 km)
+        {
+            if (_unbounded || math.lengthsq(km - _viewerKm) <= _rangeSq) return true;
+            for (int r = 0; r < _satelliteRelays.Count; r++)
+                if (math.lengthsq(km - _satelliteRelays[r].position) <= _satelliteRelays[r].rangeSq) return true;
+            return false;
+        }
+
         /// <summary>
         /// Rebuilds the snapshot. Powered satellite payloads relay contacts through a bounded
         /// three-hop mesh; uncovered constructs remain listed but flagged out of range.
@@ -173,17 +186,15 @@ namespace VoxelEngine.Cosmos
 
             LastRefreshSimSeconds = registry.SimulationSeconds;
 
-            double3 viewerKm = default;
             var origin = SpaceOrigin.Instance;
-            if (origin != null) viewerKm = origin.ViewerCosmicKm;
-
-            bool unbounded = double.IsPositiveInfinity(trackingRangeKm);
-            double rangeSq = trackingRangeKm * trackingRangeKm;
-            AddSatelliteRelays(origin, viewerKm, rangeSq, unbounded);
+            _viewerKm = origin != null ? origin.ViewerCosmicKm : default;
+            _unbounded = double.IsPositiveInfinity(trackingRangeKm);
+            _rangeSq = trackingRangeKm * trackingRangeKm;
+            AddSatelliteRelays(origin, _viewerKm, _rangeSq, _unbounded);
             AddSun(registry);
             AddBodies(registry);
             AddAsteroidBelt(registry);
-            AddCraft(registry, viewerKm, rangeSq, unbounded);
+            AddCraft();
         }
 
         private static void AddSatelliteRelays(SpaceOrigin origin, double3 viewerKm,
@@ -347,7 +358,7 @@ namespace VoxelEngine.Cosmos
                 default, 0d));
         }
 
-        private static void AddCraft(CosmicRegistry registry, double3 viewerKm, double rangeSq, bool unbounded)
+        private static void AddCraft()
         {
             var origin = SpaceOrigin.Instance;
 
@@ -366,9 +377,7 @@ namespace VoxelEngine.Cosmos
                 Vector3 scenePos = grid.Body != null ? grid.Body.worldCenterOfMass : grid.transform.position;
                 double3 cosmicKm = origin != null ? origin.GetCosmicKm(scenePos) : default;
 
-                bool inRange = unbounded || math.lengthsq(cosmicKm - viewerKm) <= rangeSq;
-                for (int r = 0; !inRange && r < _satelliteRelays.Count; r++)
-                    inRange = math.lengthsq(cosmicKm - _satelliteRelays[r].position) <= _satelliteRelays[r].rangeSq;
+                bool inRange = IsCovered(cosmicKm);
 
                 MapEntryKind kind = identity.Class switch
                 {
