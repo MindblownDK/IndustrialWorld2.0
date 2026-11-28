@@ -282,7 +282,8 @@ namespace VoxelEngine.Transport
 
         /// <summary>Moves a bounded batch between a stopped ship's registered cargo holds and
         /// nearby Provider/Buffer chests. Called only by the serving connector, never per frame.</summary>
-        public int TransferCargoAt(GridEntity ship, Vector3 position, bool load, int budget, out bool more)
+        public int TransferCargoAt(GridEntity ship, Vector3 position, bool load, int budget, out bool more,
+            bool waitForSource = false)
         {
             more = false;
             if (ship == null || budget <= 0) return 0;
@@ -312,23 +313,30 @@ namespace VoxelEngine.Transport
                     }
                 }
             }
-            if (moved >= budget && load)
+            // Ordinary route stops consider a sub-budget transfer complete, matching their
+            // existing behavior. A Drone Port can opt into waiting on remaining source stock
+            // so a full destination is retried instead of silently ending the handoff.
+            if (waitForSource || moved >= budget)
             {
-                for (int c = 0; c < _providers.Count && !more; c++)
+                if (load)
                 {
-                    var chest = _providers[c];
-                    if (chest == null || !chest.SuppliesNetwork || (chest.transform.position - position).sqrMagnitude > rangeSqr) continue;
-                    for (int i = 0; i < chest.container.Size; i++)
-                        if (!chest.container.GetSlot(i).IsEmpty) { more = true; break; }
+                    for (int c = 0; c < _providers.Count && !more; c++)
+                    {
+                        var chest = _providers[c];
+                        if (chest == null || chest.container == null || !chest.SuppliesNetwork
+                            || (chest.transform.position - position).sqrMagnitude > rangeSqr) continue;
+                        for (int i = 0; i < chest.container.Size; i++)
+                            if (!chest.container.GetSlot(i).IsEmpty) { more = true; break; }
+                    }
                 }
-            }
-            else if (moved >= budget)
-            {
-                for (int s = 0; s < stores.Count && !more; s++)
+                else
                 {
-                    if (stores[s] is not GridCargoContainer cargo || cargo.container == null) continue;
-                    for (int i = 0; i < cargo.container.Size; i++)
-                        if (!cargo.container.GetSlot(i).IsEmpty) { more = true; break; }
+                    for (int s = 0; s < stores.Count && !more; s++)
+                    {
+                        if (stores[s] is not GridCargoContainer cargo || cargo.container == null) continue;
+                        for (int i = 0; i < cargo.container.Size; i++)
+                            if (!cargo.container.GetSlot(i).IsEmpty) { more = true; break; }
+                    }
                 }
             }
             return moved;

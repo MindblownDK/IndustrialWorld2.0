@@ -15,6 +15,13 @@ namespace VoxelEngine.GridSystem
     [RequireComponent(typeof(ItemPortRouting))]
     public class GridDockingPort : GridBlock, IItemPortHost, IGridItemStore
     {
+        private static readonly List<GridDockingPort> Registered = new();
+        public static IReadOnlyList<GridDockingPort> RegisteredPorts => Registered;
+        public string DronePortServiceStatus { get; private set; } = "NOT DOCKED";
+        private VoxelEngine.Navigation.GridRouteAutopilot _serviceAutopilot;
+        private VoxelEngine.Transport.DronePort _serviceDronePort;
+        private bool _vehicleUnloadComplete = true, _vehicleLoadComplete = true;
+        private bool _serviceLoadEnabled, _serviceUnloadEnabled;
         [Header("Docking Port")]
         [Tooltip("Buffer inventory items pass through while docked.")]
         public int slots = 12;
@@ -44,6 +51,11 @@ namespace VoxelEngine.GridSystem
         private float _dockTimer;
         private bool _manuallyUndocked;
         private bool _madeGridKinematic;
+
+        private void OnEnable()
+        {
+            if (!Registered.Contains(this)) Registered.Add(this);
+        }
 
         public override float ContentMass => container != null ? MassUtil.ContainerMass(container) : 0f;
 
@@ -75,16 +87,54 @@ namespace VoxelEngine.GridSystem
             if (container == null) container = new ItemContainer("Dock Buffer", slots);
             else container.Resize(slots);
             EnsureRefs();
+            if (!Registered.Contains(this)) Registered.Add(this);
             if (Grid != null && GridItemNetwork.Instance != null)
                 GridItemNetwork.Instance.RegisterStore(Grid, this);
         }
 
         public override void OnRemoved()
         {
+            Registered.Remove(this);
+            DronePortServiceStatus = "NOT DOCKED";
             base.OnRemoved();
             Disconnect();
             if (Grid != null && GridItemNetwork.Instance != null)
                 GridItemNetwork.Instance.UnregisterStore(Grid, this);
+        }
+
+        internal void BeginDronePortService(VoxelEngine.Navigation.GridRouteAutopilot autopilot,
+            VoxelEngine.Transport.DronePort port)
+        {
+            bool changed = _serviceAutopilot != autopilot || _serviceDronePort != port
+                || _serviceLoadEnabled != autopilot.loadCargoAtStops
+                || _serviceUnloadEnabled != autopilot.unloadCargoAtStops;
+            if (!changed) return;
+            _serviceAutopilot = autopilot;
+            _serviceDronePort = port;
+            _serviceLoadEnabled = autopilot.loadCargoAtStops;
+            _serviceUnloadEnabled = autopilot.unloadCargoAtStops;
+            _vehicleUnloadComplete = !autopilot.unloadCargoAtStops;
+            _vehicleLoadComplete = !autopilot.loadCargoAtStops;
+        }
+
+        internal bool VehicleUnloadComplete => _vehicleUnloadComplete;
+        internal bool VehicleLoadComplete => _vehicleLoadComplete;
+        internal void ReportVehicleCargoOperations(bool unloadComplete, bool loadComplete)
+        {
+            _vehicleUnloadComplete = unloadComplete;
+            _vehicleLoadComplete = loadComplete;
+        }
+        internal void ResetDronePortService()
+        {
+            _serviceAutopilot = null;
+            _serviceDronePort = null;
+            _vehicleUnloadComplete = _vehicleLoadComplete = true;
+        }
+        internal void ReportDronePortService(string status) => DronePortServiceStatus = status;
+
+        private void OnDestroy()
+        {
+            Registered.Remove(this);
         }
 
         private void EnsureRefs()
@@ -179,6 +229,8 @@ namespace VoxelEngine.GridSystem
             if (VoxelEngine.Networking.GridActionSync.Deferred(
                     this, VoxelEngine.Networking.GridAction.DockingPort, false)) return;
             DisconnectInternal(manual: true);
+            ResetDronePortService();
+            DronePortServiceStatus = "NOT DOCKED";
         }
 
         private void DisconnectInternal(bool manual)
@@ -186,6 +238,7 @@ namespace VoxelEngine.GridSystem
             if (_joint != null) { Destroy(_joint); _joint = null; }
             if (ConnectedBaseDock != null) ConnectedBaseDock.isOccupied = false;
             ConnectedBaseDock = null;
+            ResetDronePortService();
             if (_madeGridKinematic && Grid != null && Grid.Body != null)
             {
                 Grid.Body.isKinematic = false;

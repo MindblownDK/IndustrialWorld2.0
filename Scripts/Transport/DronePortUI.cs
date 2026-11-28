@@ -100,11 +100,20 @@ namespace VoxelEngine.Transport
                     : port.EffectivePayload + " per trip",
                 biggerThanBase ? T.AccentGreen : T.TextSecondary));
 
+            bool speedChanged = !Mathf.Approximately(port.EffectiveSpeed, port.droneSpeed);
             p.Add(T.StatRow("", "Speed",
-                fasterThanBase
+                speedChanged
                     ? port.EffectiveSpeed.ToString("0.0") + " m/s   (base " + port.droneSpeed.ToString("0.0") + ")"
                     : port.EffectiveSpeed.ToString("0.0") + " m/s",
-                fasterThanBase ? T.AccentGreen : T.TextSecondary));
+                fasterThanBase ? T.AccentGreen : port.heavyLiftMode ? T.AccentAmber : T.TextSecondary));
+
+            var (carrierToggle, _) = T.MachineToggle(port.heavyLiftMode,
+                on => port.heavyLiftMode = on, "HEAVY LIFT", "STANDARD CARRIER");
+            p.Add(carrierToggle);
+            var carrierNote = T.Muted("Heavy Lift doubles item capacity with 0.8× speed and 1.5× flight energy. Applies to the next dispatch.");
+            carrierNote.style.whiteSpace = WhiteSpace.Normal;
+            carrierNote.style.fontSize = 9;
+            p.Add(carrierNote);
 
             // Which logistic chests this port actually serves. A port is a bridge, not a
             // store, so this is the honest measure of whether it can do anything.

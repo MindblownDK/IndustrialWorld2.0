@@ -63,12 +63,17 @@ namespace VoxelEngine.Transport
         [Header("Range and capacity")]
         [Tooltip("How far this port can reach another port, in metres. Far beyond the wireless chest range.")]
         public float linkRange = 400f;
+        [Tooltip("Doubles load capacity at 0.8x speed and 1.5x flight energy.")]
+        public bool heavyLiftMode;
+        private const float HeavyLiftCapacity = 2f, HeavyLiftSpeed = 0.8f, HeavyLiftEnergy = 1.5f;
         [Tooltip("Items carried per round trip.")]
         [Min(1)] public int payloadPerTrip = 64;
         [Tooltip("Metres per second the drone travels. The round trip is priced from this.")]
         [Min(1f)] public float droneSpeed = 18f;
         [Tooltip("Seconds spent loading at the source and unloading at the destination.")]
         [Min(0f)] public float handlingSeconds = 2f;
+        [Tooltip("Vehicle cargo items exchanged with nearby logistics chests per second while docked.")]
+        [Min(0f)] public float vehicleItemsPerSecond = 8f;
 
         /// <summary>The chest range this port serves, matching the wireless network's own radius.</summary>
         public const float ServiceRadius = LogisticsNetwork.DefaultRange;
@@ -106,11 +111,12 @@ namespace VoxelEngine.Transport
         /// <summary>Capacity (efficiency) modules fitted, for the panel readout and the save.</summary>
         public int capacityLevel;
 
-        /// <summary>The effective flight speed after upgrades.</summary>
-        public float EffectiveSpeed => Mathf.Max(1f, droneSpeed * SpeedMultiplier);
+        /// <summary>The effective flight speed after modules and carrier mode.</summary>
+        public float EffectiveSpeed => Mathf.Max(1f, droneSpeed * SpeedMultiplier * (heavyLiftMode ? HeavyLiftSpeed : 1f));
 
-        /// <summary>The effective payload after upgrades.</summary>
-        public int EffectivePayload => Mathf.Max(1, Mathf.RoundToInt(payloadPerTrip * CapacityMultiplier));
+        /// <summary>The effective item capacity after modules and carrier mode.</summary>
+        public int EffectivePayload => Mathf.Max(1, Mathf.RoundToInt(payloadPerTrip * CapacityMultiplier
+            * (heavyLiftMode ? HeavyLiftCapacity : 1f)));
 
         /// <summary>Create the upgrade container if it does not exist yet.</summary>
         public void EnsureContainers()
@@ -224,8 +230,34 @@ namespace VoxelEngine.Transport
         public float BatteryWh => Mathf.Clamp(_batteryWh, 0f, Mathf.Max(0f, batteryCapacityWh));
         public float Battery01 => batteryCapacityWh > 0f ? Mathf.Clamp01(BatteryWh / batteryCapacityWh) : 0f;
         public bool IsCharging => !IsInFlight && BatteryWh < batteryCapacityWh - 0.001f && IsPowered;
+        public string VehicleServiceStatus { get; private set; } = "NO DOCKED VEHICLE";
+        private int _vehicleCountThisPass, _vehicleItemsThisPass;
+        private bool _vehicleServiceConfigured;
 
-        public float FlightEnergyWh(float seconds) => Mathf.Max(0f, flightWatts) * Mathf.Max(0f, seconds) / 3600f;
+        internal void BeginVehicleServicePass()
+        {
+            _vehicleCountThisPass = _vehicleItemsThisPass = 0;
+            _vehicleServiceConfigured = false;
+            VehicleServiceStatus = "NO DOCKED VEHICLE";
+        }
+
+        internal void RecordVehicleService(int moved, bool configured)
+        {
+            _vehicleCountThisPass++;
+            _vehicleItemsThisPass += Mathf.Max(0, moved);
+            _vehicleServiceConfigured |= configured;
+        }
+
+        internal void FinishVehicleServicePass()
+        {
+            VehicleServiceStatus = _vehicleCountThisPass == 0 ? "NO DOCKED VEHICLE"
+                : _vehicleItemsThisPass > 0 ? $"VEHICLE HANDOFF · {_vehicleItemsThisPass} ITEMS / TICK"
+                : _vehicleServiceConfigured ? "VEHICLE DOCKED · CARGO READY"
+                : "DOCKED · ENABLE AUTOPILOT CARGO";
+        }
+
+        public float FlightEnergyWh(float seconds) => Mathf.Max(0f, flightWatts)
+            * (heavyLiftMode ? HeavyLiftEnergy : 1f) * Mathf.Max(0f, seconds) / 3600f;
         public bool CanDispatch(float seconds) => BatteryWh + 0.001f >= FlightEnergyWh(seconds);
 
         public void RestoreBattery(float chargeWh)

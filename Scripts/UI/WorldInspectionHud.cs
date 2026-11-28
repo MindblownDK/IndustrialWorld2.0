@@ -444,16 +444,17 @@ namespace VoxelEngine.UI
             if (dronePort != null)
             {
                 info.title = string.IsNullOrWhiteSpace(dronePort.portName) ? "DRONE PORT" : dronePort.portName.ToUpperInvariant();
-                info.detail = "LONG-DISTANCE FREIGHT";
+                info.detail = dronePort.heavyLiftMode ? "LONG-DISTANCE FREIGHT · HEAVY LIFT" : "LONG-DISTANCE FREIGHT";
+                string carrier = $"{dronePort.EffectivePayload} ITEMS / FLIGHT";
                 string battery = $"BATTERY {dronePort.BatteryWh:0.0}/{dronePort.batteryCapacityWh:0.#} WH";
                 info.status = dronePort.IsBlocked
-                    ? $"CARGO HELD · {dronePort.CargoTypeCount} TYPES / {dronePort.CargoCount} ITEMS · {battery}"
+                    ? $"CARGO HELD · {dronePort.CargoTypeCount} TYPES / {dronePort.CargoCount} ITEMS · {carrier} · {battery}"
                     : dronePort.IsInFlight && dronePort.CargoTypeCount > 0
-                        ? $"IN TRANSIT · {dronePort.CargoTypeCount} TYPES / {dronePort.CargoCount} ITEMS · {battery}"
-                        : dronePort.IsInFlight ? $"RETURNING EMPTY · {battery}"
-                        : dronePort.IsCharging ? $"CHARGING · {battery}"
-                        : dronePort.BatteryWh > 0.01f ? $"STORED · {battery}"
-                        : dronePort.IsPowered ? $"EMPTY · {battery}" : $"NO POWER · {battery}";
+                        ? $"IN TRANSIT · {dronePort.CargoTypeCount} TYPES / {dronePort.CargoCount} ITEMS · {carrier} · {battery}"
+                        : dronePort.IsInFlight ? $"RETURNING EMPTY · {carrier} · {battery}"
+                        : dronePort.IsCharging ? $"CHARGING · {carrier} · {battery}"
+                        : dronePort.BatteryWh > 0.01f ? $"STORED · {carrier} · {battery}" : dronePort.IsPowered ? $"EMPTY · {carrier} · {battery}" : $"NO POWER · {carrier} · {battery}";
+                info.status += $" · {dronePort.VehicleServiceStatus}";
                 return true;
             }
 
@@ -712,6 +713,10 @@ namespace VoxelEngine.UI
                 info.detail = connector != null ? "GRID WAYMARK CONNECTOR" : "GRID BLOCK";
                 info.status = DescribePower(gridBlock.gameObject);
                 info.status = AppendGridSummary(gridBlock, info.status);
+                if (gridBlock is VoxelEngine.GridSystem.GridDockingPort vehicleDock)
+                    info.status = string.IsNullOrEmpty(info.status)
+                        ? $"VEHICLE CARGO · {vehicleDock.DronePortServiceStatus}"
+                        : $"{info.status} · VEHICLE CARGO · {vehicleDock.DronePortServiceStatus}";
                 if (gridBlock is VoxelEngine.GridSystem.GridBiofarm gridBiofarm)
                 {
                     info.detail = "GRID BIOFARM · LIFE SUPPORT";

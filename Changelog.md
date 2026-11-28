@@ -1,9 +1,53 @@
 # IndustrialCrusaders — Changelog
 
 **Branch:** `Dev`  
-**Current Version:** `18.33.0`
+**Current Version:** `18.35.0`
 
 All release notes are maintained here so `Roadmap.md` remains focused on planned work and execution status.
+
+### [18.35.0] Drone Port Vehicle Cargo Handoff
+
+**Type:** MINOR - adds metered exchange between cargo holds on docked grid vehicles and local Provider chests served by a Drone Port.
+
+**GitHub title:** `[18.35.0] Add vehicle cargo handoff at Drone Ports`
+
+#### Added
+
+- A docked `GridDockingPort` with auto-export enabled, within 48 m of a powered Drone Port, can exchange its grid cargo with nearby Provider chests.
+- Existing vehicle autopilot unload/load settings control the handoff; unloads finish before loading begins, with a per-port items-per-second budget on the existing two-second `DroneNetwork` pass.
+- Vehicle transfers reuse `LogisticsNetwork.TransferCargoAt`; no parallel inventory or manager was added. Full destinations remain pending and are retried on later passes.
+- The Drone Port and aimed inspection HUD show handoff state; the vehicle docking connector reports its current Drone Port service status.
+
+#### Validation
+
+- `git diff --check`, C# lexical delimiter checks, and targeted source assertions passed.
+- Unity compilation and runtime/playtest validation were not performed.
+
+#### Manual Unity steps
+
+- None. Use the vehicle's existing autopilot cargo load/unload settings and dock as usual; no setup-wizard, scene, prefab, or `.meta` changes.
+
+### [18.34.0] Heavy Lift Drone Port Mode
+
+**Type:** MINOR - adds a selectable saved carrier mode that doubles the payload item limit while reducing flight speed and increasing the reserved battery energy.
+
+**GitHub title:** `[18.34.0] Add Heavy Lift mode for Drone Ports`
+
+#### Added
+
+- Heavy Lift doubles the source port's effective per-flight item capacity, runs at 0.8× speed, and uses 1.5× flight energy; Standard mode keeps existing behavior.
+- The port UI exposes the mode and its trade-off; aimed inspection shows carrier mode and effective capacity.
+- Mode persists in the existing additive Drone Port save record; older saves default to Standard.
+- Existing speed/capacity modules, mixed-item manifests, battery gating, and cargo retry rules continue to apply.
+
+#### Validation
+
+- `git diff --check`, C# lexical delimiter checks, and targeted carrier-mode, capacity, energy, persistence, and HUD source assertions passed.
+- Unity compilation and runtime/playtest validation were not available; no build or in-game success is claimed.
+
+#### Manual Unity steps
+
+- None. The mode is configured from the existing Drone Port panel; no setup-wizard, scene, prefab, or `.meta` changes.
 
 ### [18.33.0] Drone Port Battery Charging
 

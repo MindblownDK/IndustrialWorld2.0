@@ -6987,6 +6987,7 @@ namespace VoxelEngine.Persistence
                     pos = port.NetworkPosition,
                     portName = port.portName,
                     showDrone = port.showDrone,
+                    heavyLiftMode = port.heavyLiftMode,
                     linkRange = port.linkRange,
                     payloadPerTrip = port.payloadPerTrip,
                     droneSpeed = port.droneSpeed,
@@ -7029,6 +7030,7 @@ namespace VoxelEngine.Persistence
 
                 if (!string.IsNullOrEmpty(sp.portName)) best.portName = sp.portName;
                 best.showDrone      = sp.showDrone;
+                best.heavyLiftMode = sp.heavyLiftMode;
                 if (sp.linkRange      > 0f) best.linkRange      = sp.linkRange;
                 if (sp.payloadPerTrip > 0)  best.payloadPerTrip = sp.payloadPerTrip;
                 if (sp.droneSpeed     > 0f) best.droneSpeed     = sp.droneSpeed;
@@ -7081,6 +7083,7 @@ namespace VoxelEngine.Persistence
             public Vector3 pos;
             public string portName = "";
             public bool showDrone = true;
+            public bool heavyLiftMode;
             public float linkRange;
             public int payloadPerTrip;
             public float droneSpeed;

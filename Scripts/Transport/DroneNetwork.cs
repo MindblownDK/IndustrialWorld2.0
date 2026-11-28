@@ -2,7 +2,9 @@
 using System.Collections.Generic;
 using UnityEngine;
 using VoxelEngine.Building;
+using VoxelEngine.GridSystem;
 using VoxelEngine.Items;
+using VoxelEngine.Navigation;
 
 namespace VoxelEngine.Transport
 {
@@ -106,7 +108,131 @@ namespace VoxelEngine.Transport
             _timer = 0f;
             Prune();
             foreach (var port in _ports) port?.RechargeDocked(tick);
+            ServiceDockedVehicles();
             RunDispatchPass();
+        }
+
+        /// <summary>
+        /// A physically docked vehicle can exchange its configured cargo with local Provider
+        /// chests. The existing logistics transfer routine owns the item move; this pass only
+        /// finds the nearest loaded Drone Port and meters the work on the network's two-second tick.
+        /// </summary>
+        private void ServiceDockedVehicles()
+        {
+            for (int i = 0; i < _ports.Count; i++) _ports[i]?.BeginVehicleServicePass();
+            var docks = GridDockingPort.RegisteredPorts;
+            float rangeSqr = DronePort.ServiceRadius * DronePort.ServiceRadius;
+
+            for (int i = 0; i < docks.Count; i++)
+            {
+                var dock = docks[i];
+                if (dock == null) continue;
+                if (!dock.isActiveAndEnabled)
+                {
+                    dock.ReportDronePortService("DOCK OFFLINE");
+                    continue;
+                }
+                if (!dock.IsDocked)
+                {
+                    dock.ResetDronePortService();
+                    dock.ReportDronePortService("NOT DOCKED");
+                    continue;
+                }
+                if (!dock.autoExport)
+                {
+                    dock.ResetDronePortService();
+                    dock.ReportDronePortService("AUTO EXPORT OFF");
+                    continue;
+                }
+                if (dock.Grid == null)
+                {
+                    dock.ResetDronePortService();
+                    dock.ReportDronePortService("NO VEHICLE GRID");
+                    continue;
+                }
+
+                DronePort nearest = null, nearestLoaded = null;
+                float nearestSq = rangeSqr, loadedSq = rangeSqr;
+                for (int p = 0; p < _ports.Count; p++)
+                {
+                    var candidate = _ports[p];
+                    if (candidate == null) continue;
+                    float distanceSq = (candidate.NetworkPosition - dock.transform.position).sqrMagnitude;
+                    if (distanceSq <= nearestSq)
+                    {
+                        nearestSq = distanceSq;
+                        nearest = candidate;
+                    }
+                    if (candidate.IsLoaded && candidate.IsPowered && distanceSq <= loadedSq)
+                    {
+                        loadedSq = distanceSq;
+                        nearestLoaded = candidate;
+                    }
+                }
+                var port = nearestLoaded != null ? nearestLoaded : nearest;
+                if (port == null)
+                {
+                    dock.ResetDronePortService();
+                    dock.ReportDronePortService("NO DRONE PORT IN RANGE");
+                    continue;
+                }
+                if (!port.IsLoaded)
+                {
+                    port.RecordVehicleService(0, false);
+                    dock.ResetDronePortService();
+                    dock.ReportDronePortService("DRONE PORT OFFLINE");
+                    continue;
+                }
+                if (!port.IsPowered)
+                {
+                    port.RecordVehicleService(0, false);
+                    dock.ResetDronePortService();
+                    dock.ReportDronePortService("DRONE PORT UNPOWERED");
+                    continue;
+                }
+
+                var autopilot = dock.Grid.GetComponent<GridRouteAutopilot>();
+                if (autopilot == null || (!autopilot.unloadCargoAtStops && !autopilot.loadCargoAtStops))
+                {
+                    port.RecordVehicleService(0, false);
+                    dock.ResetDronePortService();
+                    dock.ReportDronePortService("ENABLE AUTOPILOT CARGO");
+                    continue;
+                }
+
+                dock.BeginDronePortService(autopilot, port);
+                bool unloadComplete = !autopilot.unloadCargoAtStops || dock.VehicleUnloadComplete;
+                bool loadComplete = !autopilot.loadCargoAtStops || dock.VehicleLoadComplete;
+                LogisticsNetwork.EnsureInstance();
+                var logistics = LogisticsNetwork.Instance;
+                int moved = 0;
+                if (port.vehicleItemsPerSecond <= 0f)
+                {
+                    dock.ReportDronePortService("VEHICLE SERVICE RATE IS ZERO");
+                    port.RecordVehicleService(0, false);
+                    continue;
+                }
+                int budget = Mathf.Clamp(Mathf.CeilToInt(port.vehicleItemsPerSecond * TickInterval), 1, 64);
+                if (!unloadComplete)
+                {
+                    moved = logistics.TransferCargoAt(dock.Grid, port.NetworkPosition, false, budget, out bool more, waitForSource: true);
+                    unloadComplete = !more;
+                }
+                else if (!loadComplete)
+                {
+                    moved = logistics.TransferCargoAt(dock.Grid, port.NetworkPosition, true, budget, out bool more, waitForSource: true);
+                    loadComplete = !more;
+                }
+                dock.ReportVehicleCargoOperations(unloadComplete, loadComplete);
+                port.RecordVehicleService(moved, true);
+                dock.ReportDronePortService(moved > 0
+                    ? $"{port.portName} · {moved} ITEMS / TICK"
+                    : !unloadComplete ? $"{port.portName} · UNLOADING"
+                    : !loadComplete ? $"{port.portName} · LOADING"
+                    : $"{port.portName} · READY");
+            }
+
+            for (int i = 0; i < _ports.Count; i++) _ports[i]?.FinishVehicleServicePass();
         }
 
         /// <summary>
