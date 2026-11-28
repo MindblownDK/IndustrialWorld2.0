@@ -1,8 +1,8 @@
 # 🏭 IndustrialCrusaders — Factory-Forward Development Roadmap
 
 **Branch:** `Dev`  
-**Current Version:** `18.28.0`
-**Roadmap Version:** `18.28.0`
+**Current Version:** `18.29.0`
+**Roadmap Version:** `18.29.0`
 **Date:** 28-11-2026
 **Status:** Working dev version.
 **Release Notes:** [`Changelog.md`](Changelog.md)
@@ -30,6 +30,11 @@
 
 ## 0. Recently Done
 
+### 18.29.0 - Bounded Multi-Hop Satellite Coverage
+- Reachable powered payloads on stable satellites relay map contacts through a maximum of three map-to-satellite links
+- Each linked relay adds one native map-range envelope; disconnected contacts remain flagged out of range
+- Relay counts and aimed payload readiness are visible in the orbital map and inspection HUD
+
 ### 18.28.0 - Satellite-Extended Orbital Map Coverage
 - Powered payloads on stable satellites within native map range relay contacts one additional range hop
 - The map header counts reachable relays; uncovered constructs remain visible but flagged out of range
@@ -49,11 +54,6 @@
 - Stationary Oil Refinery and Distillation Plant settle saved batches using the existing 45%-efficiency / 12-hour clock
 - Recipe, module, item and fluid constraints still govern catch-up; settlement is bounded to 512 completed batches
 - Top-left inspection reports offline batch yield and any cap; Oil Refinery reuses cached item/fluid views
-
-### 18.24.0 - Offline Static Biofarm Production
-- Static Biofarms settle oxygen catch-up on wake under the existing 45%-efficiency / 12-hour cap
-- Catch-up consumes stored biomass fuel and piped water, stops at oxygen-buffer capacity, and persists through machine-process state
-- Aimed inspection reports oxygen buffer, fuel time and latest offline yield
 
 ### Locked Decisions
 - **Networking stack:** Fish-Net (free, MIT, actively maintained, better performance headroom than Mirror, cleaner API than NGO for this scale).
@@ -1743,7 +1743,7 @@ Statuses are evidence-based and move forward only after code/content review and 
    - **Balance rule:** influence shifts the odds at `PickNextState`, never sets the sky. Combined with `1 - e^-total`, so a constellation steers a climate but can never lock it and every outcome stays reachable.
    - **Honesty rule:** live weather only resolves for the body the player is at. The radar says so rather than fabricating a remote sky; season telemetry is the genuinely planet-wide readout. *(17.31.0-dev: within the body the player is at, live weather now resolves PER PLACE - `WeatherFronts`' drifting bands, readable anywhere through `WeatherManager.PrecipitationAt` / `CoverageAt`, with the map's `WEATHER` layer drawing them. Remote BODIES are still honestly refused.)*
    - `Climate Engineering` is flagged `requiresOrbitalLab` - the first shipped node to use the gate.
-   - Open: payload upgrades and multi-hop sensor networks. ~~Use powered satellite payloads as orbital map relays.~~ *(18.28.0: one additional native-range hop from each reachable relay.)*
+   - Open: payload upgrades. ~~Use powered satellite payloads as orbital map relays.~~ *(18.28.0: each reachable relay adds one native-range envelope.)* ~~Multi-hop sensor networks.~~ *(18.29.0: breadth-first propagation, capped at three map-to-satellite links.)*
 
 5. **Configurable Grid Screens / Displays**
    - Multiple sizes: 1×1, 2×2, 4×4, wide banner.

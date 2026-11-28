@@ -145,20 +145,23 @@ namespace VoxelEngine.Cosmos
 
     public static class OrbitalTrackingService
     {
+        private const int MaxSatelliteRelayHops = 3;
+        private struct SatelliteRelay { public GridEntity grid; public double3 position; public int hops; }
         private static readonly List<MapEntry> _entries = new(64);
-        private static readonly List<double3> _satelliteRelays = new(8);
+        private static readonly List<SatelliteRelay> _satelliteRelays = new(8);
+        private static readonly List<SatelliteRelay> _relayCandidates = new(8);
 
         /// <summary>The most recent snapshot. Rebuilt by <see cref="Refresh"/>.</summary>
         public static IReadOnlyList<MapEntry> Entries => _entries;
+        /// <summary>Operational satellite relays reachable under the three-link cap.</summary>
         public static int SatelliteRelayCount => _satelliteRelays.Count;
 
         /// <summary>Sim time of the last refresh, for the map header.</summary>
         public static double LastRefreshSimSeconds { get; private set; }
 
         /// <summary>
-        /// Rebuilds the snapshot. A powered satellite payload within the map device's native
-        /// range relays contacts one additional native-range hop; farther constructs remain
-        /// listed but flagged out of range.
+        /// Rebuilds the snapshot. Powered satellite payloads relay contacts through a bounded
+        /// three-hop mesh; uncovered constructs remain listed but flagged out of range.
         /// </summary>
         public static void Refresh(double trackingRangeKm = double.PositiveInfinity)
         {
@@ -186,6 +189,7 @@ namespace VoxelEngine.Cosmos
         private static void AddSatelliteRelays(SpaceOrigin origin, double3 viewerKm,
             double rangeSq, bool unbounded)
         {
+            _relayCandidates.Clear();
             if (origin == null) return;
             var payloads = GridSatellitePayload.All;
             for (int i = 0; i < payloads.Count; i++)
@@ -193,10 +197,40 @@ namespace VoxelEngine.Cosmos
                 var payload = payloads[i];
                 if (payload == null || !payload.IsOperational || payload.Grid == null) continue;
                 var grid = payload.Grid;
+                bool alreadyAdded = false;
+                for (int c = 0; c < _relayCandidates.Count; c++)
+                    if (_relayCandidates[c].grid == grid) { alreadyAdded = true; break; }
+                if (alreadyAdded) continue;
                 Vector3 position = grid.Body != null ? grid.Body.worldCenterOfMass : grid.transform.position;
-                double3 relayKm = origin.GetCosmicKm(position);
-                if (unbounded || math.lengthsq(relayKm - viewerKm) <= rangeSq)
-                    _satelliteRelays.Add(relayKm);
+                _relayCandidates.Add(new SatelliteRelay
+                {
+                    grid = grid,
+                    position = origin.GetCosmicKm(position)
+                });
+            }
+
+            for (int i = 0; i < _relayCandidates.Count; i++)
+            {
+                var relay = _relayCandidates[i];
+                if (!unbounded && math.lengthsq(relay.position - viewerKm) > rangeSq) continue;
+                relay.hops = 1;
+                _relayCandidates[i] = relay;
+                _satelliteRelays.Add(relay);
+            }
+
+            // Breadth-first expansion visits each payload once and caps paths at three links.
+            for (int r = 0; r < _satelliteRelays.Count; r++)
+            {
+                var source = _satelliteRelays[r];
+                if (source.hops >= MaxSatelliteRelayHops) continue;
+                for (int i = 0; i < _relayCandidates.Count; i++)
+                {
+                    var relay = _relayCandidates[i];
+                    if (relay.hops > 0 || math.lengthsq(relay.position - source.position) > rangeSq) continue;
+                    relay.hops = source.hops + 1;
+                    _relayCandidates[i] = relay;
+                    _satelliteRelays.Add(relay);
+                }
             }
         }
 
@@ -323,7 +357,7 @@ namespace VoxelEngine.Cosmos
 
                 bool inRange = unbounded || math.lengthsq(cosmicKm - viewerKm) <= rangeSq;
                 for (int r = 0; !inRange && r < _satelliteRelays.Count; r++)
-                    inRange = math.lengthsq(cosmicKm - _satelliteRelays[r]) <= rangeSq;
+                    inRange = math.lengthsq(cosmicKm - _satelliteRelays[r].position) <= rangeSq;
 
                 MapEntryKind kind = identity.Class switch
                 {

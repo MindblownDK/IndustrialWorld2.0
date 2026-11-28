@@ -1,9 +1,30 @@
 # IndustrialCrusaders — Changelog
 
 **Branch:** `Dev`  
-**Current Version:** `18.28.0`
+**Current Version:** `18.29.0`
 
 All release notes are maintained here so `Roadmap.md` remains focused on planned work and execution status.
+
+### [18.29.0] Bounded Multi-Hop Satellite Coverage
+
+**Type:** MINOR - reachable powered payloads on stable satellites relay orbital contacts through a breadth-first mesh capped at three map-to-satellite links. No new manager, save data, or background loop.
+
+**GitHub title:** `[18.29.0] Extend orbital tracking through satellite relay chains`
+
+#### Added
+
+- **Satellite relays now chain up to three links from the equipped map**; each reachable relay extends contact coverage by one native map range, while disconnected contacts remain listed as out of range.
+- **Relay reachability uses reusable lists and a bounded breadth-first walk** over existing powered, stable-orbit payloads.
+- **The map reports reachable relay count**, and aimed payload inspection continues to show the observed body or why the payload is not relaying.
+
+#### Validation
+
+- `git diff --check`, C# delimiter checks, and targeted relay-chain/range/map/HUD source checks passed.
+- Unity compilation and runtime/playtest validation were not available; no build or in-game success is claimed.
+
+#### Manual Unity steps
+
+- None. Existing satellite payload blocks and orbital map are used; no setup-wizard, scene, prefab, or `.meta` changes.
 
 ### [18.28.0] Satellite-Extended Orbital Map Coverage
 
