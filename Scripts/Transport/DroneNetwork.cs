@@ -192,17 +192,27 @@ namespace VoxelEngine.Transport
                 }
 
                 var autopilot = dock.Grid.GetComponent<GridRouteAutopilot>();
-                if (autopilot == null || (!autopilot.unloadCargoAtStops && !autopilot.loadCargoAtStops))
+                if (autopilot == null)
                 {
                     port.RecordVehicleService(0, false);
                     dock.ResetDronePortService();
                     dock.ReportDronePortService("ENABLE AUTOPILOT CARGO");
                     continue;
                 }
+                CargoStopMode cargoMode = autopilot.CargoModeAt(null, port.NetworkPosition);
+                bool unload = cargoMode == CargoStopMode.Unload;
+                bool load = cargoMode == CargoStopMode.Load;
+                if (!unload && !load)
+                {
+                    port.RecordVehicleService(0, false);
+                    dock.ResetDronePortService();
+                    dock.ReportDronePortService("CARGO OFF AT THIS STOP");
+                    continue;
+                }
 
-                dock.BeginDronePortService(autopilot, port);
-                bool unloadComplete = !autopilot.unloadCargoAtStops || dock.VehicleUnloadComplete;
-                bool loadComplete = !autopilot.loadCargoAtStops || dock.VehicleLoadComplete;
+                dock.BeginDronePortService(autopilot, port, cargoMode);
+                bool unloadComplete = !unload || dock.VehicleUnloadComplete;
+                bool loadComplete = !load || dock.VehicleLoadComplete;
                 LogisticsNetwork.EnsureInstance();
                 var logistics = LogisticsNetwork.Instance;
                 int moved = 0;

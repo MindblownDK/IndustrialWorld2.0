@@ -32,6 +32,9 @@ namespace VoxelEngine.Navigation
     /// <summary>What a loop does when it reaches the far end.</summary>
     public enum AutoRunMode { ContinuousRoundTrip = 0, OneWayThenPark = 1, FixedRunCount = 2 }
 
+    /// <summary>One cargo intent per stop. A stop never unloads and then reloads the same items.</summary>
+    public enum CargoStopMode { Off = 0, Load = 1, Unload = 2 }
+
     /// <summary>Where the loop is, in one word, for the HUD and the panel.</summary>
     public enum AutoRunState { Halted = 0, Outbound = 1, Inbound = 2, ServiceOutbound = 3, ServiceInbound = 4, Paused = 5, Blocked = 6 }
 
@@ -81,8 +84,16 @@ namespace VoxelEngine.Navigation
         [Range(0f, 1f)] public float haltOnWorstBlockHurt01 = 0.25f;
         public bool stopWhenCargoFull = true;
         public bool stopWhenCargoEmpty = false;
-        public bool unloadCargoAtStops;
-        public bool loadCargoAtStops;
+
+        [Header("Cargo schedule")]
+        [Tooltip("What the vehicle does at its named home stop. One direction per stop prevents unloaded cargo being loaded straight back aboard.")]
+        public CargoStopMode homeCargoMode;
+        [Tooltip("What the vehicle does at its named far stop.")]
+        public CargoStopMode farCargoMode;
+
+        // Kept serialized so old prefabs and saves can migrate without losing their vehicle-wide flags.
+        [HideInInspector] public bool unloadCargoAtStops;
+        [HideInInspector] public bool loadCargoAtStops;
 
         [Header("Handling")]
         [Tooltip("How close, in cells, counts as having arrived at a pad.")]
@@ -123,6 +134,8 @@ namespace VoxelEngine.Navigation
         bool _cargoUnloadComplete = true;
         bool _cargoLoadComplete = true;
         bool _cargoDocked;
+        bool _cargoStopIsHome;
+        CargoStopMode _activeCargoMode;
 
         // ── Warp legs (12.37.0) ──────────────────────────────────────────────
         // The same engagement the flight autopilot uses, wired into the shuttle loop:
@@ -148,10 +161,96 @@ namespace VoxelEngine.Navigation
         public bool WantsHydrogen => targetHydrogen01 > 0.001f && Hydrogen01 < Mathf.Clamp01(targetHydrogen01);
         public bool WantsFuel => targetFuel01 > 0.001f && Fuel01 < Mathf.Clamp01(targetFuel01);
         public bool TargetsMet => !WantsPower && !WantsHydrogen && !WantsFuel;
-        public bool CargoOperationsComplete => (!unloadCargoAtStops || _cargoUnloadComplete) && (!loadCargoAtStops || _cargoLoadComplete);
+        public bool CargoOperationsComplete => _cargoUnloadComplete && _cargoLoadComplete;
         public bool CargoUnloadComplete => _cargoUnloadComplete;
         public bool CargoLoadComplete => _cargoLoadComplete;
+        public bool HasCargoSchedule => homeCargoMode != CargoStopMode.Off || farCargoMode != CargoStopMode.Off;
+        public bool LoadsAtAnyStop => homeCargoMode == CargoStopMode.Load || farCargoMode == CargoStopMode.Load;
+        public bool UnloadsAtAnyStop => homeCargoMode == CargoStopMode.Unload || farCargoMode == CargoStopMode.Unload;
         public bool AvoidingTerrain => Time.time < _avoidUntil;
+        public const int CargoStopModeSaveVersion = 1;
+
+        public static string CargoModeLabel(CargoStopMode mode) => mode switch
+        {
+            CargoStopMode.Load => "LOAD",
+            CargoStopMode.Unload => "UNLOAD",
+            _ => "OFF",
+        };
+
+        public void SetCargoMode(bool home, CargoStopMode mode)
+        {
+            mode = (CargoStopMode)Mathf.Clamp((int)mode, 0, 2);
+            if (home) homeCargoMode = mode;
+            else farCargoMode = mode;
+            SyncLegacyCargoFlags();
+            if (IsHoldingForTransfer && home == _cargoStopIsHome) BeginCargoOperation(mode);
+        }
+
+        public void CycleCargoMode(bool home)
+        {
+            CargoStopMode current = home ? homeCargoMode : farCargoMode;
+            SetCargoMode(home, (CargoStopMode)(((int)current + 1) % 3));
+        }
+
+        /// <summary>Loads additive per-stop data, or upgrades the two old vehicle-wide toggles.
+        /// Both old toggles become the useful shuttle default: load at home, unload at the far end.</summary>
+        public void RestoreCargoModes(int version, int homeMode, int farMode, bool legacyLoad, bool legacyUnload)
+        {
+            if (version >= CargoStopModeSaveVersion)
+            {
+                homeCargoMode = (CargoStopMode)Mathf.Clamp(homeMode, 0, 2);
+                farCargoMode = (CargoStopMode)Mathf.Clamp(farMode, 0, 2);
+            }
+            else if (legacyLoad && legacyUnload)
+            {
+                homeCargoMode = CargoStopMode.Load;
+                farCargoMode = CargoStopMode.Unload;
+            }
+            else
+            {
+                CargoStopMode mode = legacyLoad ? CargoStopMode.Load
+                    : legacyUnload ? CargoStopMode.Unload : CargoStopMode.Off;
+                homeCargoMode = farCargoMode = mode;
+            }
+            SyncLegacyCargoFlags();
+        }
+
+        /// <summary>Resolves the configured direction at a connector or nearby Drone Port without a
+        /// scene scan. Exact waymark names win; a nameless Drone Port uses the nearer live loop end.</summary>
+        public CargoStopMode CargoModeAt(string stopLabel, Vector3 worldPosition)
+        {
+            if (!string.IsNullOrWhiteSpace(stopLabel))
+            {
+                if (string.Equals(stopLabel, startWaymark, System.StringComparison.Ordinal)) return homeCargoMode;
+                if (string.Equals(stopLabel, endWaymark, System.StringComparison.Ordinal)) return farCargoMode;
+            }
+
+            var home = GridWaymark.FindSource(startWaymark);
+            var far = GridWaymark.FindSource(endWaymark);
+            if (home != null && far != null)
+                return (home.WaymarkWorldPosition - worldPosition).sqrMagnitude
+                    <= (far.WaymarkWorldPosition - worldPosition).sqrMagnitude ? homeCargoMode : farCargoMode;
+            if (home != null) return homeCargoMode;
+            if (far != null) return farCargoMode;
+            if (State == AutoRunState.Inbound || State == AutoRunState.ServiceInbound) return homeCargoMode;
+            if (State == AutoRunState.Outbound || State == AutoRunState.ServiceOutbound) return farCargoMode;
+            return CargoStopMode.Off;
+        }
+
+        void SyncLegacyCargoFlags()
+        {
+            loadCargoAtStops = LoadsAtAnyStop;
+            unloadCargoAtStops = UnloadsAtAnyStop;
+        }
+
+        void BeginCargoOperation(CargoStopMode mode)
+        {
+            _activeCargoMode = mode;
+            _cargoUnloadComplete = mode != CargoStopMode.Unload;
+            _cargoLoadComplete = mode != CargoStopMode.Load;
+            _cargoDocked = false;
+        }
+
         public void ReportCargoDocked(bool docked) => _cargoDocked = docked;
         public void ReportCargoOperations(bool unloadComplete, bool loadComplete)
         {
@@ -215,6 +314,10 @@ namespace VoxelEngine.Navigation
         {
             _grid = GetComponent<GridEntity>();
             if (_grid == null) _grid = GetComponentInParent<GridEntity>();
+            if (homeCargoMode == CargoStopMode.Off && farCargoMode == CargoStopMode.Off
+                && (loadCargoAtStops || unloadCargoAtStops))
+                RestoreCargoModes(0, 0, 0, loadCargoAtStops, unloadCargoAtStops);
+            else SyncLegacyCargoFlags();
         }
 
         private void ClearOwnedFlight()
@@ -781,19 +884,20 @@ namespace VoxelEngine.Navigation
             bool headingIn = State == AutoRunState.Inbound;
             string label = headingIn ? startWaymark : endWaymark;
             var src = string.IsNullOrWhiteSpace(label) ? null : GridWaymark.FindSource(label);
-            if ((loadCargoAtStops || unloadCargoAtStops) && src is not GridConnectorBlock)
+            CargoStopMode cargoMode = headingIn ? homeCargoMode : farCargoMode;
+            if (cargoMode != CargoStopMode.Off && src is not GridConnectorBlock)
             {
                 Disarm("Cargo operations need a named grid connector stop with a logistics network.");
                 return;
             }
 
-            if (src is IRefuelPad pad && (targetCharge01 > 0.01f || targetFuel01 > 0.01f || targetHydrogen01 > 0.01f || loadCargoAtStops || unloadCargoAtStops))
+            if (src is IRefuelPad pad && (targetCharge01 > 0.01f || targetFuel01 > 0.01f
+                || targetHydrogen01 > 0.01f || cargoMode != CargoStopMode.Off))
             {
                 ServingPad = pad;
                 _serviceClock = 0f;
-                _cargoUnloadComplete = !unloadCargoAtStops;
-                _cargoLoadComplete = !loadCargoAtStops;
-                _cargoDocked = false;
+                _cargoStopIsHome = headingIn;
+                BeginCargoOperation(cargoMode);
                 State = headingIn ? AutoRunState.ServiceInbound : AutoRunState.ServiceOutbound;
                 PushLog("At " + label + " · queue depth " + pad.QueueDepth);
                 return;
@@ -866,8 +970,7 @@ namespace VoxelEngine.Navigation
             if (WantsPower) bits.Add("charge " + (Charge01 * 100f).ToString("0") + "%/" + (targetCharge01 * 100f).ToString("0") + "%");
             if (!CargoOperationsComplete)
             {
-                string pending = (loadCargoAtStops && !_cargoLoadComplete ? "load " : "")
-                               + (unloadCargoAtStops && !_cargoUnloadComplete ? "unload " : "");
+                string pending = _activeCargoMode == CargoStopMode.Load ? "load " : "unload ";
                 bits.Add(pending + "cargo" + (_cargoDocked ? "" : " · waiting for docking"));
             }
             if (WantsFuel) bits.Add("fuel " + (Fuel01 * 100f).ToString("0") + "%/" + (targetFuel01 * 100f).ToString("0") + "%");
@@ -946,6 +1049,8 @@ namespace VoxelEngine.Navigation
                     _ => "AT PAD",
                 };
                 string extra = IsHoldingForTransfer ? " · " + DeficitLine() : (string.IsNullOrEmpty(BlockReason) ? "" : " · " + BlockReason);
+                if (HasCargoSchedule)
+                    extra += " · cargo H " + CargoModeLabel(homeCargoMode) + " / F " + CargoModeLabel(farCargoMode);
                 if (AvoidingTerrain) extra += " · avoiding terrain";
                 return st + " · runs " + RunsCompleted + extra;
             }

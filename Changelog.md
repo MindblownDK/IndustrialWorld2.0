@@ -1,9 +1,32 @@
 # IndustrialCrusaders — Changelog
 
 **Branch:** `Dev`  
-**Current Version:** `18.36.0`
+**Current Version:** `18.37.0`
 
 All release notes are maintained here so `Roadmap.md` remains focused on planned work and execution status.
+
+### [18.37.0] Per-Stop Vehicle Cargo Directions
+
+**Type:** MINOR - replaces vehicle-wide route cargo toggles with one save-compatible OFF, LOAD, or UNLOAD direction at each loop end. Existing items, transfer rates, logistics ownership, network behavior, prefabs, and setup content are unchanged.
+
+**GitHub title:** `[18.37.0] Add per-stop cargo directions to vehicle routes`
+
+#### Added
+
+- **The Grid Route panel now assigns cargo independently at HOME and FAR END.** Each stop cycles through OFF, LOAD, and UNLOAD, so a route can load at home and unload at its destination without reloading the cargo it just delivered.
+- **Grid Connectors and nearby Drone Ports read the direction for the stop they are serving.** Both paths keep their existing bounded transfer cadence and continue to move items only through `LogisticsNetwork.TransferCargoAt`.
+- **Per-stop choices persist additively with the existing paused-loop record.** Legacy loops with both vehicle-wide toggles enabled migrate to HOME LOAD / FAR END UNLOAD; a legacy load-only or unload-only loop keeps that operation at both ends.
+- **Auto-route status includes the HOME/FAR cargo schedule**, so the existing top-left inspection HUD shows the configured directions while aiming at the vehicle.
+
+#### Validation
+
+- `git diff --check`, C# lexical delimiter checks, and targeted per-stop UI, connector, Drone Port, migration, persistence, and inspection-status assertions passed.
+- Unity compilation and runtime/playtest validation were not available; no build or in-game success is claimed.
+
+#### Manual Unity steps
+
+- None for setup. No scene, prefab, item, recipe, research, network wire format, or `.meta` changes are required.
+- For runtime verification, open the existing Grid Route panel, set HOME to LOAD and FAR END to UNLOAD, then run one loop through a Grid Connector or a dock served by a Drone Port. Confirm delivered cargo stays off the vehicle at the FAR END and the saved loop restores paused with both choices intact.
 
 ### [18.36.0] Stationary Process Machines on the Central Tick Manager
 

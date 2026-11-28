@@ -2631,8 +2631,12 @@ namespace VoxelEngine.Persistence
                     haltOnWorstBlockHurt01 = autopilot.haltOnWorstBlockHurt01,
                     stopWhenCargoFull = autopilot.stopWhenCargoFull,
                     stopWhenCargoEmpty = autopilot.stopWhenCargoEmpty,
-                    loadCargoAtStops = autopilot.loadCargoAtStops,
-                    unloadCargoAtStops = autopilot.unloadCargoAtStops,
+                    cargoStopModeVersion = VoxelEngine.Navigation.GridRouteAutopilot.CargoStopModeSaveVersion,
+                    homeCargoMode = (int)autopilot.homeCargoMode,
+                    farCargoMode = (int)autopilot.farCargoMode,
+                    // Retained so an older build can still read the additive record conservatively.
+                    loadCargoAtStops = autopilot.LoadsAtAnyStop,
+                    unloadCargoAtStops = autopilot.UnloadsAtAnyStop,
                 });
             }
             if (grid.Body != null)
@@ -3387,8 +3391,8 @@ namespace VoxelEngine.Persistence
                     ap.haltOnWorstBlockHurt01 = Mathf.Clamp01(savedLoop.haltOnWorstBlockHurt01);
                     ap.stopWhenCargoFull = savedLoop.stopWhenCargoFull;
                     ap.stopWhenCargoEmpty = savedLoop.stopWhenCargoEmpty;
-                    ap.loadCargoAtStops = savedLoop.loadCargoAtStops;
-                    ap.unloadCargoAtStops = savedLoop.unloadCargoAtStops;
+                    ap.RestoreCargoModes(savedLoop.cargoStopModeVersion, savedLoop.homeCargoMode,
+                        savedLoop.farCargoMode, savedLoop.loadCargoAtStops, savedLoop.unloadCargoAtStops);
                     ap.RestorePaused(savedLoop.runsCompleted);
                 }
             }
@@ -6093,6 +6097,10 @@ namespace VoxelEngine.Persistence
             public float haltOnWorstBlockHurt01 = 0.25f;
             public bool stopWhenCargoFull = true;
             public bool stopWhenCargoEmpty = false;
+            // Additive 18.37.0: one direction per loop end. Version zero is the two vehicle-wide flags.
+            public int cargoStopModeVersion;
+            public int homeCargoMode;
+            public int farCargoMode;
             public bool loadCargoAtStops;
             public bool unloadCargoAtStops;
         }

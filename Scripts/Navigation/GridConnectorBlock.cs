@@ -449,9 +449,11 @@ namespace VoxelEngine.Navigation
 
         int ServiceItems(GridEntity ship)
         {
-            if (itemSlotsPerSecond <= 0) return 0;
-            if (!ship.TryGetComponent<GridRouteAutopilot>(out var ap)
-                || (!ap.loadCargoAtStops && !ap.unloadCargoAtStops)) return 0;
+            if (itemSlotsPerSecond <= 0 || !ship.TryGetComponent<GridRouteAutopilot>(out var ap)) return 0;
+            CargoStopMode mode = ap.CargoModeAt(WaymarkLabel, transform.position);
+            bool unload = mode == CargoStopMode.Unload;
+            bool load = mode == CargoStopMode.Load;
+            if (!unload && !load) return 0;
 
             bool docked = false;
             foreach (var block in ship.AllBlocks)
@@ -459,26 +461,26 @@ namespace VoxelEngine.Navigation
             ap.ReportCargoDocked(docked);
             if (!docked)
             {
-                ap.ReportCargoOperations(!ap.unloadCargoAtStops, !ap.loadCargoAtStops);
+                ap.ReportCargoOperations(!unload, !load);
                 return 0;
             }
 
             var network = LogisticsNetwork.Instance;
             if (network == null)
             {
-                ap.ReportCargoOperations(!ap.unloadCargoAtStops, !ap.loadCargoAtStops);
+                ap.ReportCargoOperations(!unload, !load);
                 return 0;
             }
             int budget = Mathf.Max(1, Mathf.CeilToInt(itemSlotsPerSecond * TICK_SECONDS));
             int moved = 0;
-            bool unloadComplete = !ap.unloadCargoAtStops || ap.CargoUnloadComplete;
-            bool loadComplete = !ap.loadCargoAtStops || ap.CargoLoadComplete;
-            if (ap.unloadCargoAtStops && !unloadComplete)
+            bool unloadComplete = !unload || ap.CargoUnloadComplete;
+            bool loadComplete = !load || ap.CargoLoadComplete;
+            if (unload && !unloadComplete)
             {
                 moved = network.TransferCargoAt(ship, transform.position, false, budget, out bool more);
                 unloadComplete = !more;
             }
-            else if (ap.loadCargoAtStops && !loadComplete)
+            else if (load && !loadComplete)
             {
                 moved = network.TransferCargoAt(ship, transform.position, true, budget, out bool more);
                 loadComplete = !more;

@@ -1,8 +1,8 @@
 # 🏭 IndustrialCrusaders — Factory-Forward Development Roadmap
 
 **Branch:** `Dev`  
-**Current Version:** `18.36.0`
-**Roadmap Version:** `18.36.0`
+**Current Version:** `18.37.0`
+**Roadmap Version:** `18.37.0`
 **Date:** 28-11-2026
 **Status:** Working dev version.
 **Release Notes:** [`Changelog.md`](Changelog.md)
@@ -30,6 +30,11 @@
 
 ## 0. Recently Done
 
+### 18.37.0 - Per-Stop Vehicle Cargo Directions
+- Home and far route ends each select OFF, LOAD or UNLOAD
+- Grid Connectors and Drone Ports apply only the direction assigned to their stop
+- Additive loop persistence migrates legacy dual toggles to home-load/far-unload
+
 ### 18.36.0 - Stationary Process Machines on the Tick Manager
 - Oil Refinery, Distillation Plant and static Biofarm tick via SimulationTickManager/IMachine
 - Per-frame Update processing removed; recipe timing and offline catch-up are unchanged
@@ -42,18 +47,13 @@
 
 ### 18.35.0 - Drone Port Vehicle Cargo Handoff
 - Docked grid vehicles exchange cargo with nearby Provider chests through the existing logistics path
-- Vehicle autopilot cargo settings govern metered unloading and loading on the DroneNetwork tick
+- Per-stop vehicle cargo intent governs metered handoff on the DroneNetwork tick
 - Port and docking connector inspection report handoff state
 
 ### 18.34.0 - Heavy Lift Drone Port Mode
 - Source ports can double effective payload capacity with a saved carrier mode
 - Heavy Lift trades 20% speed for 50% more flight energy
 - Port UI and aimed inspection show mode and effective item capacity
-
-### 18.33.0 - Drone Port Battery Charging
-- Docked ports recharge a 4 Wh drone reserve at the existing network cadence
-- Dispatch reserves priced flight energy; a launched drone finishes through grid outages
-- Battery charge persists and is visible in the port panel and aimed inspection HUD
 
 ### Locked Decisions
 - **Networking stack:** Fish-Net (free, MIT, actively maintained, better performance headroom than Mirror, cleaner API than NGO for this scale).
@@ -853,9 +853,9 @@ spends the thing the route book was built to hold.
    - The autopilot holds its planned speed profile, brakes against live thrust and mass, stops at waymarks,
      yields to manual thrust, probes ahead with a throttled non-alloc sphere cast, and aligns a fitted
      docking port during the final approach. These route-loop capabilities shipped in 18.20.0.
-   - Route-stop cargo load/unload is player-configured and uses registered ship cargo stores plus nearby
-     Provider/Buffer chests through `LogisticsNetwork`; transfers are bounded by the connector's existing
-     item rate and require a docked ship. Cargo options persist with the existing paused-loop save record.
+   - Route-stop cargo uses one player-configured OFF/LOAD/UNLOAD intent per loop end and registered ship
+     stores plus nearby Provider/Buffer chests through `LogisticsNetwork`; transfers stay bounded by the
+     serving Grid Connector or Drone Port rate and require a docked ship. *(18.37.0)*
    - Remaining autonomy exclusions are atmospheric flight and dynamic rerouting around strategic hazards.
      The current obstacle response is local deflection, not a route replanner.
    - Autonomy is granted by the recorder block: a grid flies a loop only if it can cost one. That keeps
@@ -867,7 +867,7 @@ spends the thing the route book was built to hold.
      registry key. A waymark's label lives on the block that answers to it (`blockName`, already
      persisted), and the live list is built by scanning sources — so a destroyed pad loses its waymark
      by ceasing to exist rather than leaving a record nobody cleans up. Additive keys that did ship:
-     `SavedGrid.loops` (ends, mode, targets, armed stops, plus the 18.20.0 load/unload-at-stop toggles)
+     `SavedGrid.loops` (ends, mode, targets, armed stops, plus 18.37.0 per-end cargo intent)
      and `SavedWaypoint.waymarkName`. A loop that was flying resumes **paused** at the same leg, never
      teleported and never restarted mid-leg.
    - Right-clicking a connector opens it as a waymark: name, per-service flow, targets, which ships are
@@ -936,8 +936,7 @@ spends the thing the route book was built to hold.
 3. **Grid Autopilot** *(initial waymark loop shipped 9.35.0-dev; terrain avoidance, final-port alignment,
    and bounded docked cargo load/unload completed in 18.20.0. Atmospheric flight and strategic hazard
    rerouting remain open.)*
-   - Open (18.35.1): per-stop cargo direction - load and unload are vehicle-wide toggles, so a stop
-     with both armed (connector or Drone Port) reloads the goods it just unloaded.
+   - ~~Per-stop cargo direction for Grid Connector and Drone Port vehicle handoff.~~ *(18.37.0 - each loop end has one OFF/LOAD/UNLOAD intent.)*
    - Enabling Autopilot lets a grid follow a validated route, manage cruise thrust, reserve braking power, avoid terrain, and perform configured docking approaches.
    - Autopilot pauses and alerts the player if mass, damage, power, fuel, territory, weather, or route obstruction makes the plan unsafe.
    - Cargo schedules can trigger loading, unloading, charging, refueling, and return journeys.

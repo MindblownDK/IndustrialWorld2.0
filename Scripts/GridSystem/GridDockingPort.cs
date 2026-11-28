@@ -103,18 +103,19 @@ namespace VoxelEngine.GridSystem
         }
 
         internal void BeginDronePortService(VoxelEngine.Navigation.GridRouteAutopilot autopilot,
-            VoxelEngine.Transport.DronePort port)
+            VoxelEngine.Transport.DronePort port, VoxelEngine.Navigation.CargoStopMode mode)
         {
+            bool load = mode == VoxelEngine.Navigation.CargoStopMode.Load;
+            bool unload = mode == VoxelEngine.Navigation.CargoStopMode.Unload;
             bool changed = _serviceAutopilot != autopilot || _serviceDronePort != port
-                || _serviceLoadEnabled != autopilot.loadCargoAtStops
-                || _serviceUnloadEnabled != autopilot.unloadCargoAtStops;
+                || _serviceLoadEnabled != load || _serviceUnloadEnabled != unload;
             if (!changed) return;
             _serviceAutopilot = autopilot;
             _serviceDronePort = port;
-            _serviceLoadEnabled = autopilot.loadCargoAtStops;
-            _serviceUnloadEnabled = autopilot.unloadCargoAtStops;
-            _vehicleUnloadComplete = !autopilot.unloadCargoAtStops;
-            _vehicleLoadComplete = !autopilot.loadCargoAtStops;
+            _serviceLoadEnabled = load;
+            _serviceUnloadEnabled = unload;
+            _vehicleUnloadComplete = !unload;
+            _vehicleLoadComplete = !load;
         }
 
         internal bool VehicleUnloadComplete => _vehicleUnloadComplete;

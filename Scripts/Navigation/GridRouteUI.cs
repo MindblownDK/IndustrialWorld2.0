@@ -384,17 +384,18 @@ namespace VoxelEngine.Navigation
             p.Add(condRow);
 
             var cargoRow = Row();
-            cargoRow.Add(VoxelEngine.UI.UITheme.SmallButton(ap.unloadCargoAtStops ? "UNLOAD AT STOPS: ON" : "UNLOAD AT STOPS: OFF", () =>
+            cargoRow.Add(VoxelEngine.UI.UITheme.SmallButton("HOME: " + GridRouteAutopilot.CargoModeLabel(ap.homeCargoMode), () =>
             {
-                ap.unloadCargoAtStops = !ap.unloadCargoAtStops;
+                ap.CycleCargoMode(true);
                 VoxelEngine.UI.GameUIController.Instance?.RefreshCurrentPanel();
-            }, ap.unloadCargoAtStops ? VoxelEngine.UI.UITheme.AccentGreen : VoxelEngine.UI.UITheme.BgSlot));
-            cargoRow.Add(VoxelEngine.UI.UITheme.SmallButton(ap.loadCargoAtStops ? "LOAD AT STOPS: ON" : "LOAD AT STOPS: OFF", () =>
+            }, CargoModeInk(ap.homeCargoMode)));
+            cargoRow.Add(VoxelEngine.UI.UITheme.SmallButton("FAR END: " + GridRouteAutopilot.CargoModeLabel(ap.farCargoMode), () =>
             {
-                ap.loadCargoAtStops = !ap.loadCargoAtStops;
+                ap.CycleCargoMode(false);
                 VoxelEngine.UI.GameUIController.Instance?.RefreshCurrentPanel();
-            }, ap.loadCargoAtStops ? VoxelEngine.UI.UITheme.AccentGreen : VoxelEngine.UI.UITheme.BgSlot));
+            }, CargoModeInk(ap.farCargoMode)));
             p.Add(cargoRow);
+            p.Add(VoxelEngine.UI.UITheme.Muted("Each stop has one cargo direction: OFF, LOAD or UNLOAD. A stop never reloads what it just unloaded."));
 
             var ctrlRow = Row();
             ctrlRow.Add(VoxelEngine.UI.UITheme.SmallButton(ap.IsArmed ? "DISARM" : "ARM LOOP", () =>
@@ -448,6 +449,13 @@ namespace VoxelEngine.Navigation
             AutoRunMode.OneWayThenPark => "one way, then park",
             AutoRunMode.FixedRunCount  => "fixed count · " + ap.RunsCompleted + "/" + Mathf.Max(1, ap.fixedRuns),
             _                          => "round trip, forever",
+        };
+
+        static Color CargoModeInk(CargoStopMode mode) => mode switch
+        {
+            CargoStopMode.Load => VoxelEngine.UI.UITheme.AccentCyan,
+            CargoStopMode.Unload => VoxelEngine.UI.UITheme.AccentAmber,
+            _ => VoxelEngine.UI.UITheme.BgSlot,
         };
 
         // ── Capture ──────────────────────────────────────────────────────────
