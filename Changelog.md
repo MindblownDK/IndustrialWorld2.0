@@ -1,9 +1,30 @@
 # IndustrialCrusaders — Changelog
 
 **Branch:** `Dev`  
-**Current Version:** `18.26.0`
+**Current Version:** `18.27.0`
 
 All release notes are maintained here so `Roadmap.md` remains focused on planned work and execution status.
+
+### [18.27.0] Restore Previous World Save
+
+**Type:** MINOR - players can inspect and manually restore the last known-good atomic world backup from the Saves panel. The current save is retained as a rollback copy; autosave slots remain unchanged.
+
+**GitHub title:** `[18.27.0] Restore the previous world save from the menu`
+
+#### Added
+
+- **The expanded Saves panel now lists the previous atomic backup** with its timestamp and size, alongside the existing autosave slots.
+- **Restore requires explicit confirmation and validates the backup** using the world's existing save reader before replacing the current file.
+- **The replaced current save is kept as `world_state.before_previous_restore.json`** so the operation remains reversible.
+
+#### Validation
+
+- `git diff --check`, C# delimiter checks, and targeted backup-path/validation/rollback/UI checks passed.
+- Unity compilation and runtime/playtest validation were not available; no build or in-game success is claimed.
+
+#### Manual Unity steps
+
+- None. The existing Saves menu and world save files are used; no setup-wizard, scene, prefab, or `.meta` changes.
 
 ### [18.26.0] Offline Grid Biofarm Production
 

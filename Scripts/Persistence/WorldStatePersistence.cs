@@ -5204,6 +5204,9 @@ namespace VoxelEngine.Persistence
         /// throwing. Treats an empty or structurally-null result as failure, because
         /// JsonUtility returns a non-null object for some malformed input.
         /// </summary>
+        public static bool IsValidWorldSave(string path, out string error)
+            => TryReadSave(path, out error) != null;
+
         private static SaveData TryReadSave(string path, out string error)
         {
             error = null;

@@ -1,8 +1,8 @@
 # 🏭 IndustrialCrusaders — Factory-Forward Development Roadmap
 
 **Branch:** `Dev`  
-**Current Version:** `18.26.0`
-**Roadmap Version:** `18.26.0`
+**Current Version:** `18.27.0`
+**Roadmap Version:** `18.27.0`
 **Date:** 28-11-2026
 **Status:** Working dev version.
 **Release Notes:** [`Changelog.md`](Changelog.md)
@@ -30,6 +30,11 @@
 
 ## 0. Recently Done
 
+### 18.27.0 - Restore Previous World Save
+- The Saves panel exposes the last atomic `.previous` world snapshot and its timestamp/size beside autosave slots
+- Restore confirmation precedes a save-reader validation and atomic replacement; the replaced file is retained as a rollback copy
+- Existing autosave slots, automatic corrupt-save recovery, and save schema remain unchanged
+
 ### 18.26.0 - Offline Grid Biofarm Production
 - GridBiofarms settle capped O₂ output from saved biomass, internal water, and buffer capacity on wake
 - Grid-block persistence carries biomass input and cosmic service clock; replicated state applies without catch-up
@@ -49,11 +54,6 @@
 - Receiving pads route held cargo into a nearby LOAD station or drone-network Provider/Buffer chest; transfer is bounded to 20 items per one-second pad tick
 - Handoff mode persists with pad state; unavailable or full destinations leave cargo in the pad and inspection reports the handoff status
 - No new manager, scene wiring, or setup step
-
-### 18.22.0 - Mixed-Item Cargo Manifests
-- Cargo pads launch a configured total load across multiple item types; partial destination capacity leaves only the undelivered stacks in transit
-- Per-item flight manifests save by item ID, while legacy single-item cargo saves still restore
-- Pad inspection and the flight board report held/inbound cargo and mixed-manifest size
 
 ### Locked Decisions
 - **Networking stack:** Fish-Net (free, MIT, actively maintained, better performance headroom than Mirror, cleaner API than NGO for this scale).
@@ -2107,7 +2107,7 @@ Statuses are evidence-based and move forward only after code/content review and 
    - Schema v2 adds `SaveData.schemaVersion` plus a migration hook; legacy saves read as v1 and migrate in place.
    - **Safety rule:** a failed load must never be written back. Autosave previously overwrote unreadable-but-recoverable worlds with an empty one.
    - **Recovery rule:** the `.previous` sidecar the atomic save already maintains is now actually read on a failed primary load.
-   - Open: a player-facing "restore from backup" option in the menu, rather than recovery only happening automatically.
+   - ~~Open: a player-facing restore of the previous atomic snapshot from the menu.~~ *(18.27.0: validate and confirm before replacing the current save; retain it as rollback.)*
 
 ---
 

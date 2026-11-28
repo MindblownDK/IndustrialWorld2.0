@@ -516,10 +516,27 @@ namespace VoxelEngine.Menu
             return card;
         }
 
-        private void ShowDeleteWorldConfirmation(string worldName)
+        private void ShowDeleteWorldConfirmation(string worldName) => ShowWorldConfirmation(
+            "DELETE WORLD?", $"Permanently delete '{worldName}' and its saved data?", "ACCEPT", T.AccentRed, () =>
+            {
+                _session.DeleteWorld(worldName);
+                _menuStatus = $"Deleted world '{worldName}'.";
+                if (_expandedAutosaveWorld == worldName) _expandedAutosaveWorld = string.Empty;
+                BuildUI();
+            });
+
+        private void ShowRestorePreviousConfirmation(string worldName) => ShowWorldConfirmation(
+            "RESTORE PREVIOUS SAVE?", $"Replace '{worldName}' with its previous save? The current save will be kept as a safety copy.", "RESTORE", T.AccentCyan, () =>
+            {
+                bool ok = _session.RestorePreviousSave(worldName, out var message);
+                _menuStatus = ok ? message : "Error: " + message;
+                BuildUI();
+            });
+
+        private void ShowWorldConfirmation(string heading, string messageText, string acceptText, Color accent, Action accept)
         {
             if (_root == null) return;
-            var overlay = new VisualElement { name = "DeleteWorldConfirmOverlay" };
+            var overlay = new VisualElement { name = "WorldActionConfirmOverlay" };
             overlay.style.position = Position.Absolute;
             overlay.style.left = 0; overlay.style.top = 0; overlay.style.right = 0; overlay.style.bottom = 0;
             overlay.style.alignItems = Align.Center;
@@ -535,13 +552,13 @@ namespace VoxelEngine.Menu
 
             var card = MakePanel(480, 0);
             card.pickingMode = PickingMode.Position;
-            var title = new Label("DELETE WORLD?");
-            title.style.color = new StyleColor(T.AccentRed);
+            var title = new Label(heading);
+            title.style.color = new StyleColor(accent);
             title.style.fontSize = 18;
             title.style.unityFontStyleAndWeight = FontStyle.Bold;
             card.Add(title);
             card.Add(T.AccentDivider());
-            var message = new Label($"Permanently delete '{worldName}' and its saved data?");
+            var message = new Label(messageText);
             message.style.color = new StyleColor(T.TextSecondary);
             message.style.whiteSpace = WhiteSpace.Normal;
             message.style.marginTop = 8;
@@ -554,16 +571,12 @@ namespace VoxelEngine.Menu
             var cancel = T.ActionButton("CANCEL", () => overlay.RemoveFromHierarchy(), T.BgSlot);
             cancel.style.marginRight = 8;
             actions.Add(cancel);
-            actions.Add(T.ActionButton("ACCEPT", () =>
+            actions.Add(T.ActionButton(acceptText, () =>
             {
                 overlay.RemoveFromHierarchy();
-                _session.DeleteWorld(worldName);
-                _menuStatus = $"Deleted world '{worldName}'.";
-                if (_expandedAutosaveWorld == worldName) _expandedAutosaveWorld = string.Empty;
-                BuildUI();
-            }, T.AccentRed));
+                accept?.Invoke();
+            }, accent));
             card.Add(actions);
-
             overlay.Add(card);
             _root.Add(overlay);
             overlay.BringToFront();
@@ -584,13 +597,13 @@ namespace VoxelEngine.Menu
             var header = new VisualElement();
             header.style.flexDirection = FlexDirection.Row;
             header.style.alignItems = Align.Center;
-            var title = T.Muted("AUTOSAVE SLOTS");
+            var title = T.Muted("WORLD BACKUPS");
             title.style.unityFontStyleAndWeight = FontStyle.Bold;
             title.style.flexGrow = 1;
             header.Add(title);
             if (expanded)
             {
-                var hint = T.Muted("Restore copies the slot to the current save and backs up the previous current save.");
+                var hint = T.Muted("Restore replaces the current save and keeps it as a safety copy.");
                 hint.style.unityTextAlign = TextAnchor.MiddleRight;
                 header.Add(hint);
             }
@@ -603,6 +616,7 @@ namespace VoxelEngine.Menu
 
             foreach (var slot in _session.GetAutosaveSlots(worldName))
                 slots.Add(BuildAutosaveSlotCard(slot));
+            slots.Add(BuildPreviousSaveCard(worldName));
             box.Add(slots);
             return box;
         }
@@ -644,6 +658,39 @@ namespace VoxelEngine.Menu
                 BuildUI();
             }, slot.exists ? T.AccentCyan : T.BgSlot);
             restore.SetEnabled(slot.exists);
+            restore.style.minHeight = 26;
+            restore.style.fontSize = 9;
+            card.Add(restore);
+            return card;
+        }
+
+        private VisualElement BuildPreviousSaveCard(string worldName)
+        {
+            bool exists = _session.HasPreviousSave(worldName, out var lastWrite, out var sizeBytes);
+            var card = new VisualElement();
+            card.style.minWidth = 180;
+            card.style.flexGrow = 1;
+            card.style.marginRight = 6;
+            card.style.marginBottom = 6;
+            card.style.paddingTop = 8;
+            card.style.paddingBottom = 8;
+            card.style.paddingLeft = 8;
+            card.style.paddingRight = 8;
+            card.style.backgroundColor = new StyleColor(new Color(T.BgCard.r, T.BgCard.g, T.BgCard.b, 0.82f));
+            T.Radius(card, 6f);
+            T.Border(card, 1, exists ? T.AccentTeal : T.BorderDim);
+            var label = new Label("PREVIOUS SAVE");
+            label.style.color = new StyleColor(exists ? T.TextPrimary : T.TextSecondary);
+            label.style.fontSize = 10;
+            label.style.unityFontStyleAndWeight = FontStyle.Bold;
+            card.Add(label);
+            var meta = T.Muted(exists ? $"{lastWrite:dd-MM HH:mm} · {FormatBytes(sizeBytes)}" : "No previous save available");
+            meta.style.marginTop = 2;
+            meta.style.marginBottom = 6;
+            card.Add(meta);
+            var restore = BuildIconSmallButton(LucideIcons.Save, exists ? "RESTORE" : "EMPTY",
+                () => { if (exists) ShowRestorePreviousConfirmation(worldName); }, exists ? T.AccentCyan : T.BgSlot);
+            restore.SetEnabled(exists);
             restore.style.minHeight = 26;
             restore.style.fontSize = 9;
             card.Add(restore);

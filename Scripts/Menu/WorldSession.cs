@@ -990,6 +990,42 @@ namespace VoxelEngine.Menu
             }
         }
 
+        public bool HasPreviousSave(string name, out DateTime lastWrite, out long sizeBytes)
+        {
+            string path = WorldStatePathFor(name) + ".previous";
+            if (!File.Exists(path)) { lastWrite = default; sizeBytes = 0; return false; }
+            var info = new FileInfo(path);
+            lastWrite = info.LastWriteTime;
+            sizeBytes = info.Length;
+            return true;
+        }
+
+        public bool RestorePreviousSave(string name, out string message)
+        {
+            message = string.Empty;
+            string source = WorldStatePathFor(name) + ".previous";
+            if (!File.Exists(source)) { message = "Previous save is missing."; return false; }
+            if (!VoxelEngine.Persistence.WorldStatePersistence.IsValidWorldSave(source, out string error))
+            { message = "Previous save is unreadable: " + error; return false; }
+
+            string destination = WorldStatePathFor(name);
+            string rollback = Path.Combine(WorldFolderPath(name), "world_state.before_previous_restore.json");
+            try
+            {
+                AtomicCopyFile(source, destination, rollback);
+                message = File.Exists(rollback)
+                    ? "Previous save restored. The replaced save was kept as a safety copy."
+                    : "Previous save restored.";
+                return true;
+            }
+            catch (Exception ex)
+            {
+                message = ex.Message;
+                Debug.LogWarning("[WorldSession] RestorePreviousSave: " + ex.Message);
+                return false;
+            }
+        }
+
         public List<AutosaveSlotSummary> GetAutosaveSlots(string name)
         {
             var result = new List<AutosaveSlotSummary>(AutosaveSlotCount);

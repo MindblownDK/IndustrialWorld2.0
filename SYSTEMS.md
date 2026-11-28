@@ -1,6 +1,6 @@
 # IndustrialCrusaders — Active Systems Map
 
-**Branch:** `Dev` · **Audit version:** `18.26.0` · **Scope audited:** GridBiofarm offline oxygen catch-up, grid-block persistence, and aimed inspection.
+**Branch:** `Dev` · **Audit version:** `18.27.0` · **Scope audited:** player-facing recovery of the previous atomic world save.
 
 This file is the one-page answer to "what owns what". Keep it current: one row per system, the script that owns the state, and what it must not start doing. If a system is not in this table, it is either editor-only or it has been deleted — there is no third case.
 
@@ -38,7 +38,7 @@ This file is the one-page answer to "what owns what". Keep it current: one row p
 | **Navigation / orbital map** | `Navigation/GridRoutePlanner`, `GridRouteRecorder`, `GridRoute`, `GridWaymark`, `GridRouteAutopilot`, `GridRouteUI`, `GridConnectorBlock`, `NavFlightAutopilot`, `RoadRoutePlanner`, `RoadWheelAutopilot`, `UI/OrbitalMapScreen`, `UI/WorldInspectionHud` | priced routes, route recording, named-loop map overlays (max 16, 0.25 s refresh), and crosshair waymark/autopilot status | raycast per frame per agent; scan the scene per map frame; move ship storage/logistics ownership into navigation |
 | **UI shell** | `UI/GameUIController` (mount owner), `UI/UIState` (the per-frame world-input ownership snapshot), `UI/UITheme`, `UI/RadialWheelController` + `RadialWheelBase` | which panel is up, **who owns the mouse** and shared radial-wheel prompt state | let two layers own the same key; rebuild an unchanged radial prompt |
 | **Audio preferences** | `Settings/GameSettings`, `FX/AudioManager`, `UI/SettingsUI` | persisted mute/volume and startup application to mixer/listener; Audio tab control state | wait for a settings interaction before applying saved audio |
-| **World save management** | `Menu/MainMenuController`, `Menu/WorldSession` | saved-world listing and explicit delete confirmation | delete a world directly from its row without confirmation |
+| **World save management** | `Menu/MainMenuController`, `Menu/WorldSession`, `Persistence/WorldStatePersistence` | saved-world listing, autosave slots, confirmed restore of a validated `.previous` snapshot with rollback copy | replace a current save without confirmation or validating its player record; delete a world directly from its row without confirmation |
 | **HUD layers** | `UI/InteractionHud`, `UI/WorldInspectionHud`, `BuildCostHud`, `VitalsHud`, `PingMarkerHud`, `TeamLocatorHud`, `CockpitAlertHud`, … | contextual prompts, cached crosshair inspection, waymark/route/cargo-pad status, and markers | allocate a ray-hit array on each probe; rebuild a string when nothing changed |
 | **Persistence** | `Persistence/WorldStatePersistence` (7,027 lines — the single save authority) | world, player, grid and machine saves | be a second place that resolves item ids |
 | **Editor / authoring** | `Editor/Core/VoxelEngineSetupWindow` (17,585 lines), `Editor/**` | every prefab, item, recipe and research node | run at runtime; `#if UNITY_EDITOR` only |
