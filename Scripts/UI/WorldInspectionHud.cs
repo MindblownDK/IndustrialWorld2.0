@@ -11,6 +11,7 @@ using VoxelEngine.Items;
 using VoxelEngine.Materials;
 using VoxelEngine.Power;
 using VoxelEngine.Simulation;
+using VoxelEngine.Transport;
 using T = VoxelEngine.UI.UITheme;
 
 namespace VoxelEngine.UI
@@ -438,6 +439,20 @@ namespace VoxelEngine.UI
         {
             info = default;
             if (hit.collider == null) return false;
+
+            var dronePort = CachedComponent<DronePort>(hit.collider);
+            if (dronePort != null)
+            {
+                info.title = string.IsNullOrWhiteSpace(dronePort.portName) ? "DRONE PORT" : dronePort.portName.ToUpperInvariant();
+                info.detail = "LONG-DISTANCE FREIGHT";
+                info.status = dronePort.IsBlocked
+                    ? $"CARGO HELD · {dronePort.CargoTypeCount} TYPES / {dronePort.CargoCount} ITEMS"
+                    : dronePort.IsInFlight && dronePort.CargoTypeCount > 0
+                        ? $"IN TRANSIT · {dronePort.CargoTypeCount} TYPES / {dronePort.CargoCount} ITEMS"
+                        : dronePort.IsInFlight ? "RETURNING EMPTY"
+                        : dronePort.IsPowered ? $"READY · {dronePort.EffectivePayload} ITEMS / TRIP" : "UNPOWERED";
+                return true;
+            }
 
             var solar = CachedComponent<GridSolarPanel>(hit.collider);
             if (solar != null)

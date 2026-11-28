@@ -6982,28 +6982,29 @@ namespace VoxelEngine.Persistence
             foreach (var port in ports)
             {
                 if (port == null) continue;
-                save.dronePorts.Add(new SavedDronePort
+                var saved = new SavedDronePort
                 {
-                    pos             = port.NetworkPosition,
-                    portName        = port.portName,
-                    showDrone       = port.showDrone,
-                    linkRange       = port.linkRange,
-                    payloadPerTrip  = port.payloadPerTrip,
-                    droneSpeed      = port.droneSpeed,
-                    speedLevel      = port.speedLevel,
-                    capacityLevel   = port.capacityLevel,
-                    tripsCompleted  = port.TripsCompleted,
-                    itemsDelivered  = port.ItemsDelivered,
-                    // Flight manifest.
-                    cargoItemId     = port.CargoItem != null ? port.CargoItem.itemId : "",
-                    cargoCount      = port.CargoCount,
+                    pos = port.NetworkPosition,
+                    portName = port.portName,
+                    showDrone = port.showDrone,
+                    linkRange = port.linkRange,
+                    payloadPerTrip = port.payloadPerTrip,
+                    droneSpeed = port.droneSpeed,
+                    speedLevel = port.speedLevel,
+                    capacityLevel = port.capacityLevel,
+                    tripsCompleted = port.TripsCompleted,
+                    itemsDelivered = port.ItemsDelivered,
+                    cargoItemId = port.CargoItem != null ? port.CargoItem.itemId : "",
+                    cargoCount = port.CargoCount,
                     flightRemaining = port.FlightRemaining,
-                    flightTotal     = port.FlightTotal,
-                    partnerPos      = port.CurrentPartner != null
-                                        ? port.CurrentPartner.NetworkPosition
-                                        : Vector3.zero,
-                    hasPartner      = port.CurrentPartner != null
-                });
+                    flightTotal = port.FlightTotal,
+                    partnerPos = port.CurrentPartner != null ? port.CurrentPartner.NetworkPosition : Vector3.zero,
+                    hasPartner = port.CurrentPartner != null,
+                    cargoManifest = new List<SavedDroneCargo>()
+                };
+                foreach (var cargo in port.CargoManifest)
+                    saved.cargoManifest.Add(new SavedDroneCargo { itemId = cargo.item.itemId, count = cargo.count });
+                save.dronePorts.Add(saved);
             }
         }
 
@@ -7037,8 +7038,23 @@ namespace VoxelEngine.Persistence
             // before a manifest can be re-bound to its destination.
             foreach (var sp in save.dronePorts)
             {
-                if (sp.cargoCount <= 0 || string.IsNullOrEmpty(sp.cargoItemId)) continue;
-                if (!_itemById.TryGetValue(sp.cargoItemId, out var cargo) || cargo == null) continue;
+                var manifest = new List<ItemStack>();
+                bool valid = true;
+                if (sp.cargoManifest != null && sp.cargoManifest.Count > 0)
+                {
+                    foreach (var entry in sp.cargoManifest)
+                    {
+                        if (entry == null || entry.count <= 0 || string.IsNullOrEmpty(entry.itemId)
+                            || !_itemById.TryGetValue(entry.itemId, out var item) || item == null)
+                        { valid = false; break; }
+                        manifest.Add(new ItemStack(item, entry.count));
+                    }
+                }
+                else if (sp.cargoCount > 0 && !string.IsNullOrEmpty(sp.cargoItemId)
+                    && _itemById.TryGetValue(sp.cargoItemId, out var legacyItem) && legacyItem != null)
+                    manifest.Add(new ItemStack(legacyItem, sp.cargoCount));
+                else continue;
+                if (!valid || manifest.Count == 0) continue;
 
                 VoxelEngine.Transport.DronePort owner = null, partner = null;
                 float bestOwner = 2f, bestPartner = 2f;
@@ -7053,8 +7069,7 @@ namespace VoxelEngine.Persistence
                         if (pd < bestPartner) { bestPartner = pd; partner = port; }
                     }
                 }
-                if (owner == null) continue;
-                owner.RestoreFlight(partner, cargo, sp.cargoCount, sp.flightRemaining, sp.flightTotal);
+                if (owner != null) owner.RestoreFlight(partner, manifest, sp.flightRemaining, sp.flightTotal);
             }
         }
 
@@ -7076,6 +7091,13 @@ namespace VoxelEngine.Persistence
             public float flightTotal;
             public Vector3 partnerPos;
             public bool hasPartner;
+            public List<SavedDroneCargo> cargoManifest = new();
+        }
+
+        [Serializable] private class SavedDroneCargo
+        {
+            public string itemId = "";
+            public int count;
         }
 
         [Serializable] private class SavedRefuelPad

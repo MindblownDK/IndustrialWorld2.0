@@ -38,6 +38,9 @@ namespace VoxelEngine.Transport
         private readonly List<Chest> _localRequesters = new();
         private readonly List<Chest> _remoteProviders = new();
         private readonly List<Chest> _remoteRequesters = new();
+        private readonly List<ItemStack> _launchManifest = new();
+        private readonly List<ItemStack> _retryManifest = new();
+        private readonly List<ItemDefinition> _seenManifestItems = new();
 
         /// <summary>Flights launched by the last pass. Read by the port UI.</summary>
         public int LastPassDispatched { get; private set; }
@@ -116,45 +119,38 @@ namespace VoxelEngine.Transport
                 if (port == null || !port.TickFlight(dt)) continue;
 
                 var destination = port.CurrentPartner;
-                var item  = port.CargoItem;
-                int count = port.CargoCount;
-
-                if (destination == null || item == null || count <= 0)
+                if (destination == null || port.CargoManifest.Count == 0)
                 {
                     port.BeginReturnLeg(0);
                     continue;
                 }
 
-                int delivered = Deliver(destination, item, count);
-
-                // Undeliverable remainder goes into any storage at the destination rather
-                // than evaporating.
-                int leftover = count - delivered;
-                if (leftover > 0) delivered += StoreLeftover(destination, item, leftover);
-
-                // Still stuck? Fly it home. The cargo was removed from the source chests at
-                // takeoff, so dropping it here would destroy real items — the one outcome a
-                // logistics system must never produce. Anything that cannot be placed at
-                // EITHER end stays on the manifest and is retried next landing.
-                leftover = count - delivered;
-                if (leftover > 0)
+                int delivered = 0;
+                _retryManifest.Clear();
+                foreach (var cargo in port.CargoManifest)
                 {
-                    port.CollectLocalChests(_remoteProviders, _remoteRequesters);
-                    int returned = StoreAcross(_remoteProviders, item, leftover);
-                    if (returned < leftover) returned += StoreAcross(_remoteRequesters, item, leftover - returned);
+                    int count = cargo.count;
+                    int placed = Deliver(destination, cargo.item, count);
+                    int leftover = count - placed;
+                    if (leftover > 0) placed += StoreLeftover(destination, cargo.item, leftover);
+                    delivered += placed;
+                    leftover = count - placed;
+                    if (leftover <= 0) continue;
 
-                    if (returned < leftover)
-                    {
-                        Debug.LogWarning("[DroneNetwork] " + port.portName + " could not unload " +
-                                         (leftover - returned) + " x " + item.displayName +
-                                         " at either end; the drone holds it until space appears.");
-                        port.HoldCargo(leftover - returned);
-                        continue;
-                    }
+                    port.CollectLocalChests(_remoteProviders, _remoteRequesters);
+                    int returned = StoreAcross(_remoteProviders, cargo.item, leftover);
+                    if (returned < leftover) returned += StoreAcross(_remoteRequesters, cargo.item, leftover - returned);
+                    if (returned < leftover) _retryManifest.Add(new ItemStack(cargo.item, leftover - returned));
                 }
 
-                // Hand over at touchdown and let the drone fly the return leg empty, so the
-                // items appear exactly when the visual drone releases them.
+                if (_retryManifest.Count > 0)
+                {
+                    Debug.LogWarning("[DroneNetwork] " + port.portName +
+                                     " could not unload its full manifest at either end; cargo will retry.");
+                    port.HoldManifest(_retryManifest);
+                    continue;
+                }
+
                 port.BeginReturnLeg(delivered);
             }
         }
@@ -234,9 +230,8 @@ namespace VoxelEngine.Transport
         }
 
         /// <summary>
-        /// Find one item a destination's requesters still want that no local provider can
-        /// supply, then launch it from the nearest port that can. Returns true if a drone
-        /// left the ground.
+        /// Find unmet remote demand and load a capacity-bounded mixed-item manifest from
+        /// the nearest provider port. Returns true if a drone left the ground.
         /// </summary>
         private bool TryServeDemand(DronePort destination)
         {
@@ -256,7 +251,7 @@ namespace VoxelEngine.Transport
                     var logistics = LogisticsNetwork.Instance;
                     if (logistics != null && logistics.AvailableFor(chest, item) > 0) continue;
 
-                    if (TryLaunchFor(destination, item, shortfall)) return true;
+                    if (TryLaunchFor(destination, item)) return true;
                 }
             }
             return false;
@@ -267,7 +262,7 @@ namespace VoxelEngine.Transport
         /// <paramref name="item"/>. The cargo is removed from the source chests at takeoff, so
         /// it exists in exactly one place for the whole flight.
         /// </summary>
-        private bool TryLaunchFor(DronePort destination, ItemDefinition item, int wanted)
+        private bool TryLaunchFor(DronePort destination, ItemDefinition item)
         {
             DronePort best = null;
             float bestSqr = float.MaxValue;
@@ -298,19 +293,64 @@ namespace VoxelEngine.Transport
             // The destination port pays the power cost of receiving, so it must be powered too.
             if (!destination.IsPowered) return false;
 
-            int payload = Mathf.Min(wanted, best.EffectivePayload);
             best.CollectLocalChests(_remoteProviders, _remoteRequesters);
-            int loaded = TakeFrom(_remoteProviders, item, payload, out var sourceChest);
-            if (loaded <= 0) return false;
+            _launchManifest.Clear();
+            int remaining = best.EffectivePayload;
+            Chest firstSource = null;
+            var logistics = LogisticsNetwork.Instance;
+            _seenManifestItems.Clear();
+            foreach (var chest in _localRequesters)
+            {
+                if (chest == null) continue;
+                foreach (var request in chest.Requests)
+                {
+                    if (request == null || _seenManifestItems.Contains(request)) continue;
+                    _seenManifestItems.Add(request);
+                    int wanted = 0;
+                    foreach (var requester in _localRequesters)
+                    {
+                        if (requester == null || !RequestsItem(requester, request)) continue;
+                        int shortfall = requester.ShortfallOf(request);
+                        if (shortfall > 0 && (logistics == null || logistics.AvailableFor(requester, request) <= 0))
+                            wanted += shortfall;
+                    }
+                    AddManifestCargo(_remoteProviders, request, wanted, ref remaining, ref firstSource);
+                    if (remaining <= 0) break;
+                }
+                if (remaining <= 0) break;
+            }
+            if (_launchManifest.Count == 0) return false;
 
-            // Fly the route the CARGO actually takes. The ports are the relay that makes the
-            // trip legal, but the items leave a chest and arrive in a chest, so anchoring the
-            // drone to the ports made it visibly start and end in the wrong place.
-            Vector3 from = sourceChest != null ? sourceChest.transform.position : best.NetworkPosition;
-            Vector3 to   = PredictDeliveryPoint(destination, item);
-
-            best.Dispatch(destination, item, loaded, best.RoundTripSeconds(destination), from, to);
+            Vector3 from = firstSource != null ? firstSource.transform.position : best.NetworkPosition;
+            Vector3 to = PredictDeliveryPoint(destination, _launchManifest[0].item);
+            best.Dispatch(destination, _launchManifest, best.RoundTripSeconds(destination), from, to);
             return true;
+        }
+
+        private static bool RequestsItem(Chest chest, ItemDefinition item)
+        {
+            var requests = chest.Requests;
+            for (int i = 0; i < requests.Count; i++)
+                if (requests[i] == item) return true;
+            return false;
+        }
+
+        private void AddManifestCargo(List<Chest> providers, ItemDefinition item, int wanted,
+                                      ref int remaining, ref Chest firstSource)
+        {
+            if (remaining <= 0 || wanted <= 0) return;
+            int count = Mathf.Min(remaining, Mathf.Min(wanted, AvailableAcross(providers, item)));
+            if (count <= 0) return;
+            int loaded = TakeFrom(providers, item, count, out var source);
+            if (loaded <= 0) return;
+
+            ItemStack stack = null;
+            foreach (var cargo in _launchManifest)
+                if (cargo.item == item) { stack = cargo; break; }
+            if (stack == null) _launchManifest.Add(new ItemStack(item, loaded));
+            else stack.count += loaded;
+            remaining -= loaded;
+            if (firstSource == null) firstSource = source;
         }
 
         /// <summary>Total of an item across a set of chests, matched by identity.</summary>

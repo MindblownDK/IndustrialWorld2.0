@@ -113,17 +113,15 @@ namespace VoxelEngine.Transport
             // ── Current flight ──────────────────────────────────────────────
             if (port.IsBlocked)
             {
-                var blocked = T.Muted("Drone landed but could not unload " + port.CargoCount + " x " +
-                                      (port.CargoItem != null ? port.CargoItem.displayName : "cargo") +
-                                      ". Holding it and retrying — free some space at either end.");
+                var blocked = T.Muted("Drone is holding " + port.CargoTypeCount + " item types / " + port.CargoCount +
+                                      " items. It will retry when either end has room.");
                 blocked.style.whiteSpace = WhiteSpace.Normal;
                 blocked.style.color = new StyleColor(T.AccentAmber);
                 p.Add(blocked);
             }
             else if (port.IsInFlight)
             {
-                string cargo = port.CargoCount + " x " +
-                               (port.CargoItem != null ? port.CargoItem.displayName : "cargo");
+                string cargo = port.CargoTypeCount + " item types · " + port.CargoCount + " items";
                 string target = port.CurrentPartner != null ? port.CurrentPartner.portName : "destination";
 
                 p.Add(T.StatRow("", "In flight", cargo, T.AccentCyan));

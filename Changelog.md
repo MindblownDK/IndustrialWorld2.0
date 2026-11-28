@@ -1,9 +1,31 @@
 # IndustrialCrusaders — Changelog
 
 **Branch:** `Dev`  
-**Current Version:** `18.31.0`
+**Current Version:** `18.32.0`
 
 All release notes are maintained here so `Roadmap.md` remains focused on planned work and execution status.
+
+### [18.32.0] Mixed-Item Drone Port Loads
+
+**Type:** MINOR - powered Drone Ports fill one capacity-bounded manifest with multiple unmet item types, deliver and retry each stack independently, and persist in-flight manifests additively.
+
+**GitHub title:** `[18.32.0] Carry mixed-item manifests on drone flights`
+
+#### Added
+
+- A drone may load several item types requested at its destination, up to its existing effective item capacity; local wireless fulfilment still takes priority.
+- Destination requesters receive each stack first, with overflow stored locally or returned to the source; blocked stacks remain aboard and retry without losing cargo.
+- In-flight manifests save and restore as item IDs and counts; older single-item drone-flight saves remain readable.
+- The port panel and aimed inspection HUD report item-type and item totals for current cargo.
+
+#### Validation
+
+- `git diff --check`, C# lexical delimiter checks, and targeted manifest/capacity/persistence/HUD source assertions passed.
+- Unity compilation and runtime/playtest validation were not available; no build or in-game success is claimed.
+
+#### Manual Unity steps
+
+- None. Existing Drone Port prefabs, logistics chests, and additive world-save records are used; no setup-wizard, scene, prefab, or `.meta` changes.
 
 ### [18.31.0] Solar Panel Output Diagnostics
 

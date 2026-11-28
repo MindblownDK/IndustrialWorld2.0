@@ -172,23 +172,30 @@ namespace VoxelEngine.Transport
         public void RestoreFlight(DronePort partner, ItemDefinition item, int count,
                                   float remaining, float total)
         {
-            if (item == null || count <= 0) return;
+            var manifest = new List<ItemStack>(1);
+            if (item != null && count > 0) manifest.Add(new ItemStack(item, count));
+            RestoreFlight(partner, manifest, remaining, total);
+        }
 
-            CurrentPartner  = partner;
-            CargoItem       = item;
-            CargoCount      = count;
-            FlightTotal     = Mathf.Max(0.1f, total);
+        public void RestoreFlight(DronePort partner, IReadOnlyList<ItemStack> manifest,
+                                  float remaining, float total)
+        {
+            CargoManifest.Clear();
+            if (manifest != null)
+                for (int i = 0; i < manifest.Count; i++)
+                    if (manifest[i] != null && !manifest[i].IsEmpty)
+                        CargoManifest.Add(manifest[i].Clone());
+            if (CargoManifest.Count == 0) return;
+
+            CurrentPartner = partner;
+            FlightTotal = Mathf.Max(0.1f, total);
             FlightRemaining = Mathf.Clamp(remaining, 0.1f, FlightTotal);
-            // A save taken after touchdown must not deliver the same payload a second time.
-            CargoDelivered  = FlightRemaining <= FlightTotal * 0.5f;
+            CargoDelivered = FlightRemaining <= FlightTotal * 0.5f;
             SyncPowerDraw();
-
             CargoFrom = transform.position;
-            CargoTo   = partner != null ? partner.NetworkPosition : transform.position;
-
+            CargoTo = partner != null ? partner.NetworkPosition : transform.position;
             RetireDrone();
-            if (partner != null)
-                _drone = TransportDrone.Spawn(this, CargoFrom, CargoTo, item);
+            if (partner != null) _drone = TransportDrone.Spawn(this, CargoFrom, CargoTo, CargoItem);
         }
 
         private PowerConsumer _power;
@@ -196,10 +203,19 @@ namespace VoxelEngine.Transport
         // ── Flight state ────────────────────────────────────────────────────
         /// <summary>The port this drone is currently serving, or null when idle.</summary>
         public DronePort CurrentPartner { get; private set; }
-        /// <summary>What the drone is carrying this trip.</summary>
-        public ItemDefinition CargoItem { get; private set; }
-        /// <summary>How many units are aboard.</summary>
-        public int CargoCount { get; private set; }
+        /// <summary>Current multi-item load, owned by this flight.</summary>
+        public List<ItemStack> CargoManifest { get; } = new();
+        public ItemDefinition CargoItem => CargoManifest.Count > 0 ? CargoManifest[0].item : null;
+        public int CargoTypeCount => CargoManifest.Count;
+        public int CargoCount
+        {
+            get
+            {
+                int count = 0;
+                for (int i = 0; i < CargoManifest.Count; i++) count += CargoManifest[i].count;
+                return count;
+            }
+        }
         /// <summary>Seconds left before the drone lands and unloads.</summary>
         public float FlightRemaining { get; private set; }
         /// <summary>Total seconds this trip was priced at, so the UI can show progress.</summary>
@@ -311,27 +327,24 @@ namespace VoxelEngine.Transport
         /// chests by the network, so the cargo lives on the drone until it lands — it is never
         /// duplicated and never silently lost.
         /// </summary>
-        public void Dispatch(DronePort destination, ItemDefinition item, int count, float tripSeconds,
+        public void Dispatch(DronePort destination, IReadOnlyList<ItemStack> manifest, float tripSeconds,
                              Vector3? visualFrom = null, Vector3? visualTo = null)
         {
-            CurrentPartner   = destination;
-            CargoItem        = item;
-            CargoCount       = count;
-            FlightTotal      = Mathf.Max(0.1f, tripSeconds);
-            FlightRemaining  = FlightTotal;
-            CargoDelivered   = false;
+            CargoManifest.Clear();
+            for (int i = 0; i < manifest.Count; i++)
+                if (manifest[i] != null && !manifest[i].IsEmpty)
+                    CargoManifest.Add(manifest[i].Clone());
+            if (CargoManifest.Count == 0) return;
+
+            CurrentPartner = destination;
+            FlightTotal = Mathf.Max(0.1f, tripSeconds);
+            FlightRemaining = FlightTotal;
+            CargoDelivered = false;
             SyncPowerDraw();
-
-            // Cosmetic only, and allowed to fail: if the visual cannot be created the
-            // delivery is completely unaffected.
-            // The drone flies the CARGO's route (chest to chest) when the network supplies it,
-            // falling back to the ports when it cannot name a chest.
             CargoFrom = visualFrom ?? transform.position;
-            CargoTo   = visualTo   ?? (destination != null ? destination.NetworkPosition : transform.position);
-
+            CargoTo = visualTo ?? (destination != null ? destination.NetworkPosition : transform.position);
             RetireDrone();
-            if (destination != null)
-                _drone = TransportDrone.Spawn(this, CargoFrom, CargoTo, item);
+            if (destination != null) _drone = TransportDrone.Spawn(this, CargoFrom, CargoTo, CargoItem);
         }
 
         /// <summary>Where the current payload was picked up. Visual only.</summary>
@@ -389,8 +402,7 @@ namespace VoxelEngine.Transport
         {
             TripsCompleted++;
             ItemsDelivered += delivered;
-            CargoItem  = null;
-            CargoCount = 0;
+            CargoManifest.Clear();
             // CurrentPartner and the timer are deliberately left alone: the drone still has
             // to fly back, and FlightRemaining is what carries it there.
             if (FlightRemaining <= 0f) CompleteTrip(0);
@@ -401,16 +413,16 @@ namespace VoxelEngine.Transport
         /// end. Keep them on the manifest and retry shortly, rather than deleting real items.
         /// The trip is not counted as completed because the cargo has not been delivered.
         /// </summary>
-        public void HoldCargo(int stuck)
+        public void HoldManifest(IReadOnlyList<ItemStack> stuck)
         {
-            CargoCount = Mathf.Max(0, stuck);
-            if (CargoCount <= 0) { CompleteTrip(0); return; }
+            CargoManifest.Clear();
+            for (int i = 0; i < stuck.Count; i++)
+                if (stuck[i] != null && !stuck[i].IsEmpty)
+                    CargoManifest.Add(stuck[i].Clone());
+            if (CargoManifest.Count == 0) { CompleteTrip(0); return; }
 
-            // Re-arm the touchdown test: the retry window is treated as a fresh outbound leg
-            // so TickFlight fires again when it elapses. Without clearing the flag the drone
-            // would sit holding the cargo forever.
-            CargoDelivered  = false;
-            FlightTotal     = RetrySeconds * 2f;
+            CargoDelivered = false;
+            FlightTotal = RetrySeconds * 2f;
             FlightRemaining = FlightTotal;
             SyncPowerDraw();
         }
@@ -442,9 +454,8 @@ namespace VoxelEngine.Transport
             TripsCompleted++;
             ItemsDelivered += delivered;
             CurrentPartner = null;
-            CargoItem      = null;
-            CargoCount     = 0;
-            FlightTotal    = 0f;
+            CargoManifest.Clear();
+            FlightTotal = 0f;
             SyncPowerDraw();
         }
 
