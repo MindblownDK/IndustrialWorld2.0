@@ -1,9 +1,31 @@
 # IndustrialCrusaders — Changelog
 
 **Branch:** `Dev`  
-**Current Version:** `18.29.0`
+**Current Version:** `18.30.0`
 
 All release notes are maintained here so `Roadmap.md` remains focused on planned work and execution status.
+
+### [18.30.0] Satellite Relay Range Upgrades
+
+**Type:** MINOR - satellite payloads can trade grid power for longer relay links. Three selectable modes persist with the grid block; existing payload assets and relay mesh remain compatible.
+
+**GitHub title:** `[18.30.0] Upgrade satellite relay range`
+
+#### Added
+
+- **Satellite payload panels now offer Standard, Amplifier, and High Gain relay modes**, multiplying each satellite's relay radius by 1×, 1.5×, or 2×.
+- **Amplifier levels add 120 W each to the payload's draw**; the extra load can take the payload offline if the grid cannot support it, and the control remains available to lower the mode.
+- **Relay range upgrades persist and affect satellite-to-satellite links and contact coverage**; the existing three-link cap still bounds network reach.
+- **Aimed payload inspection reports the selected mode, range multiplier, and added wattage.**
+
+#### Validation
+
+- `git diff --check`, C# delimiter checks, and targeted power/persistence/relay-range/panel/HUD source checks passed.
+- Unity compilation and runtime/playtest validation were not available; no build or in-game success is claimed.
+
+#### Manual Unity steps
+
+- None. Existing satellite payload prefabs and grid-block persistence are used; no setup-wizard, scene, prefab, or `.meta` changes.
 
 ### [18.29.0] Bounded Multi-Hop Satellite Coverage
 

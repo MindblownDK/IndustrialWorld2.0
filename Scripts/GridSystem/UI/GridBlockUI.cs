@@ -2028,6 +2028,28 @@ namespace VoxelEngine.GridSystem.UI
             p.Add(hdr);
             p.Add(StarshipTheme.HullDivider(online ? T.AccentGreen : T.AccentAmber));
             p.Add(T.Spacer(6));
+            p.Add(GridUIHelpers.SectionTitle("Orbital Relay Upgrade"));
+            var relayModes = new VisualElement();
+            relayModes.style.flexDirection = FlexDirection.Row;
+            void RelayMode(string label, SatelliteRelayUpgrade mode)
+            {
+                var button = T.SmallButton(label, () =>
+                {
+                    payload.SetRelayUpgrade(mode);
+                    VoxelEngine.UI.GameUIController.Instance?.RefreshCurrentPanel();
+                }, payload.RelayUpgrade == mode ? T.AccentCyan : T.AccentDim);
+                button.style.marginRight = 6;
+                relayModes.Add(button);
+            }
+            RelayMode("STANDARD ×1", SatelliteRelayUpgrade.Standard);
+            RelayMode("AMP ×1.5", SatelliteRelayUpgrade.Amplifier);
+            RelayMode("HIGH GAIN ×2", SatelliteRelayUpgrade.HighGain);
+            p.Add(relayModes);
+            var relayCost = new Label($"RANGE ×{payload.RelayRangeMultiplier:0.#}  ·  EXTRA POWER {payload.RelayUpgradePowerDraw:0} W");
+            relayCost.style.fontSize = 10;
+            relayCost.style.marginBottom = 8;
+            relayCost.style.color = new StyleColor(T.TextMuted);
+            p.Add(relayCost);
 
             if (!online)
             {

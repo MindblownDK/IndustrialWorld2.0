@@ -696,7 +696,10 @@ namespace VoxelEngine.UI
                     info.detail = $"ORBITAL PAYLOAD · {satellitePayload.KindLabel}";
                     string blocked = satellitePayload.BlockedReason();
                     var body = blocked == null ? satellitePayload.ObservedBody : null;
-                    string relay = blocked ?? (body != null ? $"RELAY READY · {body.DisplayName}" : "NOT RELAYING");
+                    string mode = $"{satellitePayload.RelayUpgradeLabel} ×{satellitePayload.RelayRangeMultiplier:0.#} · +{satellitePayload.RelayUpgradePowerDraw:0}W";
+                    string relay = blocked == null
+                        ? $"RELAY {mode} · {body?.DisplayName ?? "NO BODY"}"
+                        : $"RELAY {mode} · {blocked}";
                     info.status = string.IsNullOrEmpty(info.status) ? relay : $"{info.status} · {relay}";
                 }
                 if (connector != null)

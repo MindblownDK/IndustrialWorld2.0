@@ -146,7 +146,7 @@ namespace VoxelEngine.Cosmos
     public static class OrbitalTrackingService
     {
         private const int MaxSatelliteRelayHops = 3;
-        private struct SatelliteRelay { public GridEntity grid; public double3 position; public int hops; }
+        private struct SatelliteRelay { public GridEntity grid; public double3 position; public double rangeSq; public int hops; }
         private static readonly List<MapEntry> _entries = new(64);
         private static readonly List<SatelliteRelay> _satelliteRelays = new(8);
         private static readonly List<SatelliteRelay> _relayCandidates = new(8);
@@ -197,15 +197,26 @@ namespace VoxelEngine.Cosmos
                 var payload = payloads[i];
                 if (payload == null || !payload.IsOperational || payload.Grid == null) continue;
                 var grid = payload.Grid;
-                bool alreadyAdded = false;
+                double relayRangeSq = rangeSq * payload.RelayRangeMultiplier * payload.RelayRangeMultiplier;
+                int existingIndex = -1;
                 for (int c = 0; c < _relayCandidates.Count; c++)
-                    if (_relayCandidates[c].grid == grid) { alreadyAdded = true; break; }
-                if (alreadyAdded) continue;
+                    if (_relayCandidates[c].grid == grid) { existingIndex = c; break; }
+                if (existingIndex >= 0)
+                {
+                    var existing = _relayCandidates[existingIndex];
+                    if (relayRangeSq > existing.rangeSq)
+                    {
+                        existing.rangeSq = relayRangeSq;
+                        _relayCandidates[existingIndex] = existing;
+                    }
+                    continue;
+                }
                 Vector3 position = grid.Body != null ? grid.Body.worldCenterOfMass : grid.transform.position;
                 _relayCandidates.Add(new SatelliteRelay
                 {
                     grid = grid,
-                    position = origin.GetCosmicKm(position)
+                    position = origin.GetCosmicKm(position),
+                    rangeSq = relayRangeSq
                 });
             }
 
@@ -226,7 +237,7 @@ namespace VoxelEngine.Cosmos
                 for (int i = 0; i < _relayCandidates.Count; i++)
                 {
                     var relay = _relayCandidates[i];
-                    if (relay.hops > 0 || math.lengthsq(relay.position - source.position) > rangeSq) continue;
+                    if (relay.hops > 0 || math.lengthsq(relay.position - source.position) > source.rangeSq) continue;
                     relay.hops = source.hops + 1;
                     _relayCandidates[i] = relay;
                     _satelliteRelays.Add(relay);
@@ -357,7 +368,7 @@ namespace VoxelEngine.Cosmos
 
                 bool inRange = unbounded || math.lengthsq(cosmicKm - viewerKm) <= rangeSq;
                 for (int r = 0; !inRange && r < _satelliteRelays.Count; r++)
-                    inRange = math.lengthsq(cosmicKm - _satelliteRelays[r].position) <= rangeSq;
+                    inRange = math.lengthsq(cosmicKm - _satelliteRelays[r].position) <= _satelliteRelays[r].rangeSq;
 
                 MapEntryKind kind = identity.Class switch
                 {

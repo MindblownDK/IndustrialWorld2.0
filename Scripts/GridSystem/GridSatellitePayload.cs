@@ -40,6 +40,13 @@ namespace VoxelEngine.GridSystem
         ResourceScanner = 3,
     }
 
+    public enum SatelliteRelayUpgrade
+    {
+        Standard = 0,
+        Amplifier = 1,
+        HighGain = 2,
+    }
+
     /// <summary>What the player has asked a climate-control payload to do.</summary>
     public enum ClimateDirective
     {
@@ -62,6 +69,23 @@ namespace VoxelEngine.GridSystem
         [Tooltip("Extra power drawn while actively influencing the weather. " +
                  "Steering a planet's atmosphere should hurt.")]
         public float influenceWatts = 2400f;
+        [Tooltip("Additional watts per satellite relay amplifier level.")]
+        public float relayUpgradeWatts = 120f;
+
+        public SatelliteRelayUpgrade RelayUpgrade { get; private set; }
+        public float RelayRangeMultiplier => RelayUpgrade switch
+        {
+            SatelliteRelayUpgrade.Amplifier => 1.5f,
+            SatelliteRelayUpgrade.HighGain => 2f,
+            _ => 1f,
+        };
+        public float RelayUpgradePowerDraw => Mathf.Max(0f, relayUpgradeWatts) * (int)RelayUpgrade;
+        public string RelayUpgradeLabel => RelayUpgrade switch
+        {
+            SatelliteRelayUpgrade.Amplifier => "AMPLIFIER",
+            SatelliteRelayUpgrade.HighGain => "HIGH GAIN",
+            _ => "STANDARD",
+        };
 
         [Header("Influence")]
         [Tooltip("How strongly one satellite shifts the weather odds per cycle, 0..1. " +
@@ -78,7 +102,8 @@ namespace VoxelEngine.GridSystem
                 if (!Enabled) return 0f;
                 bool influencing = kind == SatellitePayloadKind.ClimateControl
                     && Directive != ClimateDirective.Monitor;
-                return influencing ? idleWatts + influenceWatts : idleWatts;
+                return idleWatts + RelayUpgradePowerDraw
+                    + (influencing ? influenceWatts : 0f);
             }
         }
 
@@ -136,6 +161,12 @@ namespace VoxelEngine.GridSystem
         {
             if (!CanInfluenceWeather) directive = ClimateDirective.Monitor;
             Directive = directive;
+        }
+
+        public void SetRelayUpgrade(SatelliteRelayUpgrade upgrade)
+        {
+            RelayUpgrade = System.Enum.IsDefined(typeof(SatelliteRelayUpgrade), upgrade)
+                ? upgrade : SatelliteRelayUpgrade.Standard;
         }
 
         // ── Registry ─────────────────────────────────────────────────────────────

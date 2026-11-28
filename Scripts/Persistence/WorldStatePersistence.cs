@@ -2744,6 +2744,7 @@ namespace VoxelEngine.Persistence
                 // must survive a reload rather than silently reverting to Monitor.
                 savedBlock.hasSatellitePayloadState = true;
                 savedBlock.satelliteDirective = (int)payloadBlock.Directive;
+                savedBlock.satelliteRelayUpgrade = (int)payloadBlock.RelayUpgrade;
             }
             else if (block is VoxelEngine.Gas.GasVent ventBlock)
             {
@@ -2957,7 +2958,10 @@ namespace VoxelEngine.Persistence
                 gp.Finish = (VoxelEngine.Building.PaintFinishId)saved.paintFinish;
             }
             if (saved.hasSatellitePayloadState && block is GridSatellitePayload restoredPayload)
+            {
                 restoredPayload.SetDirective((ClimateDirective)saved.satelliteDirective);
+                restoredPayload.SetRelayUpgrade((SatelliteRelayUpgrade)saved.satelliteRelayUpgrade);
+            }
             else if (saved.hasEngineAirModeState
                 && block is VoxelEngine.Maritime.GridMaritimeEngine restoredEngine)
                 restoredEngine.allowAirFallbackOnStarvedLine = saved.engineAirFallback;
@@ -6124,6 +6128,7 @@ namespace VoxelEngine.Persistence
             // Additive 11.14.0: standing climate directive on a satellite payload.
             public bool hasSatellitePayloadState;
             public int satelliteDirective;
+            public int satelliteRelayUpgrade;
             // Additive 12.1.0: train schedule service and grid display configuration.
             // Legacy saves omit the flags; a restored schedule block simply starts with
             // an empty service and a restored screen with its authored defaults.
