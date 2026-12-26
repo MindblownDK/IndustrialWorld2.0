@@ -21,10 +21,11 @@ namespace VoxelEngine.GridSystem
         /// <summary>Undock the ship currently docked here.</summary>
         public void UndockShip()
         {
-            var ports = FindObjectsByType<GridDockingPort>(FindObjectsInactive.Exclude);
-            foreach (var port in ports)
+            var ports = GridDockingPort.Registered;
+            for (int i = 0; i < ports.Count; i++)
             {
-                if (port.ConnectedBaseDock == this)
+                var port = ports[i];
+                if (port != null && port.isActiveAndEnabled && port.ConnectedBaseDock == this)
                 {
                     port.Undock();
                     return;

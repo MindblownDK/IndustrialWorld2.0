@@ -423,6 +423,15 @@ namespace VoxelEngine.GridSystem
             ? ActiveControlFrame
             : (ActiveCockpit != null ? ActiveCockpit.FlightControlFrame : transform);
 
+        public static readonly List<GridEntity> Active = new();
+
+        private void OnEnable()
+        {
+            if (!Active.Contains(this)) Active.Add(this);
+        }
+
+        private void OnDisable() => Active.Remove(this);
+
         // ── Lifecycle ──────────────────────────────────────────────
         private void Awake()
         {

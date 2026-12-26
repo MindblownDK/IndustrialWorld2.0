@@ -2930,9 +2930,11 @@ namespace VoxelEngine.GridSystem
             if (!allowPatternAssist)
             {
                 float bestDistance = cs * 0.9f;
-                foreach (var ge in GameObject.FindObjectsByType<GridEntity>(FindObjectsInactive.Exclude))
+                var grids = GridEntity.Active;
+                for (int gi = 0; gi < grids.Count; gi++)
                 {
-                    if (ge.gridSize != size) continue;
+                    var ge = grids[gi];
+                    if (ge == null || ge.gridSize != size) continue;
                     Vector3Int gp = ge.WorldToGrid(worldPoint);
                     if (!ge.HasNeighbor(gp) && ge.GetBlock(gp) == null) continue;
                     float distance = Vector3.Distance(worldPoint, ge.GridToWorld(gp));
@@ -2948,9 +2950,11 @@ namespace VoxelEngine.GridSystem
             // crosshair point to sit within one cell of a block center.
             const int searchCells = 3;
             float bestDistanceSqr = cs * cs * searchCells * searchCells;
-            foreach (var ge in GameObject.FindObjectsByType<GridEntity>(FindObjectsInactive.Exclude))
+            var activeGrids = GridEntity.Active;
+            for (int gi = 0; gi < activeGrids.Count; gi++)
             {
-                if (ge.gridSize != size) continue;
+                var ge = activeGrids[gi];
+                if (ge == null || ge.gridSize != size) continue;
                 Vector3Int centerCell = ge.WorldToGrid(worldPoint);
                 for (int x = -searchCells; x <= searchCells; x++)
                 for (int y = -searchCells; y <= searchCells; y++)

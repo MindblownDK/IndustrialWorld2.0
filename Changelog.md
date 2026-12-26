@@ -1,9 +1,30 @@
 # IndustrialCrusaders — Changelog
 
 **Branch:** `Dev`  
-**Current Version:** `18.44.0`
+**Current Version:** `18.45.0`
 
 All release notes are maintained here so `Roadmap.md` remains focused on planned work and execution status.
+
+### [18.45.0] Active Registries for Grid Entities, Cockpits and Base Undocking
+
+**Type:** MINOR - replaces `FindObjectsByType` scans in `GridBuilder` aiming, `GridPilotHud`, and `BaseDock` with `Active`/`Registered` registries on `GridEntity`, `GridCockpit`, and `GridDockingPort`. Existing saves remain valid.
+
+**GitHub title:** `[18.45.0] Replace GridBuilder, GridPilotHud and BaseDock FindObjectsByType scans with active registries`
+
+#### Added
+
+- **`GridEntity.Active`** (`Scripts/GridSystem/GridEntity.cs`) and **`GridCockpit.Active`** (`Scripts/GridSystem/GridCockpit.cs`) — static active lists maintained in `OnEnable()`/`OnDisable()`.
+
+#### Changed
+
+- **`GridBuilder`** (`Scripts/GridSystem/GridBuilder.cs`) — both grid-acquisition lookups iterate `GridEntity.Active` instead of calling `GameObject.FindObjectsByType<GridEntity>` during aiming.
+- **`GridPilotHud`** (`Scripts/GridSystem/GridPilotHud.cs`) — checks `GridCockpit.ActivePilotSeat` first in O(1), then falls back to `GridCockpit.Active` instead of calling `Object.FindObjectsByType<GridCockpit>` every 0.5 s while unseated.
+- **`BaseDock.UndockShip`** (`Scripts/GridSystem/BaseDock.cs`) — iterates the existing `GridDockingPort.Registered` list (filtering active ports) instead of calling `FindObjectsByType<GridDockingPort>`.
+
+#### Validation
+
+- `git diff --check`, C# lexical delimiter/balance checks on all 5 edited `.cs` files, checks confirming zero `FindObjectsByType` calls left in `GridBuilder` aiming, `GridPilotHud`, and `BaseDock`, devlog cleanliness check, `Changelog.md` ASCII check, and `Roadmap.md` 5-round cap + speed-unit Open Scope check passed.
+- Unity compilation and runtime playtesting were not available; no build or in-game success is claimed.
 
 ### [18.44.0] Active Farm-Bed Registries for Harvesters and Ship Screens
 

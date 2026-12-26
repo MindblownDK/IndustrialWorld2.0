@@ -1,8 +1,8 @@
 # 🏭 IndustrialCrusaders — Factory-Forward Development Roadmap
 
 **Branch:** `Dev`  
-**Current Version:** `18.44.0`
-**Roadmap Version:** `18.44.0`
+**Current Version:** `18.45.0`
+**Roadmap Version:** `18.45.0`
 **Date:** 26-12-2026
 **Status:** Working dev version.
 **Release Notes:** [`Changelog.md`](Changelog.md)
@@ -30,6 +30,11 @@
 
 ## 0. Recently Done
 
+### 18.45.0 - Active GridEntity, Cockpit & Docking Registries
+- GridEntity.Active and GridCockpit.Active maintain active lists in OnEnable/OnDisable
+- GridBuilder aiming and GridPilotHud replace FindObjectsByType scans with active registries
+- BaseDock.UndockShip reuses GridDockingPort.Registered
+
 ### 18.44.0 - Active Farm-Bed Registries
 - FarmPlot, CropPlanter, PlantBox, TreeFarmPlot, GridFarmPlotBase and GridAutoTreeFarm maintain Active lists
 - Harvester, AutoTreeFarm and GridScreenBlock.Pages replace 11 FindObjectsByType scans with Active registries
@@ -49,11 +54,6 @@
 - StorageNetwork.Rebuild replaces 15 per-second FindObjectsByType scans with device and cable registries
 - All 14 storage-network device scripts and DataCable register in OnEnable/OnDisable
 - FlareStack.FluidTanks caches its single-element tank array
-
-### 18.40.0 - Zero Scene Scans in Lighting & Storage Hot Paths
-- GridLightBlock and LEDStrip motion sensors iterate PlayerController.Active instead of FindObjectsByType
-- StorageDrawerController, ExternalStorageBlock and WirelessTransmitter use active registries
-- StorageExporter and StorageUI read WorldStatePersistence.FindItemById/AllItems with OrdinalIgnoreCase search
 
 ### Locked Decisions
 - **Networking stack:** Fish-Net (free, MIT, actively maintained, better performance headroom than Mirror, cleaner API than NGO for this scale).

@@ -155,8 +155,11 @@ namespace VoxelEngine.GridSystem
             VoxelEngine.UI.GameUIController.Instance?.RefreshCurrentPanel();
         }
 
+        public static readonly List<GridCockpit> Active = new();
+
         private void OnEnable()
         {
+            if (!Active.Contains(this)) Active.Add(this);
             // Both shells ship inside the prefab; this picks the one the prefab (or a
             // designer) asked for. Nothing is generated - it only flips which hull is on.
             CockpitShellBuilder.ApplyShell(gameObject, shellStyle);
@@ -167,6 +170,7 @@ namespace VoxelEngine.GridSystem
 
         private void OnDisable()
         {
+            Active.Remove(this);
             VoxelEngine.Networking.GridSync.SeatDenied -= OnSeatDenied;
         }
 

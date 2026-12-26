@@ -747,9 +747,17 @@ namespace VoxelEngine.GridSystem
                 {
                     _cockpitSearchTimer = 0;
                     _cachedCockpit = null;
-                    var cockpits = Object.FindObjectsByType<GridCockpit>(FindObjectsInactive.Exclude);
-                    foreach (var cp in cockpits)
-                        if (cp.Pilot != null) { _cachedCockpit = cp; break; }
+                    if (GridCockpit.ActivePilotSeat != null && GridCockpit.ActivePilotSeat.Pilot != null)
+                        _cachedCockpit = GridCockpit.ActivePilotSeat;
+                    else
+                    {
+                        var cockpits = GridCockpit.Active;
+                        for (int i = 0; i < cockpits.Count; i++)
+                        {
+                            var cp = cockpits[i];
+                            if (cp != null && cp.Pilot != null) { _cachedCockpit = cp; break; }
+                        }
+                    }
                     cockpit = _cachedCockpit;
                 }
             }
