@@ -8,6 +8,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using UnityEngine;
 using VoxelEngine.GridSystem;
 using VoxelEngine.Items;
@@ -133,6 +134,9 @@ namespace VoxelEngine.Maritime
         private string _statusLine = "ENGINE WORKS · DRAFT";
         private bool _statusDirty = true;
         private float _lastWasteReported = -1f;
+        private EngineWorksRig _worldRig;
+
+        public static string Fmt(float v, string format) => v.ToString(format, CultureInfo.InvariantCulture);
 
         public EngineWorksSpec Spec => spec;
         public bool Built => _built;
@@ -159,11 +163,13 @@ namespace VoxelEngine.Maritime
             ClampSpec();
             RefreshAir();
             RecomputeSheet();
+            RebuildWorldVisual();
         }
 
         private void OnDisable()
         {
             Active.Remove(this);
+            DestroyWorldVisual();
             if (_lastWasteReported > 0f)
             {
                 ThermalService.ReportWasteHeat(this, 0f);
@@ -178,16 +184,35 @@ namespace VoxelEngine.Maritime
             ClampSpec();
             RefreshAir();
             RecomputeSheet();
+            RebuildWorldVisual();
         }
 
         public override void OnRemoved()
         {
+            DestroyWorldVisual();
             if (_lastWasteReported > 0f)
             {
                 ThermalService.ReportWasteHeat(this, 0f);
                 _lastWasteReported = 0f;
             }
             base.OnRemoved();
+        }
+
+        private void DestroyWorldVisual()
+        {
+            if (_worldRig != null && _worldRig.Root != null)
+                Destroy(_worldRig.Root);
+            _worldRig = null;
+        }
+
+        private void RebuildWorldVisual()
+        {
+            DestroyWorldVisual();
+            if (!_built) return;
+            _worldRig = EngineWorksMeshBuilder.Build(
+                in spec, in _sheet, Running, 0f, transform, gameObject.layer, 0.42f);
+            if (_worldRig?.Root != null)
+                _worldRig.Root.transform.localPosition = new Vector3(0f, 0.62f, 0f);
         }
 
         private void FixedUpdate()
@@ -203,7 +228,15 @@ namespace VoxelEngine.Maritime
                 _airAccum = 0f;
                 RefreshAir();
                 RecomputeSheet();
+                if (_worldRig != null)
+                {
+                    float heatRatio = _sheet.coolingCapKw > 1f ? _sheet.heatRejectionKw / _sheet.coolingCapKw : 1f;
+                    _worldRig.ApplyStatusTints(_sheet.refusals, heatRatio, Running);
+                }
             }
+
+            if (_worldRig != null && Running)
+                _worldRig.StepAnimation(dt, _sheet.peakRpm, true);
 
             float waste = Running ? _sheet.heatRejectionKw : 0f;
             if (Mathf.Abs(waste - _lastWasteReported) > 0.25f)
@@ -250,11 +283,31 @@ namespace VoxelEngine.Maritime
 
         private void ClampSpec()
         {
-            spec.cylinders = Mathf.Clamp(spec.cylinders, 1, 16);
+            spec.cylinders = SnapCylinders(spec.config, spec.cylinders);
             spec.intakeLitres = Mathf.Clamp(spec.intakeLitres, 0.5f, 30f);
             spec.compressionRatio = Mathf.Clamp(spec.compressionRatio, 6f, 22f);
             if (!IsSupportedFuel(spec.fuel)) spec.fuel = LiquidType.Diesel;
         }
+
+        public static int GetCylinderStep(EngineConfiguration config) => config switch
+        {
+            EngineConfiguration.V       => 2,
+            EngineConfiguration.Boxer   => 2,
+            EngineConfiguration.Opposed => 2,
+            EngineConfiguration.W       => 3,
+            EngineConfiguration.Radial  => 2,
+            _                           => 1,
+        };
+
+        public static int SnapCylinders(EngineConfiguration config, int raw) => config switch
+        {
+            EngineConfiguration.V       => Mathf.Clamp(Mathf.RoundToInt(raw / 2f) * 2, 2, 16),
+            EngineConfiguration.Boxer   => Mathf.Clamp(Mathf.RoundToInt(raw / 2f) * 2, 2, 16),
+            EngineConfiguration.Opposed => Mathf.Clamp(Mathf.RoundToInt(raw / 2f) * 2, 2, 16),
+            EngineConfiguration.W       => Mathf.Clamp(Mathf.RoundToInt(raw / 3f) * 3, 6, 15),
+            EngineConfiguration.Radial  => Mathf.Clamp(Mathf.RoundToInt((raw - 1) / 2f) * 2 + 1, 3, 15),
+            _                           => Mathf.Clamp(raw, 1, 16),
+        };
 
         public static bool IsSupportedFuel(LiquidType fuel)
         {
@@ -397,17 +450,17 @@ namespace VoxelEngine.Maritime
             if (s.intakeLitres > b.blockVolumeL)
             {
                 flags |= EngineRefusalFlags.IntakeOversized;
-                reason ??= $"Intake ({s.intakeLitres:0.#} L) > block volume ({b.blockVolumeL:0.#} L) - lower Intake L or raise Cylinders/Config";
+                reason ??= $"Intake ({Fmt(s.intakeLitres, "0.#")} L) > block volume ({Fmt(b.blockVolumeL, "0.#")} L) - lower Intake L or raise Cylinders/Config";
             }
             if (s.compressionRatio > b.knockLimitRatio + 0.05f)
             {
                 flags |= EngineRefusalFlags.KnockLimitExceeded;
-                reason ??= $"Compression {s.compressionRatio:0.#}:1 > {s.fuel.DisplayName()} knock limit ({b.knockLimitRatio:0.#}:1) - lower Compression or switch fuel";
+                reason ??= $"Compression {Fmt(s.compressionRatio, "0.#")}:1 > {s.fuel.DisplayName()} knock limit ({Fmt(b.knockLimitRatio, "0.#")}:1) - lower Compression or switch fuel";
             }
             if (b.heatRejectionKw > b.coolingCapKw)
             {
                 flags |= EngineRefusalFlags.CoolingUndersized;
-                reason ??= $"Heat ({b.heatRejectionKw:0} kW) > {s.cooling} cooling ({b.coolingCapKw:0} kW) - upgrade Cooling or lower Compression/Cylinders";
+                reason ??= $"Heat ({Fmt(b.heatRejectionKw, "0")} kW) > {s.cooling} cooling ({Fmt(b.coolingCapKw, "0")} kW) - upgrade Cooling or lower Compression/Cylinders";
             }
             if (air.Source == AirSource.None)
             {
@@ -432,6 +485,7 @@ namespace VoxelEngine.Maritime
             _built = true;
             _statusDirty = true;
             Grid?.RecalculateMass();
+            RebuildWorldVisual();
             reason = string.Empty;
             return true;
         }
@@ -446,6 +500,11 @@ namespace VoxelEngine.Maritime
             RecomputeSheet();
             _running = on && _built && _sheet.IsValid;
             _statusDirty = true;
+            if (_worldRig != null)
+            {
+                float heatRatio = _sheet.coolingCapKw > 1f ? _sheet.heatRejectionKw / _sheet.coolingCapKw : 1f;
+                _worldRig.ApplyStatusTints(_sheet.refusals, heatRatio, _running);
+            }
             if (!_running && _lastWasteReported > 0f)
             {
                 ThermalService.ReportWasteHeat(this, 0f);
@@ -457,12 +516,15 @@ namespace VoxelEngine.Maritime
         {
             int count = 7;
             spec.config = (EngineConfiguration)(((int)spec.config + delta % count + count) % count);
+            spec.cylinders = SnapCylinders(spec.config, spec.cylinders);
             MarkSpecChanged();
         }
 
         public void AdjustCylinders(int delta)
         {
-            spec.cylinders = Mathf.Clamp(spec.cylinders + delta, 1, 16);
+            int step = GetCylinderStep(spec.config);
+            int dir = delta >= 0 ? 1 : -1;
+            spec.cylinders = SnapCylinders(spec.config, spec.cylinders + dir * step);
             MarkSpecChanged();
         }
 
@@ -513,6 +575,7 @@ namespace VoxelEngine.Maritime
         {
             _built = false;
             _running = false;
+            DestroyWorldVisual();
             RecomputeSheet();
             _statusDirty = true;
             Grid?.RecalculateMass();
@@ -526,7 +589,7 @@ namespace VoxelEngine.Maritime
                 : Running ? "RUNNING"
                 : _built ? "BUILT · IDLE"
                 : "DRAFT";
-            _statusLine = $"{spec.config} {spec.cylinders} · {_sheet.displacementL:0.#} L {spec.fuel.DisplayName()} · {_sheet.powerKw:0} kW · {_lastAir.Label} · {_sheet.massKg:0} kg · {tag}";
+            _statusLine = $"{spec.config} {spec.cylinders} · {Fmt(_sheet.displacementL, "0.#")} L {spec.fuel.DisplayName()} · {Fmt(_sheet.powerKw, "0")} kW · {_lastAir.Label} · {Fmt(_sheet.massKg, "0")} kg · {tag}";
         }
 
         public void RestoreState(EngineWorksSpec savedSpec, bool built, bool running)
@@ -537,6 +600,7 @@ namespace VoxelEngine.Maritime
             ClampSpec();
             RefreshAir();
             RecomputeSheet();
+            RebuildWorldVisual();
             _statusDirty = true;
             Grid?.RecalculateMass();
         }

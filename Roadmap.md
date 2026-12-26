@@ -1,8 +1,8 @@
 # 🏭 IndustrialCrusaders — Factory-Forward Development Roadmap
 
 **Branch:** `Dev`  
-**Current Version:** `18.47.0`
-**Roadmap Version:** `18.47.0`
+**Current Version:** `18.48.0`
+**Roadmap Version:** `18.48.0`
 **Date:** 26-12-2026
 **Status:** Working dev version.
 **Release Notes:** [`Changelog.md`](Changelog.md)
@@ -30,6 +30,11 @@
 
 ## 0. Recently Done
 
+### 18.48.0 - Engine Works 3D Studio & Procedural Engine Bay
+- EngineWorksMeshBuilder builds all 7 procedural 3D engine silhouettes with cached URP materials, animation, thermal/refusal tinting, and exploded separation
+- EngineWorksStudioView runs an isolated 3D RenderTexture preview inside the centered two-column Engine Works workbench with orbit/zoom/pan and full teardown
+- GridEngineWorks mounts matching built visuals, snaps cylinder counts per layout, and formats numbers with InvariantCulture
+
 ### 18.47.0 - Engine Works (Vertical Slice 1)
 - GridEngineWorks ties config, displacement, intake, LiquidType fuels, compression knock limits, and cooling to CombustionAirRules, ContentMass, and IHeatSourceBlock/ThermalService
 - GridBlockUI adds the Engine Works configurator panel with live balance sheet, named refusals, Build Spec, and Run/Stop controls
@@ -49,11 +54,6 @@
 - GridEntity.Active and GridCockpit.Active maintain active lists in OnEnable/OnDisable
 - GridBuilder aiming and GridPilotHud replace FindObjectsByType scans with active registries
 - BaseDock.UndockShip reuses GridDockingPort.RegisteredPorts
-
-### 18.44.0 - Active Farm-Bed Registries
-- FarmPlot, CropPlanter, PlantBox, TreeFarmPlot, GridFarmPlotBase and GridAutoTreeFarm maintain Active lists
-- Harvester, AutoTreeFarm and GridScreenBlock.Pages replace 11 FindObjectsByType scans with Active registries
-- Farm-bed discovery shares one Active-registry pattern matching Sprinkler.Active
 
 ### Locked Decisions
 - **Networking stack:** Fish-Net (free, MIT, actively maintained, better performance headroom than Mirror, cleaner API than NGO for this scale).
@@ -640,7 +640,7 @@ Crusader factories require automated defenses that integrate with production and
 
 ### Engine Works — Custom Engine Builder Block
 
-*Status:* Vertical slice 1 shipped *(18.47.0)* in `GridEngineWorks` (spec, balance sheet, named refusals, `CombustionAirRules`, fractionation `LiquidType` fuels, `ContentMass`, `IHeatSourceBlock`/`ThermalService`, configurator panel, inspection status, and save/load). Itemised build costs, artefact tiers, fuel pipe consumption, and shaft/drivetrain outputs remain open.
+*Status:* Vertical slice 1 *(18.47.0)* and interactive 3D studio / procedural engine bay *(18.48.0)* shipped in `GridEngineWorks`, `EngineWorksMeshBuilder`, and `EngineWorksStudioView` (two-column workbench, 7 procedural engine layouts, animation, exploded view, thermal/refusal tinting, matching placed visuals, layout-snapped cylinders, `InvariantCulture` formatting, `CombustionAirRules`, `LiquidType` fuels, `ContentMass`, `IHeatSourceBlock`/`ThermalService`, and save/load). Itemised build costs, artefact tiers, fuel pipe consumption, and shaft/drivetrain outputs remain open.
 
 A machine that builds the engine the player specified instead of the engine a recipe offers. The
 interesting part is not the UI: it is that every choice the player makes has to survive contact with

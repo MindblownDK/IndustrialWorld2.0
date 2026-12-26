@@ -63,7 +63,7 @@ namespace VoxelEngine.GridSystem.UI
                 case GridBeacon bc:         return BeaconPanel(bc);
                 case GridOreDetector od:    return MakeScrollable(OreDetectorPanel(od));
                 case GridBiofarm bio:      return MakeScrollable(BiofarmPanel(bio, slot));
-                case VoxelEngine.Maritime.GridEngineWorks ew: return MakeScrollable(EngineWorksPanel(ew));
+                case VoxelEngine.Maritime.GridEngineWorks ew: return EngineWorksPanel(ew);
                 // 18.5.0-dev / 18.8.0-dev: the grid farm plots (Vertical Farm, Farm Box,
                 // Grid Seed Planter) and the Grid Automatic Tree Farm.
                 case GridFarmPlotBase plot: return MakeScrollable(GridFarmPlotPanel(plot, slot));
@@ -4047,19 +4047,99 @@ namespace VoxelEngine.GridSystem.UI
             var s = ew.Spec;
             var b = ew.LastSheet;
             var air = ew.LastAir;
+            static string F(float v, string fmt) => VoxelEngine.Maritime.GridEngineWorks.Fmt(v, fmt);
 
             var p = T.MachinePanel();
+            p.style.position = Position.Absolute;
+            p.style.left = new Length(50f, LengthUnit.Percent);
+            p.style.top = new Length(50f, LengthUnit.Percent);
+            p.style.right = StyleKeyword.Auto;
+            p.style.bottom = StyleKeyword.Auto;
+            p.style.translate = new Translate(new Length(-50f, LengthUnit.Percent), new Length(-50f, LengthUnit.Percent));
+            p.style.width = new Length(90f, LengthUnit.Percent);
+            p.style.minWidth = 780;
+            p.style.maxWidth = 1040;
+            p.style.height = 550;
+            p.style.maxHeight = new Length(84f, LengthUnit.Percent);
+            p.style.flexDirection = FlexDirection.Column;
+            p.style.paddingLeft = 14;
+            p.style.paddingRight = 14;
+            p.style.paddingTop = 10;
+            p.style.paddingBottom = 10;
+
             string badge = !b.IsValid ? "REFUSED" : ew.Running ? "RUNNING" : ew.Built ? "BUILT" : "DRAFT";
             Color badgeColor = !b.IsValid ? T.AccentRed : ew.Running ? T.AccentGreen : ew.Built ? T.AccentCyan : T.AccentAmber;
-            var (hdr, _, _, _) = T.HeaderRow("Engine Works", badge, badgeColor);
+            var (hdr, _, _, _) = T.HeaderRow("ENGINE WORKS STUDIO", badge, badgeColor);
             p.Add(hdr);
             p.Add(IndustrialTheme.HazardDivider());
 
-            void Refresh(System.Action mut)
+            void Mutate(System.Action mut)
             {
                 mut();
                 VoxelEngine.Networking.GridStateSync.NotifyLocalInteraction(ew);
                 VoxelEngine.UI.GameUIController.Instance?.RefreshCurrentPanel();
+            }
+
+            // Two-column workbench body
+            var body = new VisualElement();
+            body.style.flexDirection = FlexDirection.Row;
+            body.style.flexGrow = 1;
+            body.style.minHeight = 0;
+            body.style.marginTop = 8;
+
+            // Left (~60%): Interactive 3D Engine Preview Studio
+            var left = new VisualElement();
+            left.style.flexGrow = 1.55f;
+            left.style.flexBasis = 0;
+            left.style.minWidth = 380;
+            left.style.marginRight = 12;
+            left.Add(EngineWorksStudioView.CreateViewport(ew, () =>
+                VoxelEngine.UI.GameUIController.Instance?.RefreshCurrentPanel()));
+            body.Add(left);
+
+            // Right (~40%): Tightly packed spec controls + balance sheet + pinned footer
+            var right = new VisualElement();
+            right.style.flexGrow = 1f;
+            right.style.flexBasis = 0;
+            right.style.minWidth = 300;
+            right.style.flexDirection = FlexDirection.Column;
+
+            var specCard = new VisualElement();
+            specCard.style.backgroundColor = new Color(0.07f, 0.09f, 0.12f, 0.85f);
+            specCard.style.borderTopLeftRadius = 5;
+            specCard.style.borderTopRightRadius = 5;
+            specCard.style.borderBottomLeftRadius = 5;
+            specCard.style.borderBottomRightRadius = 5;
+            specCard.style.borderTopWidth = 1; specCard.style.borderBottomWidth = 1;
+            specCard.style.borderLeftWidth = 1; specCard.style.borderRightWidth = 1;
+            Color cardBorder = new Color(0.18f, 0.25f, 0.34f, 0.85f);
+            specCard.style.borderTopColor = cardBorder; specCard.style.borderBottomColor = cardBorder;
+            specCard.style.borderLeftColor = cardBorder; specCard.style.borderRightColor = cardBorder;
+            specCard.style.paddingLeft = 10; specCard.style.paddingRight = 10;
+            specCard.style.paddingTop = 7; specCard.style.paddingBottom = 7;
+            specCard.style.marginBottom = 8;
+
+            Button StepBtn(string txt, System.Action act)
+            {
+                var btn = new Button(act) { text = txt };
+                btn.style.width = 24;
+                btn.style.height = 22;
+                btn.style.fontSize = 12;
+                btn.style.paddingLeft = 0; btn.style.paddingRight = 0;
+                btn.style.paddingTop = 0; btn.style.paddingBottom = 0;
+                btn.style.marginLeft = 0; btn.style.marginRight = 0;
+                btn.style.marginTop = 0; btn.style.marginBottom = 0;
+                btn.style.backgroundColor = new Color(0.14f, 0.20f, 0.27f, 0.95f);
+                btn.style.color = new Color(0.86f, 0.92f, 0.98f);
+                btn.style.borderTopWidth = 1; btn.style.borderBottomWidth = 1;
+                btn.style.borderLeftWidth = 1; btn.style.borderRightWidth = 1;
+                btn.style.borderTopColor = new Color(0.24f, 0.34f, 0.45f);
+                btn.style.borderBottomColor = btn.style.borderTopColor;
+                btn.style.borderLeftColor = btn.style.borderTopColor;
+                btn.style.borderRightColor = btn.style.borderTopColor;
+                btn.style.borderTopLeftRadius = 3; btn.style.borderTopRightRadius = 3;
+                btn.style.borderBottomLeftRadius = 3; btn.style.borderBottomRightRadius = 3;
+                return btn;
             }
 
             VisualElement DialRow(string label, string value, System.Action prev, System.Action next)
@@ -4067,75 +4147,159 @@ namespace VoxelEngine.GridSystem.UI
                 var row = new VisualElement();
                 row.style.flexDirection = FlexDirection.Row;
                 row.style.alignItems = Align.Center;
-                row.style.marginBottom = 3;
+                row.style.height = 26;
+                row.style.marginBottom = 2;
+
                 var l = new Label(label);
                 l.style.color = T.TextSecondary;
                 l.style.fontSize = 11;
-                l.style.width = 92;
+                l.style.flexGrow = 1;
+                l.style.unityTextAlign = TextAnchor.MiddleLeft;
                 row.Add(l);
+
+                var ctrl = new VisualElement();
+                ctrl.style.flexDirection = FlexDirection.Row;
+                ctrl.style.alignItems = Align.Center;
+                ctrl.Add(StepBtn("<", () => Mutate(prev)));
+
                 var v = new Label(value);
                 v.style.color = Color.white;
                 v.style.fontSize = 11;
-                v.style.flexGrow = 1;
-                row.Add(v);
-                var prevBtn = T.SmallButton("<", () => Refresh(prev), T.AccentDim);
-                prevBtn.style.marginRight = 3;
-                row.Add(prevBtn);
-                row.Add(T.SmallButton(">", () => Refresh(next), T.AccentDim));
+                v.style.unityFontStyleAndWeight = FontStyle.Bold;
+                v.style.width = 132;
+                v.style.unityTextAlign = TextAnchor.MiddleCenter;
+                v.style.paddingLeft = 4; v.style.paddingRight = 4;
+                ctrl.Add(v);
+
+                ctrl.Add(StepBtn(">", () => Mutate(next)));
+                row.Add(ctrl);
                 return row;
             }
 
-            p.Add(DialRow("Config", s.config.ToString(), () => ew.CycleConfig(-1), () => ew.CycleConfig(+1)));
-            p.Add(DialRow("Cylinders", s.cylinders.ToString(), () => ew.AdjustCylinders(-1), () => ew.AdjustCylinders(+1)));
-            p.Add(DialRow("Bore/Stroke", s.boreStroke.ToString(), () => ew.CycleBoreStroke(-1), () => ew.CycleBoreStroke(+1)));
-            p.Add(DialRow("Intake (L)", $"{s.intakeLitres:0.#} / {b.blockVolumeL:0.#} L", () => ew.AdjustIntake(-0.5f), () => ew.AdjustIntake(+0.5f)));
-            p.Add(DialRow("Fuel", s.fuel.DisplayName(), () => ew.CycleFuel(-1), () => ew.CycleFuel(+1)));
-            p.Add(DialRow("Compression", $"{s.compressionRatio:0.#}:1 (max {b.knockLimitRatio:0.#}:1)", () => ew.AdjustCompression(-0.5f), () => ew.AdjustCompression(+0.5f)));
-            p.Add(DialRow("Cooling", $"{s.cooling} ({b.coolingCapKw:0} kW)", () => ew.CycleCooling(-1), () => ew.CycleCooling(+1)));
-            p.Add(T.SmallButton(s.allowAirFallback ? "Air Fallback: ON" : "Air Fallback: STRICT",
-                () => Refresh(() => ew.ToggleAirFallback()), s.allowAirFallback ? T.AccentAmber : T.AccentCyan));
+            int cylStep = VoxelEngine.Maritime.GridEngineWorks.GetCylinderStep(s.config);
+            string cylNote = cylStep > 1 ? $"{s.cylinders} (step {cylStep})" : s.cylinders.ToString();
+            specCard.Add(DialRow("Layout", s.config.ToString(), () => ew.CycleConfig(-1), () => ew.CycleConfig(+1)));
+            specCard.Add(DialRow("Cylinders", cylNote, () => ew.AdjustCylinders(-1), () => ew.AdjustCylinders(+1)));
+            specCard.Add(DialRow("Bore/Stroke", s.boreStroke.ToString(), () => ew.CycleBoreStroke(-1), () => ew.CycleBoreStroke(+1)));
+            specCard.Add(DialRow("Intake (L)", $"{F(s.intakeLitres, "0.#")} / {F(b.blockVolumeL, "0.#")} L", () => ew.AdjustIntake(-0.5f), () => ew.AdjustIntake(+0.5f)));
+            specCard.Add(DialRow("Fuel", s.fuel.DisplayName(), () => ew.CycleFuel(-1), () => ew.CycleFuel(+1)));
+            specCard.Add(DialRow("Compression", $"{F(s.compressionRatio, "0.#")}:1 (max {F(b.knockLimitRatio, "0.#")})", () => ew.AdjustCompression(-0.5f), () => ew.AdjustCompression(+0.5f)));
+            specCard.Add(DialRow("Cooling", $"{s.cooling} ({F(b.coolingCapKw, "0")} kW)", () => ew.CycleCooling(-1), () => ew.CycleCooling(+1)));
 
-            p.Add(T.Spacer(6));
-            p.Add(T.StatRow("D", "Displacement", $"{b.displacementL:0.#} L", T.AccentCyan));
-            p.Add(T.StatRow("P", "Power / Torque", $"{b.powerKw:0} kW · {b.torqueNm:0} Nm @ {b.peakRpm:0} rpm", T.AccentGreen));
-            p.Add(T.StatRow("F", "SFC", $"{b.sfcKgPerKwh:0.00} kg/kWh", T.TextSecondary));
-            p.Add(T.StatRow("A", "Intake Air", $"{b.airDemandLps:0} L/s · {air.Label} ({b.airQuality01 * 100f:0}%)",
+            var fbRow = new VisualElement();
+            fbRow.style.flexDirection = FlexDirection.Row;
+            fbRow.style.alignItems = Align.Center;
+            fbRow.style.marginTop = 4;
+            var fbLab = new Label("Combustion Air Rule");
+            fbLab.style.color = T.TextSecondary;
+            fbLab.style.fontSize = 11;
+            fbLab.style.flexGrow = 1;
+            fbRow.Add(fbLab);
+            var fbBtn = T.SmallButton(s.allowAirFallback ? "Fallback: ON" : "Fallback: STRICT",
+                () => Mutate(() => ew.ToggleAirFallback()), s.allowAirFallback ? T.AccentAmber : T.AccentCyan);
+            fbBtn.style.height = 22;
+            fbBtn.style.fontSize = 10;
+            fbRow.Add(fbBtn);
+            specCard.Add(fbRow);
+            right.Add(specCard);
+
+            // Compact 2x3 balance sheet grid
+            var grid = new VisualElement();
+            grid.style.flexDirection = FlexDirection.Row;
+            grid.style.flexWrap = Wrap.Wrap;
+            grid.style.justifyContent = Justify.SpaceBetween;
+            grid.style.marginBottom = 6;
+
+            VisualElement MetricTile(string title, string val, Color accent)
+            {
+                var tile = new VisualElement();
+                tile.style.width = new Length(48.8f, LengthUnit.Percent);
+                tile.style.backgroundColor = new Color(0.08f, 0.11f, 0.15f, 0.85f);
+                tile.style.borderLeftWidth = 2;
+                tile.style.borderLeftColor = accent;
+                tile.style.borderTopLeftRadius = 3; tile.style.borderBottomLeftRadius = 3;
+                tile.style.borderTopRightRadius = 3; tile.style.borderBottomRightRadius = 3;
+                tile.style.paddingLeft = 8; tile.style.paddingRight = 6;
+                tile.style.paddingTop = 4; tile.style.paddingBottom = 4;
+                tile.style.marginBottom = 5;
+
+                var t = new Label(title);
+                t.style.fontSize = 9;
+                t.style.color = T.TextSecondary;
+                tile.Add(t);
+                var v = new Label(val);
+                v.style.fontSize = 12;
+                v.style.unityFontStyleAndWeight = FontStyle.Bold;
+                v.style.color = accent;
+                tile.Add(v);
+                return tile;
+            }
+
+            grid.Add(MetricTile("DISPLACEMENT", $"{F(b.displacementL, "0.#")} L", T.AccentCyan));
+            grid.Add(MetricTile("OUTPUT / TORQUE", $"{F(b.powerKw, "0")} kW · {F(b.torqueNm, "0")} Nm", T.AccentGreen));
+            grid.Add(MetricTile("PEAK RPM / SFC", $"{F(b.peakRpm, "0")} rpm · {F(b.sfcKgPerKwh, "0.00")}", T.TextSecondary));
+            grid.Add(MetricTile("INTAKE AIR", $"{air.Label} ({F(b.airQuality01 * 100f, "0")}%)",
                 air.Source == VoxelEngine.Thermal.AirSource.None ? T.AccentRed : T.AccentCyan));
-            p.Add(T.StatRow("H", "Heat Reject", $"{b.heatRejectionKw:0} / {b.coolingCapKw:0} kW",
+            grid.Add(MetricTile("HEAT / COOLING", $"{F(b.heatRejectionKw, "0")} / {F(b.coolingCapKw, "0")} kW",
                 b.heatRejectionKw > b.coolingCapKw ? T.AccentRed : T.AccentAmber));
-            p.Add(T.StatRow("M", "Mass", MassFormat.Format(b.massKg), T.AccentCyan));
+            grid.Add(MetricTile("ENGINE MASS", $"{F(b.massKg, "0.0")} kg", T.AccentCyan));
+            right.Add(grid);
 
-            p.Add(T.Spacer(6));
-            if (!b.IsValid)
-            {
-                var err = new Label("REFUSED: " + b.primaryRefusal);
-                err.style.color = T.AccentRed;
-                err.style.fontSize = 11;
-                err.style.whiteSpace = WhiteSpace.Normal;
-                err.style.marginBottom = 6;
-                p.Add(err);
-            }
-            else
-            {
-                var ok = new Label(ew.Built ? "SPEC BUILT · READY" : "SPEC VALID · COMMIT TO BUILD");
-                ok.style.color = T.AccentGreen;
-                ok.style.fontSize = 11;
-                ok.style.marginBottom = 6;
-                p.Add(ok);
-            }
+            // Live status / refusal banner
+            var banner = new VisualElement();
+            banner.style.paddingLeft = 9; banner.style.paddingRight = 9;
+            banner.style.paddingTop = 6; banner.style.paddingBottom = 6;
+            banner.style.borderTopLeftRadius = 4; banner.style.borderTopRightRadius = 4;
+            banner.style.borderBottomLeftRadius = 4; banner.style.borderBottomRightRadius = 4;
+            banner.style.borderLeftWidth = 3;
+            banner.style.backgroundColor = !b.IsValid
+                ? new Color(0.28f, 0.08f, 0.08f, 0.90f)
+                : new Color(0.08f, 0.22f, 0.14f, 0.85f);
+            banner.style.borderLeftColor = !b.IsValid ? T.AccentRed : T.AccentGreen;
+            banner.style.marginBottom = 8;
+
+            var bannerLbl = new Label(!b.IsValid
+                ? $"REFUSED: {b.primaryRefusal}"
+                : ew.Running ? "RUNNING · heat & mass active on block"
+                : ew.Built ? "SPEC BUILT · ready to run"
+                : "SPEC VALID · commit to build engine");
+            bannerLbl.style.fontSize = 10;
+            bannerLbl.style.color = !b.IsValid ? new Color(1f, 0.72f, 0.68f) : new Color(0.68f, 0.96f, 0.78f);
+            bannerLbl.style.whiteSpace = WhiteSpace.Normal;
+            banner.Add(bannerLbl);
+            right.Add(banner);
+
+            // Push footer cleanly to bottom of right column
+            var flexFill = new VisualElement();
+            flexFill.style.flexGrow = 1;
+            right.Add(flexFill);
 
             var actions = new VisualElement();
             actions.style.flexDirection = FlexDirection.Row;
-            var buildBtn = T.SmallButton(ew.Built ? "Recommit Spec" : "Build Spec", () => Refresh(() => ew.TryCommitBuild(out _)),
-                b.IsValid ? T.AccentCyan : T.AccentDim);
+
+            var buildBtn = T.SmallButton(ew.Built ? "RECOMMIT SPEC" : "BUILD SPEC",
+                () => Mutate(() => ew.TryCommitBuild(out _)),
+                b.IsValid ? T.AccentCyan : new Color(0.18f, 0.20f, 0.23f));
+            buildBtn.SetEnabled(b.IsValid);
+            buildBtn.style.flexGrow = 1;
+            buildBtn.style.height = 32;
+            buildBtn.style.fontSize = 11;
             buildBtn.style.marginRight = 6;
             actions.Add(buildBtn);
-            actions.Add(T.SmallButton(ew.Running ? "Stop Engine" : "Run Engine", () => Refresh(() => ew.SetRunning(!ew.Running)),
-                ew.Running ? T.AccentRed : (b.IsValid ? T.AccentGreen : T.AccentDim)));
-            p.Add(actions);
 
-            p.Add(T.Spacer(6));
-            AddThermalRow(p, ew);
+            bool canRun = b.IsValid && (ew.Built || ew.Running);
+            var runBtn = T.SmallButton(ew.Running ? "STOP ENGINE" : "RUN ENGINE",
+                () => Mutate(() => ew.SetRunning(!ew.Running)),
+                ew.Running ? T.AccentRed : (canRun ? T.AccentGreen : new Color(0.18f, 0.20f, 0.23f)));
+            runBtn.SetEnabled(b.IsValid);
+            runBtn.style.flexGrow = 1;
+            runBtn.style.height = 32;
+            runBtn.style.fontSize = 11;
+            actions.Add(runBtn);
+            right.Add(actions);
+
+            body.Add(right);
+            p.Add(body);
             IndustrialTheme.Frame(p);
             return p;
         }

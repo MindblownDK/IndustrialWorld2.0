@@ -1,9 +1,26 @@
 # IndustrialCrusaders — Changelog
 
 **Branch:** `Dev`  
-**Current Version:** `18.47.0`
+**Current Version:** `18.48.0`
 
 All release notes are maintained here so `Roadmap.md` remains focused on planned work and execution status.
+
+### [18.48.0] Engine Works Interactive 3D Preview Studio & Procedural Engine Bay
+
+**Type:** MINOR - replaces the single-column Engine Works panel with a centered two-column 3D studio workbench, adds a shared procedural 3D engine assembly builder covering all seven engine layouts (with live animation, exploded/cutaway inspection, thermal/refusal highlighting, and matching placed-block visuals), snaps cylinder counts cleanly per layout, and unifies number formatting with `InvariantCulture`. No save schema changes (fresh save not required).
+
+**GitHub title:** `[18.48.0] Engine Works 3D Studio: interactive preview, procedural engine assemblies, UI polish`
+
+#### Added
+
+- **Shared procedural 3D engine builder** (`Scripts/Maritime/EngineWorksMeshBuilder.cs`) — zero external asset dependencies, cached shared URP materials (`SubsystemRegistration` clear), and `MaterialPropertyBlock` tinting (zero per-frame material instances or allocations). Builds distinct silhouettes for `Inline`, `V`, `W`, `Radial`, `Boxer`, `Opposed`, and `Turbine` (compressor, combustor, nozzle, blades), reacting visibly to cylinder count, bore/stroke ratio, intake volume, and cooling hardware (`Air` fins, `RawWater` heat exchanger pipes, `ClosedLoop` radiator and hoses). Drives rotating crankshaft/flywheel/rotor blades and reciprocating pistons/rods when running, thermal exhaust color gradient, red highlight tint on offending parts when refused, and smooth exploded/cutaway separation.
+- **Interactive 3D preview studio** (`Scripts/GridSystem/UI/EngineWorksStudioView.cs`) — isolated `RenderTexture` rig on preview layer 31 with 3-point lighting, industrial turntable deck and rim glow, left-drag orbit, scroll zoom, right/middle-drag pan, `Reset View`, `Auto-Spin`, and `Exploded`/`Assembled` controls. Driven strictly by a UI Toolkit schedule (~30 Hz) while the panel is attached (zero `Update()` loops), preserving orbit/camera state across dial rebuilds and tearing down the `RenderTexture`, camera, lights, turntable materials, and rig immediately when closed.
+- **Matching placed-block 3D engine visual** (`Scripts/Maritime/GridEngineWorks.cs`) — reuses `EngineWorksMeshBuilder` to mount a compact physical engine model on built `GridEngineWorks` blocks (rebuilt only on build/restore/state change, animated on the existing `0.2 s` `FixedUpdate()` while running, cleaned up on disable/remove).
+
+#### Changed
+
+- **Two-column Engine Works workbench** (`Scripts/GridSystem/UI/GridBlockUI.cs`) — centered 2-column dashboard (~60% 3D studio viewport on the left, ~40% tightly aligned spec steppers, 2x3 metric tiles, refusal/status banner, and pinned `BUILD SPEC` / `RUN ENGINE` footer on the right) with clear disabled/active/running button states.
+- **Layout-aware cylinder snapping & `InvariantCulture` formatting** (`Scripts/Maritime/GridEngineWorks.cs`, `Scripts/GridSystem/UI/GridBlockUI.cs`) — snaps paired layouts cleanly (`V`/`Boxer`/`Opposed` even `2..16`, `W` multiples of 3 `6..15`, `Radial` odd star `3..15`, `Inline`/`Turbine` step 1 `1..16`) including when switching layouts. All numeric formatting in the panel, viewport badge, refusals, and `StatusLine` now uses `CultureInfo.InvariantCulture`.
 
 ### [18.47.0] Engine Works (Vertical Slice 1)
 
