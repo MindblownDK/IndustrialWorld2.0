@@ -1,9 +1,31 @@
 # IndustrialCrusaders — Changelog
 
 **Branch:** `Dev`  
-**Current Version:** `18.41.0`
+**Current Version:** `18.42.0`
 
 All release notes are maintained here so `Roadmap.md` remains focused on planned work and execution status.
+
+### [18.42.0] Offline Switch Guards and GridH2O2Generator Buffer Persistence
+
+**Type:** MINOR - prevents switched-off `OilRefinery`, `DistillationPlant`, and `Biofarm` units from generating offline catch-up batches, persists their `UserEnabled` flag across save/load, and persists `GridH2O2Generator` water/H2/O2 buffers plus its `voidOverflow` toggle. Additive save fields only (existing saves continue to work; fresh save not required).
+
+**GitHub title:** `[18.42.0] Respect UserEnabled during offline catch-up and persist GridH2O2Generator buffers`
+
+#### Fixed
+
+- **`OilRefinery`, `DistillationPlant`, and `Biofarm` offline catch-up ignored `UserEnabled`.** All three now persist `userEnabled` inside `MachineProcessState` extras (defaulting to `true` for older saves), restore it before claiming offline time, and exit `SettleOfflineProduction` immediately when `!UserEnabled`.
+- **`GridH2O2Generator` lost up to 600 L of internal buffers and reset `voidOverflow` on every reload.** `WorldStatePersistence` now saves and restores `waterStored`, `h2Stored`, `o2Stored` (clamped to `[0, capacity]`), and `voidOverflow` via additive `hasGridH2O2State` fields on `SavedGridBlock` (mirroring `hasGridBiofarmState`).
+
+#### Validation
+
+- `git diff --check`, C# lexical delimiter/balance checks on all 4 edited `.cs` files, `Changelog.md` ASCII check, and `Roadmap.md` 5-round cap check passed.
+- The unimplemented speed-unit (`m/s` vs `km/s`) setting remains in `Roadmap.md` Open Scope.
+- Unity compilation and runtime/playtest validation were not available; no build or in-game success is claimed.
+
+#### Manual Unity steps
+
+- None. No fresh save, prefab, scene, setup-wizard, or `.meta` changes are required.
+- Optional runtime check: switch off an `OilRefinery` or `DistillationPlant`, save/reload, and confirm no offline batches run; verify a `GridH2O2Generator` retains its water, H2, O2 levels and `voidOverflow` toggle across save/reload.
 
 ### [18.41.0] Replace StorageNetwork Scene Scans with Explicit Registries
 

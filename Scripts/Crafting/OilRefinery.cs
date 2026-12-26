@@ -152,6 +152,7 @@ namespace VoxelEngine.Crafting
             state.progressSeconds = Mathf.Max(0f, _progress);
             if (isActiveAndEnabled) _offline.Touch();
             state.SetText("offlineClock", _offline.lastServicedAt.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
+            state.SetExtra("userEnabled", UserEnabled ? 1f : 0f);
             MachineProcessPersistence.CaptureTanks(state, FluidTanks);
         }
 
@@ -173,6 +174,7 @@ namespace VoxelEngine.Crafting
                     System.Globalization.CultureInfo.InvariantCulture, out double last)
                 || double.IsNaN(last) || double.IsInfinity(last) || last < 0d || last > now) last = now;
             _offline.lastServicedAt = last;
+            UserEnabled = state.GetExtra("userEnabled", 1f) > 0.5f;
             SettleOfflineProduction(_offline.Claim());
         }
 
@@ -240,7 +242,7 @@ namespace VoxelEngine.Crafting
         {
             LastOfflineBatches = 0;
             OfflineCatchUpCapped = false;
-            if (seconds <= 0f) return;
+            if (!UserEnabled || seconds <= 0f) return;
             if (_current == null) _current = FindRecipe();
             float work = seconds * Mathf.Max(0.01f, SpeedMultiplier);
             for (int i = 0; i < MaxOfflineBatches && work > 0f && _current != null; i++)

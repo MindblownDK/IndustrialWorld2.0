@@ -101,12 +101,14 @@ namespace VoxelEngine.Building
             state.SetExtra("biofarmOfflineElapsed", (float)Mathf.Min((float)_offline.ElapsedRaw,
                 (float)VoxelEngine.Simulation.OfflineClock.MaxCatchUpSeconds));
             state.SetExtra("biofarmPendingSeconds", _offlinePendingSeconds);
+            state.SetExtra("userEnabled", UserEnabled ? 1f : 0f);
         }
 
         public void RestoreProcessState(VoxelEngine.Crafting.MachineProcessState state)
         {
             if (state == null) return;
             EnsureContainers();
+            UserEnabled = state.GetExtra("userEnabled", 1f) > 0.5f;
             OxygenBuffer = Mathf.Clamp(state.GetExtra("biofarmOxygen", OxygenBuffer), 0f, Mathf.Max(0f, bufferCapacity));
             BiomassTimeRemaining = Mathf.Max(0f, state.GetExtra("biofarmFuelSeconds", BiomassTimeRemaining));
             float elapsed = Mathf.Clamp(state.GetExtra("biofarmOfflineElapsed", 0f), 0f,
@@ -118,7 +120,7 @@ namespace VoxelEngine.Building
         private void SettleOfflineProduction(float seconds)
         {
             LastOfflineOxygen = 0f;
-            if (seconds <= 0f || oxygenPerSecond <= 0f || bufferCapacity <= OxygenBuffer) return;
+            if (!UserEnabled || seconds <= 0f || oxygenPerSecond <= 0f || bufferCapacity <= OxygenBuffer) return;
 
             float availableFuel = BiomassTimeRemaining;
             for (int i = 0; i < biomassInput.Size; i++)

@@ -2831,6 +2831,15 @@ namespace VoxelEngine.Persistence
                 savedBlock.gridBiofarmPendingSeconds = biofarmBlock.OfflinePendingSeconds;
             }
 
+            if (block is VoxelEngine.GridSystem.GridH2O2Generator h2o2Block)
+            {
+                savedBlock.hasGridH2O2State = true;
+                savedBlock.gridH2O2Water = h2o2Block.waterStored;
+                savedBlock.gridH2O2H2 = h2o2Block.h2Stored;
+                savedBlock.gridH2O2O2 = h2o2Block.o2Stored;
+                savedBlock.gridH2O2VoidOverflow = h2o2Block.voidOverflow;
+            }
+
             if (block is VoxelEngine.GridSystem.GridSteamEngine engineBlock)
             {
                 savedBlock.hasSteamEngineState = true;
@@ -3072,6 +3081,13 @@ namespace VoxelEngine.Persistence
                 restoredBiofarm.RestoreOfflineState(saved.gridBiofarmWater, saved.gridBiofarmOxygen,
                     saved.gridBiofarmFuel, saved.gridBiofarmLastServicedAt,
                     saved.gridBiofarmPendingSeconds, settleOffline);
+            if (saved.hasGridH2O2State && block is VoxelEngine.GridSystem.GridH2O2Generator restoredH2O2)
+            {
+                restoredH2O2.waterStored = Mathf.Clamp(saved.gridH2O2Water, 0f, Mathf.Max(0f, restoredH2O2.waterCapacity));
+                restoredH2O2.h2Stored = Mathf.Clamp(saved.gridH2O2H2, 0f, Mathf.Max(0f, restoredH2O2.h2Capacity));
+                restoredH2O2.o2Stored = Mathf.Clamp(saved.gridH2O2O2, 0f, Mathf.Max(0f, restoredH2O2.o2Capacity));
+                restoredH2O2.voidOverflow = saved.gridH2O2VoidOverflow;
+            }
         }
 
         /// <summary>One grid block's live state as JSON - the same payload the save
@@ -6265,6 +6281,12 @@ namespace VoxelEngine.Persistence
             public float gridBiofarmFuel;
             public double gridBiofarmLastServicedAt;
             public float gridBiofarmPendingSeconds;
+            // Additive 18.42.0: GridH2O2Generator internal fluid/gas buffers and overflow toggle.
+            public bool hasGridH2O2State;
+            public float gridH2O2Water;
+            public float gridH2O2H2;
+            public float gridH2O2O2;
+            public bool gridH2O2VoidOverflow;
             public bool hasGridDisplayState;
             public int gridDisplayKind;
             public int gridDisplaySource;

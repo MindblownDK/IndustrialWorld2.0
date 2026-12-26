@@ -1,8 +1,8 @@
 # 🏭 IndustrialCrusaders — Factory-Forward Development Roadmap
 
 **Branch:** `Dev`  
-**Current Version:** `18.41.0`
-**Roadmap Version:** `18.41.0`
+**Current Version:** `18.42.0`
+**Roadmap Version:** `18.42.0`
 **Date:** 26-12-2026
 **Status:** Working dev version.
 **Release Notes:** [`Changelog.md`](Changelog.md)
@@ -30,6 +30,11 @@
 
 ## 0. Recently Done
 
+### 18.42.0 - Offline Switch Guards & GridH2O2Generator Persistence
+- OilRefinery, DistillationPlant and Biofarm persist UserEnabled and skip offline catch-up when switched off
+- WorldStatePersistence saves/restores GridH2O2Generator water, H2, O2 buffers and voidOverflow toggle
+- Speed-unit display setting (m/s vs km/s) remains queued in Open Scope
+
 ### 18.41.0 - Explicit StorageNetwork Registries & FlareStack Cache
 - StorageNetwork.Rebuild replaces 15 per-second FindObjectsByType scans with device and cable registries
 - All 14 storage-network device scripts and DataCable register in OnEnable/OnDisable
@@ -49,11 +54,6 @@
 - GridBiofarm, GridElectricFurnace and GridH2O2Generator use single 0.2 s FixedUpdate accumulators
 - GridBiofarm.IsBiomass replaces ToLowerInvariant with OrdinalIgnoreCase checks
 - GridElectricFurnace pauses at smeltSeconds when its output container is full
-
-### 18.38.0 - Remaining Stationary Machines on the Tick Manager
-- StationaryChemicalPlant, CatalyticCracker, ElectricFurnace, Furnace and Pumpjack tick via SimulationTickManager/IMachine
-- CatalyticCracker keeps only dial needle easing and gated glow writes in Update
-- ElectricFurnace maps IMachine.UserEnabled to its existing userEnabled toggle
 
 ### Locked Decisions
 - **Networking stack:** Fish-Net (free, MIT, actively maintained, better performance headroom than Mirror, cleaner API than NGO for this scale).

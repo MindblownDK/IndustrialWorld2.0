@@ -1,6 +1,6 @@
 # IndustrialCrusaders — Active Systems Map
 
-**Branch:** `Dev` · **Audit version:** `18.41.0` · **Scope audited:** `StorageNetwork.Rebuild()` (replaced 15 per-second `FindObjectsByType` scans with explicit device/cable registration across 14 device scripts + `DataCable`) and `FlareStack.FluidTanks` cached view array.
+**Branch:** `Dev` · **Audit version:** `18.42.0` · **Scope audited:** offline catch-up switch gating and persistence on `OilRefinery`, `DistillationPlant`, and `Biofarm` (`UserEnabled` saved in `MachineProcessState` and checked before `SettleOfflineProduction`), plus `GridH2O2Generator` buffer and `voidOverflow` persistence in `WorldStatePersistence`.
 
 This file is the one-page answer to "what owns what". Keep it current: one row per system, the script that owns the state, and what it must not start doing. If a system is not in this table, it is either editor-only or it has been deleted — there is no third case.
 
@@ -41,7 +41,7 @@ This file is the one-page answer to "what owns what". Keep it current: one row p
 | **Audio preferences** | `Settings/GameSettings`, `FX/AudioManager`, `UI/SettingsUI` | persisted mute/volume and startup application to mixer/listener; Audio tab control state | wait for a settings interaction before applying saved audio |
 | **World save management** | `Menu/MainMenuController`, `Menu/WorldSession`, `Persistence/WorldStatePersistence` | saved-world listing, autosave slots, confirmed restore of a validated `.previous` snapshot with rollback copy | replace a current save without confirmation or validating its player record; delete a world directly from its row without confirmation |
 | **HUD layers** | `UI/InteractionHud`, `UI/WorldInspectionHud`, `BuildCostHud`, `VitalsHud`, `PingMarkerHud`, `TeamLocatorHud`, `CockpitAlertHud`, … | contextual prompts, cached crosshair inspection, waymark/route/cargo-pad status, and markers | allocate a ray-hit array on each probe; rebuild a string when nothing changed |
-| **Persistence** | `Persistence/WorldStatePersistence` (7,223 lines — the single save authority) | world, player, grid and machine saves | be a second place that resolves item ids |
+| **Persistence** | `Persistence/WorldStatePersistence` (7,245 lines — the single save authority) | world, player, grid and machine saves (including `GridBiofarm` and `GridH2O2Generator` buffers) | be a second place that resolves item ids |
 | **Editor / authoring** | `Editor/Core/VoxelEngineSetupWindow` (17,585 lines), `Editor/**` | every prefab, item, recipe and research node | run at runtime; `#if UNITY_EDITOR` only |
 
 **Rules the map exists to enforce**
