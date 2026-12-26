@@ -1905,6 +1905,16 @@ namespace VoxelEngine.Persistence
                 return SerializeContainer(gridBiofarm.biomassInput);
             }
 
+            // 18.37.1: static Biofarm biomass input and port routing (offline catch-up reads this container).
+            var biofarm = go.GetComponentInChildren<VoxelEngine.Building.Biofarm>(true);
+            if (biofarm != null)
+            {
+                biofarm.EnsureContainers();
+                var sc = SerializeContainer(biofarm.biomassInput);
+                AttachPortSnapshot(go, sc);
+                return sc;
+            }
+
             // 18.5.0-dev: the grid farm plots keep two containers - the seed bin and the
             // harvest bin - so a stack of seeds and a waiting crop both survive a reload.
             var farmPlot = go.GetComponentInChildren<VoxelEngine.GridSystem.GridFarmPlotBase>(true);
@@ -5492,6 +5502,17 @@ namespace VoxelEngine.Persistence
             {
                 gridBiofarmRestore.EnsureBiomassInput();
                 DeserializeInto(gridBiofarmRestore.biomassInput, sc);
+                return;
+            }
+
+            // 18.37.1: mirror of CaptureContainer for static Biofarm so biomass survives reload
+            // and is already present before RestoreProcessState queues offline catch-up.
+            var biofarmRestore = go.GetComponentInChildren<VoxelEngine.Building.Biofarm>(true);
+            if (biofarmRestore != null)
+            {
+                biofarmRestore.EnsureContainers();
+                DeserializeInto(biofarmRestore.biomassInput, sc);
+                RestorePortSnapshot(go, sc);
                 return;
             }
 

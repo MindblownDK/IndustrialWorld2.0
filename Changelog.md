@@ -1,9 +1,33 @@
 # IndustrialCrusaders — Changelog
 
 **Branch:** `Dev`  
-**Current Version:** `18.37.0`
+**Current Version:** `18.37.1`
 
 All release notes are maintained here so `Roadmap.md` remains focused on planned work and execution status.
+
+### [18.37.1] Static Biofarm Persistence and Machine Loop Stabilization
+
+**Type:** PATCH - fixes static Biofarm save/load biomass loss and removes residual per-frame/per-physics-step allocations, repeated hierarchy lookups, and mid-batch progress drops in Distillation Plant, Catalytic Cracker, Grid Refinery, and Grid Chemical Plant. Save-compatible: no new features, schema breaks, recipe changes, prefab changes, network changes, or `.meta` changes.
+
+**GitHub title:** `[18.37.1] Fix static Biofarm persistence and stabilize machine loops`
+
+#### Fixed
+
+- **Static `Biofarm` biomass input and port routing now save and restore in `WorldStatePersistence`.** Previously only `GridBiofarm` was serialized, so every save/load silently cleared stored biomass in static Biofarms (breaking offline oxygen catch-up from stored fuel) and dropped custom port routing. The restore runs directly before `RestoreProcessState` so items are present before offline catch-up is queued; older saves without a container record continue loading cleanly.
+- **`DistillationPlant` no longer retries `AutoWireGauges()` every render frame when a gauge pivot is missing.** A one-shot `_gaugesAutoWired` guard prevents repeated `transform.Find` calls and array/list allocations on legacy or custom instances, and `UpdateGauges()` skips writing `needle.localRotation` once a needle has settled at its target angle.
+- **`GridRefinery` and `GridChemicalPlant` now run on a throttled 0.2 s accumulator with reused cargo/fluid buffers and no per-step recipe-list allocation.** Previously both ran at 50 Hz in `FixedUpdate` and allocated `new List<ItemContainer>()`, `new GridFluidStore(...)`, and a single-element `List<ProcessingRecipe>` when a recipe was locked. `ProcessingRecipeRunner` gains zero-alloc buffer overloads while keeping existing signatures intact.
+- **`GridRefinery`, `GridChemicalPlant`, and `CatalyticCracker` now pause at batch duration when `Run()` returns `false`.** Previously a full output tank or cargo hold silently discarded completed batch progress instead of waiting for space like `OilRefinery` and `DistillationPlant`.
+- **`CatalyticCracker` eliminates per-frame and per-recipe `new[]` container allocations and `ToLowerInvariant()` string allocations in `Update()`.** Cached single-slot input/output arrays and `OrdinalIgnoreCase` substring checks replace them, and `reactorGlowLight` skips native writes while cold and unchanged.
+
+#### Validation
+
+- `git diff --check` and C# lexical delimiter/balance checks passed on all modified scripts.
+- Unity compilation and runtime/playtest validation were not available; no build or in-game success is claimed.
+
+#### Manual Unity steps
+
+- None. No scene, prefab, item, recipe, research, network wire format, or `.meta` changes are required.
+- For runtime verification, place biomass in a static Biofarm, save and reload, and confirm the biomass stack and port routing survive and offline oxygen catch-up accounts for stored biomass.
 
 ### [18.37.0] Per-Stop Vehicle Cargo Directions
 

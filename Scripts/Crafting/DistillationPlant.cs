@@ -84,6 +84,7 @@ namespace VoxelEngine.Crafting
         private MachineFluidTank[] _allTanks;   // feed + 6 cuts, cached
         private readonly ItemContainer[] _inArr = new ItemContainer[1], _outArr = new ItemContainer[1];
         private PlantFluidStore _fluidStore;
+        [System.NonSerialized] private bool _gaugesAutoWired;
 
         public IReadOnlyList<MachineFluidTank> FluidTanks => AllTanks();
 
@@ -130,6 +131,7 @@ namespace VoxelEngine.Crafting
                 /// <summary>Auto-find dial needle pivots in children for instances placed in existing scenes.</summary>
         public void AutoWireGauges()
         {
+            _gaugesAutoWired = true;
             var wanted = new[] {
                 "Gauge_CrudeFeed", "Gauge_LPG", "Gauge_Naphtha", "Gauge_Kerosene",
                 "Gauge_Diesel", "Gauge_Gasoline", "Gauge_HeavyFuelOil", "Gauge_RefinedFeed"
@@ -351,7 +353,7 @@ namespace VoxelEngine.Crafting
         /// </summary>
         private void UpdateGauges()
         {
-            if (gaugeNeedles == null || gaugeNeedles.Count == 0 || gaugeNeedles[0] == null)
+            if (gaugeNeedles == null || gaugeNeedles.Count == 0 || (gaugeNeedles[0] == null && !_gaugesAutoWired))
                 AutoWireGauges();
             if (gaugeNeedles == null || gaugeNeedles.Count == 0) return;
             var tanks = AllTanks();
@@ -367,6 +369,7 @@ namespace VoxelEngine.Crafting
                 float target = Mathf.Lerp(-135f, 135f, f);
                 float current = needle.localEulerAngles.z;
                 if (current > 180f) current -= 360f;
+                if (Mathf.Abs(Mathf.DeltaAngle(current, target)) <= 0.01f) continue;
                 float step = Mathf.Max(1f, needleSwingDegPerSecond) * Time.deltaTime;
                 float eased = Mathf.MoveTowardsAngle(current, target, step);
                 needle.localRotation = Quaternion.Euler(0f, 0f, eased);

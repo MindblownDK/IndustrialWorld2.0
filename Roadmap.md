@@ -1,9 +1,9 @@
 # 🏭 IndustrialCrusaders — Factory-Forward Development Roadmap
 
 **Branch:** `Dev`  
-**Current Version:** `18.37.0`
-**Roadmap Version:** `18.37.0`
-**Date:** 28-11-2026
+**Current Version:** `18.37.1`
+**Roadmap Version:** `18.37.1`
+**Date:** 26-12-2026
 **Status:** Working dev version.
 **Release Notes:** [`Changelog.md`](Changelog.md)
 
@@ -30,6 +30,11 @@
 
 ## 0. Recently Done
 
+### 18.37.1 - Static Biofarm Persistence and Loop Stabilization
+- Static Biofarm biomass input and port routing persist across save/load before offline catch-up
+- Distillation Plant guards one-shot gauge auto-wiring and skips settled needle writes
+- Grid Refinery, Grid Chemical Plant and Catalytic Cracker reuse buffers and pause when outputs are full
+
 ### 18.37.0 - Per-Stop Vehicle Cargo Directions
 - Home and far route ends each select OFF, LOAD or UNLOAD
 - Grid Connectors and Drone Ports apply only the direction assigned to their stop
@@ -49,11 +54,6 @@
 - Docked grid vehicles exchange cargo with nearby Provider chests through the existing logistics path
 - Per-stop vehicle cargo intent governs metered handoff on the DroneNetwork tick
 - Port and docking connector inspection report handoff state
-
-### 18.34.0 - Heavy Lift Drone Port Mode
-- Source ports can double effective payload capacity with a saved carrier mode
-- Heavy Lift trades 20% speed for 50% more flight energy
-- Port UI and aimed inspection show mode and effective item capacity
 
 ### Locked Decisions
 - **Networking stack:** Fish-Net (free, MIT, actively maintained, better performance headroom than Mirror, cleaner API than NGO for this scale).

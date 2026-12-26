@@ -10,6 +10,7 @@
 using System.Collections.Generic;
 using UnityEngine;
 using VoxelEngine.Crafting;
+using VoxelEngine.Items;
 
 namespace VoxelEngine.GridSystem
 {
@@ -23,6 +24,11 @@ namespace VoxelEngine.GridSystem
 
         private ProcessingRecipe _current;
         private float _progress;
+        private float _tickAccum;
+        private readonly List<ItemContainer> _cargoBuf = new();
+        private GridFluidStore _fluidStore;
+        private GridEntity _fluidStoreGrid;
+        private const float TickInterval = 0.2f;
 
         public ProcessingRecipe Current => _current;
         public float Progress01 => _current == null ? 0f : Mathf.Clamp01(_progress / Mathf.Max(0.1f, _current.secondsPerBatch));
@@ -38,19 +44,32 @@ namespace VoxelEngine.GridSystem
 
         private void FixedUpdate()
         {
-            if (!Enabled || Grid == null || !Grid.HasPower) { _progress = 0f; return; }
+            if (!Enabled || Grid == null || !Grid.HasPower) { _progress = 0f; _tickAccum = 0f; return; }
+
+            _tickAccum += Time.fixedDeltaTime;
+            if (_tickAccum < TickInterval) return;
+            float dt = _tickAccum;
+            _tickAccum = 0f;
+
+            if (_fluidStore == null || _fluidStoreGrid != Grid)
+            {
+                _fluidStoreGrid = Grid;
+                _fluidStore = new GridFluidStore(Grid, this);
+            }
 
             var runner = new GridProcessingContext(Grid, this);
-            var pool = selectedRecipe != null
-                ? new System.Collections.Generic.List<ProcessingRecipe> { selectedRecipe }
-                : knownRecipes;
-            if (_current == null) _current = runner.FindRunnable(pool);
+            if (_current == null) _current = runner.FindRunnable(knownRecipes, selectedRecipe, _cargoBuf, _fluidStore);
             if (_current == null) { _progress = 0f; return; }
 
-            _progress += Time.fixedDeltaTime;
-            if (_progress >= Mathf.Max(0.1f, _current.secondsPerBatch))
+            float duration = Mathf.Max(0.1f, _current.secondsPerBatch);
+            _progress += dt;
+            if (_progress >= duration)
             {
-                runner.Run(_current);
+                if (!runner.Run(_current, _cargoBuf, _fluidStore))
+                {
+                    _progress = duration;             // output full: pause until space frees up
+                    return;
+                }
                 _progress = 0f;
                 _current = null;
             }

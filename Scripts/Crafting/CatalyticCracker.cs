@@ -73,6 +73,8 @@ namespace VoxelEngine.Crafting
         private float _progress;
         private PowerConsumer _power;
         private MachineFluidStore _store;
+        private readonly ItemContainer[] _inArr = new ItemContainer[1], _outArr = new ItemContainer[1];
+        private float _lastGlowRatio = -1f;
 
         // ── Machine process persistence (9.57.0-dev) ────────────────────────
         // The reactor is the one machine in the game whose state is not just a timer:
@@ -148,6 +150,8 @@ namespace VoxelEngine.Crafting
         {
             if (inputC  == null) inputC  = new ItemContainer("Inputs",  INPUT_SLOTS);  else inputC.Resize(INPUT_SLOTS);
             if (outputC == null) outputC = new ItemContainer("Outputs", OUTPUT_SLOTS); else outputC.Resize(OUTPUT_SLOTS);
+            _inArr[0] = inputC;
+            _outArr[0] = outputC;
             // 18.15.0-dev: the cracker finishes batches, so it honours all three module roles.
             upgradeC = VoxelEngine.Simulation.MachineModules.Prepare(
                 upgradeC, "Upgrades", UPGRADE_SLOTS, VoxelEngine.Items.MachineModuleSupport.All);
@@ -212,13 +216,17 @@ namespace VoxelEngine.Crafting
             // Dial needles animation: -135° (min) to +135° (max)
             AnimateNeedles(dt);
 
-            // Reactor sight glass glow
+            // Reactor sight glass glow (skip writes while cold/unchanged).
             if (reactorGlowLight != null)
             {
-                float tempRatio = Mathf.Clamp01(reactorTemperatureC / targetOperatingTempC);
-                float flicker = 1f + 0.08f * Mathf.Sin(Time.time * 18f);
-                reactorGlowLight.intensity = (isProcessing ? 2.5f : 0.4f * tempRatio) * tempRatio * flicker;
-                reactorGlowLight.color = Color.Lerp(new Color(0.2f, 0.4f, 0.9f), new Color(1.0f, 0.55f, 0.15f), tempRatio);
+                float tempRatio = targetOperatingTempC > 0f ? Mathf.Clamp01(reactorTemperatureC / targetOperatingTempC) : 0f;
+                if (isProcessing || Mathf.Abs(tempRatio - _lastGlowRatio) > 0.001f)
+                {
+                    _lastGlowRatio = tempRatio;
+                    float flicker = isProcessing ? 1f + 0.08f * Mathf.Sin(Time.time * 18f) : 1f;
+                    reactorGlowLight.intensity = (isProcessing ? 2.5f : 0.4f * tempRatio) * tempRatio * flicker;
+                    reactorGlowLight.color = Color.Lerp(new Color(0.2f, 0.4f, 0.9f), new Color(1.0f, 0.55f, 0.15f), tempRatio);
+                }
             }
 
             // Check catalyst replenishment from input inventory
@@ -236,8 +244,11 @@ namespace VoxelEngine.Crafting
             {
                 var stack = inputC.GetSlot(i);
                 if (stack == null || stack.IsEmpty || stack.item == null) continue;
-                string itemName = stack.item.name.ToLowerInvariant();
-                if (itemName.Contains("catalyst") || itemName.Contains("zeolite") || itemName.Contains("platinum"))
+                string itemName = stack.item.name;
+                if (itemName != null
+                    && (itemName.IndexOf("catalyst", System.StringComparison.OrdinalIgnoreCase) >= 0
+                     || itemName.IndexOf("zeolite", System.StringComparison.OrdinalIgnoreCase) >= 0
+                     || itemName.IndexOf("platinum", System.StringComparison.OrdinalIgnoreCase) >= 0))
                 {
                     inputC.Remove(stack.item, 1);
                     catalystBedPercent = Mathf.Min(100f, catalystBedPercent + 50f);
@@ -251,7 +262,7 @@ namespace VoxelEngine.Crafting
             EnsureContainers();
 
             // Recipe selection
-            if (_current == null || !ProcessingExecutor.CanRun(_current, new[] { inputC }, new[] { outputC }, _store))
+            if (_current == null || !ProcessingExecutor.CanRun(_current, _inArr, _outArr, _store))
             {
                 _current = PickBestRecipe();
                 if (_current == null)
@@ -278,15 +289,18 @@ namespace VoxelEngine.Crafting
             float speedMul = CrackingEfficiency01 * Mathf.Max(0.01f, Modules.speedMultiplier);
             _progress += dt * speedMul;
 
-            if (_progress >= _current.secondsPerBatch)
+            float duration = Mathf.Max(0.1f, _current.secondsPerBatch);
+            if (_progress >= duration)
             {
-                if (ProcessingExecutor.Run(_current, new[] { inputC }, new[] { outputC }, _store))
+                if (!ProcessingExecutor.Run(_current, _inArr, _outArr, _store))
                 {
-                    catalystBedPercent = Mathf.Max(5f, catalystBedPercent - catalystDecayPerBatch);
-                    // 18.15.0-dev: a socketed Yield module can hand one extra unit of the
-                    // batch's main product after a successful cracking run.
-                    VoxelEngine.Simulation.MachineModules.RollBonusUnit(Modules, outputC, _current.outputs);
+                    _progress = duration; // output full: pause until space frees up
+                    return;
                 }
+                catalystBedPercent = Mathf.Max(5f, catalystBedPercent - catalystDecayPerBatch);
+                // 18.15.0-dev: a socketed Yield module can hand one extra unit of the
+                // batch's main product after a successful cracking run.
+                VoxelEngine.Simulation.MachineModules.RollBonusUnit(Modules, outputC, _current.outputs);
                 _progress = 0f;
             }
         }
@@ -294,9 +308,10 @@ namespace VoxelEngine.Crafting
         private ProcessingRecipe PickBestRecipe()
         {
             if (knownRecipes == null || knownRecipes.Count == 0) return null;
-            foreach (var r in knownRecipes)
+            for (int i = 0; i < knownRecipes.Count; i++)
             {
-                if (r != null && ProcessingExecutor.CanRun(r, new[] { inputC }, new[] { outputC }, _store))
+                var r = knownRecipes[i];
+                if (r != null && ProcessingExecutor.CanRun(r, _inArr, _outArr, _store))
                     return r;
             }
             return null;
