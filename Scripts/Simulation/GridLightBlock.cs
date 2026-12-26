@@ -197,9 +197,9 @@ namespace VoxelEngine.Simulation
             if (_motionCheckTimer > 0f) return;
             _motionCheckTimer = 0.20f;
 
-            var players = Object.FindObjectsByType<VoxelEngine.Player.PlayerController>(FindObjectsInactive.Exclude);
+            var players = VoxelEngine.Player.PlayerController.Active;
             float radiusSqr = Mathf.Max(0.1f, motionRadius) * Mathf.Max(0.1f, motionRadius);
-            for (int i = 0; i < players.Length; i++)
+            for (int i = 0; i < players.Count; i++)
             {
                 if (players[i] == null) continue;
                 if ((players[i].transform.position - transform.position).sqrMagnitude <= radiusSqr)

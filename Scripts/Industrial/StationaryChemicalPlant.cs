@@ -17,7 +17,7 @@ namespace VoxelEngine.Industrial
     [RequireComponent(typeof(CraftingStation))]
     [RequireComponent(typeof(PortConfig))]
     [RequireComponent(typeof(ItemPortRouting))]
-    public class StationaryChemicalPlant : MonoBehaviour, IItemPortHost, IMachineProcessState
+    public class StationaryChemicalPlant : MonoBehaviour, IItemPortHost, IMachineProcessState, VoxelEngine.Simulation.IMachine
     {
         public const int INPUT_SLOTS   = 3;
         public const int OUTPUT_SLOTS  = 3;
@@ -36,7 +36,13 @@ namespace VoxelEngine.Industrial
         [Header("Fluid Tanks")]
         public MachineFluidTank fluidIn  = new MachineFluidTank("Fluid In",  2000f, LiquidType.RefinedOil, autoType: true);
         public MachineFluidTank fluidOut = new MachineFluidTank("Fluid Out", 2000f, LiquidType.LiquidFuel, autoType: true);
-        public IReadOnlyList<MachineFluidTank> FluidTanks => new[] { fluidIn, fluidOut };
+        private readonly MachineFluidTank[] _fluidTankView = new MachineFluidTank[2];
+        private readonly ItemContainer[] _inArr = new ItemContainer[1], _outArr = new ItemContainer[1];
+        private MachineFluidStore _fluidStore;
+        public IReadOnlyList<MachineFluidTank> FluidTanks
+        {
+            get { _fluidTankView[0] = fluidIn; _fluidTankView[1] = fluidOut; return _fluidTankView; }
+        }
 
         [Header("Tuning")]
         public float baseWattsPerSecond = 720f;
@@ -54,18 +60,37 @@ namespace VoxelEngine.Industrial
         public VoxelEngine.Simulation.MachineModuleProfile Modules { get; private set; }
             = VoxelEngine.Simulation.MachineModuleProfile.Identity;
 
+        // ── IMachine ──────────────────────────────────────────────────
+        public string MachineName => "Chemical Plant";
+        public bool IsActive => _current != null && _progress > 0f && UserEnabled;
+        public bool UserEnabled { get; set; } = true;
+
         private void Awake()
         {
             EnsureContainers();
+            VoxelEngine.Simulation.SimulationTickManager.EnsureInstance();
             _power = GetComponent<PowerConsumer>();
             if (_power == null) _power = gameObject.AddComponent<PowerConsumer>();
             _power.connectRadius = 1.8f;
+        }
+
+        private void OnEnable()
+        {
+            VoxelEngine.Simulation.SimulationTickManager.EnsureInstance();
+            VoxelEngine.Simulation.SimulationTickManager.Instance?.Register(this, this);
+        }
+
+        private void OnDisable()
+        {
+            VoxelEngine.Simulation.SimulationTickManager.Instance?.Unregister(this);
         }
 
         public void EnsureContainers()
         {
             if (inputC  == null) inputC  = new ItemContainer("Inputs",  INPUT_SLOTS);  else inputC.Resize(INPUT_SLOTS);
             if (outputC == null) outputC = new ItemContainer("Outputs", OUTPUT_SLOTS); else outputC.Resize(OUTPUT_SLOTS);
+            _inArr[0] = inputC;
+            _outArr[0] = outputC;
             // 18.15.0-dev: the plant finishes batches, so it honours all three module roles.
             upgradeC = VoxelEngine.Simulation.MachineModules.Prepare(
                 upgradeC, "Upgrades", UPGRADE_SLOTS, MachineModuleSupport.All);
@@ -141,9 +166,17 @@ namespace VoxelEngine.Industrial
             return _portContainers;
         }
 
-        private void Update()
+        // Driven by SimulationTickManager on a fixed tick (18.38.0) instead of per-frame Update().
+        public void SimulationTick(float dt)
         {
             EnsureContainers();
+
+            if (!UserEnabled)
+            {
+                CurrentWattage = 0f;
+                if (_power != null) _power.wattsPerSecond = 0f;
+                return;
+            }
 
             // 18.15.0-dev: an Efficiency module cuts the running draw, exactly as it does on
             // the refinery, the furnace and every other machine with module slots.
@@ -159,14 +192,14 @@ namespace VoxelEngine.Industrial
             if (_current == null) { _progress = 0f; return; }
 
             // 18.15.0-dev: a Speed module advances the batch faster.
-            _progress += Time.deltaTime * Mathf.Max(0.01f, Modules.speedMultiplier);
+            _progress += dt * Mathf.Max(0.01f, Modules.speedMultiplier);
             if (_progress >= Mathf.Max(0.1f, _current.secondsPerBatch))
                 CompleteBatch();
         }
 
-        private IFluidStore Fluids() => new MachineFluidStore(FluidTanks);
-        private ItemContainer[] InArr  => new[] { inputC };
-        private ItemContainer[] OutArr => new[] { outputC };
+        private IFluidStore Fluids() => _fluidStore ??= new MachineFluidStore(FluidTanks);
+        private ItemContainer[] InArr  => _inArr;
+        private ItemContainer[] OutArr => _outArr;
 
         [System.NonSerialized] public ProcessingRecipe selectedRecipe;
 

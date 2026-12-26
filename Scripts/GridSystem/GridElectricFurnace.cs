@@ -30,6 +30,8 @@ namespace VoxelEngine.GridSystem
         private SmeltingRecipe _current;
         private float _progress;
         private float _pullTimer;
+        private float _tickAccum;
+        private const float TickInterval = 0.2f;
 
         public bool   IsSmelting => _current != null;
         public float  Progress01 => _current == null ? 0f : Mathf.Clamp01(_progress / Mathf.Max(0.1f, _current.smeltSeconds));
@@ -57,17 +59,21 @@ namespace VoxelEngine.GridSystem
                 knownRecipes = new List<SmeltingRecipe>(Resources.FindObjectsOfTypeAll<SmeltingRecipe>());
         }
 
-        private void Update()
-        {
-            if (autoPull)
-            {
-                _pullTimer += Time.deltaTime;
-                if (_pullTimer >= 0.5f) { _pullTimer = 0f; AutoPull(); PushOutputs(); }
-            }
-        }
-
+        // Consolidated onto a single 0.2 s throttled FixedUpdate accumulator (18.39.0) so
+        // remote/moving ships never sleep under SimulationTickManager's player-radius cull.
         private void FixedUpdate()
         {
+            _tickAccum += Time.fixedDeltaTime;
+            if (_tickAccum < TickInterval) return;
+            float dt = _tickAccum;
+            _tickAccum = 0f;
+
+            if (autoPull)
+            {
+                _pullTimer += dt;
+                if (_pullTimer >= 0.5f) { _pullTimer = 0f; AutoPull(); PushOutputs(); }
+            }
+
             if (!Enabled || Grid == null) { CurrentWattage = 0f; _progress = 0f; return; }
             CurrentWattage = idleWattsPerSecond;
             if (!Grid.HasPower) { _progress = 0f; return; }
@@ -76,14 +82,23 @@ namespace VoxelEngine.GridSystem
             if (_current == null) { _progress = 0f; return; }
 
             CurrentWattage = baseWattsPerSecond;
-            _progress += Time.fixedDeltaTime;
-            if (_progress >= Mathf.Max(0.1f, _current.smeltSeconds))
+            float duration = Mathf.Max(0.1f, _current.smeltSeconds);
+            _progress += dt;
+            if (_progress >= duration)
             {
-                if (outputC.HasSpace(_current.output, _current.outputCount) && inputC.CountOf(_current.input) >= _current.inputCount)
+                if (inputC.CountOf(_current.input) < _current.inputCount)
                 {
-                    inputC.Remove(_current.input, _current.inputCount);
-                    outputC.Insert(new ItemStack(_current.output, _current.outputCount));
+                    _progress = 0f;
+                    _current = null;
+                    return;
                 }
+                if (!outputC.HasSpace(_current.output, _current.outputCount))
+                {
+                    _progress = duration;             // output full: pause until space frees up
+                    return;
+                }
+                inputC.Remove(_current.input, _current.inputCount);
+                outputC.Insert(new ItemStack(_current.output, _current.outputCount));
                 _progress = 0f;
                 _current = null;
             }

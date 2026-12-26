@@ -344,12 +344,17 @@ namespace VoxelEngine.Player
             _suppressFlyToggleFrame = Time.frameCount;
         }
 
+        public static readonly System.Collections.Generic.List<PlayerController> Active = new();
+
         private void OnEnable()
         {
+            if (!Active.Contains(this)) Active.Add(this);
             // Exiting a cockpit/helm/console re-enables PlayerController mid-frame while 'F' is pressed:
             // suppress ToggleFly on that exact frame so dismounting never flips jetpack flight.
             _suppressFlyToggleFrame = Time.frameCount;
         }
+
+        private void OnDisable() => Active.Remove(this);
         public Vector3 Velocity => _velocity;
         public float LastAirDownSpeed => _lastAirDownSpeed;
 

@@ -221,8 +221,14 @@ namespace VoxelEngine.Navigation
         {
             if (!string.IsNullOrWhiteSpace(stopLabel))
             {
-                if (string.Equals(stopLabel, startWaymark, System.StringComparison.Ordinal)) return homeCargoMode;
-                if (string.Equals(stopLabel, endWaymark, System.StringComparison.Ordinal)) return farCargoMode;
+                string stop = stopLabel.Trim();
+                bool hasHome = !string.IsNullOrWhiteSpace(startWaymark);
+                bool hasFar = !string.IsNullOrWhiteSpace(endWaymark);
+                if (hasHome && string.Equals(stop, startWaymark.Trim(), System.StringComparison.Ordinal)) return homeCargoMode;
+                if (hasFar && string.Equals(stop, endWaymark.Trim(), System.StringComparison.Ordinal)) return farCargoMode;
+                // A named stop that belongs to neither end of this route must not fall through
+                // to the distance heuristic and transfer cargo at an unrelated connector.
+                if (hasHome || hasFar) return CargoStopMode.Off;
             }
 
             var home = GridWaymark.FindSource(startWaymark);

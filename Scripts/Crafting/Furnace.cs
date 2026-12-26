@@ -14,7 +14,7 @@ namespace VoxelEngine.Crafting
     [RequireComponent(typeof(CraftingStation))]
     [RequireComponent(typeof(PortConfig))]
     [RequireComponent(typeof(ItemPortRouting))]
-    public class Furnace : MonoBehaviour, IItemPortHost, IMachineProcessState
+    public class Furnace : MonoBehaviour, IItemPortHost, IMachineProcessState, VoxelEngine.Simulation.IMachine
     {
         [Header("Recipes")]
         public List<SmeltingRecipe> knownRecipes = new();
@@ -37,9 +37,30 @@ namespace VoxelEngine.Crafting
         public bool  IsBurning       => _fuelRemaining > 0f;
         public SmeltingRecipe Current => _current;
 
+        // ── IMachine ──────────────────────────────────────────────────
+        public string MachineName => "Furnace";
+        public bool IsActive => _current != null && IsBurning && UserEnabled;
+        public bool IsOnline => _powerReq == null || _powerReq.IsPowered;
+        public float Progress01 => SmeltProgress01;
+        public float CurrentWattage => 0f;
+        public bool UserEnabled { get; set; } = true;
+
         private void Awake()
         {
             EnsureContainers();
+            VoxelEngine.Simulation.SimulationTickManager.EnsureInstance();
+            _powerReq = GetComponent<VoxelEngine.Power.PowerConsumer>();
+        }
+
+        private void OnEnable()
+        {
+            VoxelEngine.Simulation.SimulationTickManager.EnsureInstance();
+            VoxelEngine.Simulation.SimulationTickManager.Instance?.Register(this, this);
+        }
+
+        private void OnDisable()
+        {
+            VoxelEngine.Simulation.SimulationTickManager.Instance?.Unregister(this);
         }
 
         // Public so the UI controller can call it before reading slots — defends against
@@ -91,10 +112,11 @@ namespace VoxelEngine.Crafting
             _powerReq = GetComponent<VoxelEngine.Power.PowerConsumer>();
         }
 
-        private void Update()
+        // Driven by SimulationTickManager on a fixed tick (18.38.0) instead of per-frame Update().
+        public void SimulationTick(float dt)
         {
             EnsureContainers();  // belt-and-suspenders
-            float dt = Time.deltaTime;
+            if (!UserEnabled) return;
 
             if (_powerReq == null) _powerReq = GetComponent<VoxelEngine.Power.PowerConsumer>();
             if (_powerReq != null && !_powerReq.IsPowered)

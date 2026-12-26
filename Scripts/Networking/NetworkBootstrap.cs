@@ -4577,9 +4577,15 @@ namespace VoxelEngine.Networking
                 return;
             }
 
-            DropSync.MarkClaimPending(dropId);
             var persistence = VoxelEngine.Persistence.WorldStatePersistence.Instance;
             string json = persistence != null ? persistence.CaptureStackJson(drop.stack) : null;
+            if (string.IsNullOrEmpty(json))
+            {
+                Debug.Log($"[Drops] claim refused: failed to serialize drop '{dropId}' (player {playerId}).");
+                SendDropClaimResult(dropId, playerId, false, null);
+                return;
+            }
+            DropSync.MarkClaimPending(dropId);
             Debug.Log($"[Drops] {playerId} claimed '{dropId}' ({separation:F1}m) - granted.");
             SendDropClaimResult(dropId, playerId, true, json);
             // The host's own copy leaves through the ordinary removal path; the verdict

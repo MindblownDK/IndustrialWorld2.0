@@ -238,11 +238,15 @@ namespace VoxelEngine.Networking
                     if (stack != null && !stack.IsEmpty && inv != null && inv.container != null)
                     {
                         leftover = inv.container.Insert(stack);
-                        VoxelEngine.UI.BuildFeedbackHud.Show($"Picked up {stack.item.displayName}",
-                            $"+{stack.count - (leftover != null ? leftover.count : 0)}", stack.item.icon,
-                            new Color(0.30f, 0.75f, 0.40f));
-                        VoxelEngine.FX.AudioManager.PlayUI(VoxelEngine.FX.SfxLibrary.Get(VoxelEngine.FX.Sfx.Pickup),
-                            0.45f, UnityEngine.Random.Range(0.97f, 1.06f));
+                        int picked = stack.count - (leftover != null ? leftover.count : 0);
+                        if (picked > 0)
+                        {
+                            VoxelEngine.UI.BuildFeedbackHud.Show($"Picked up {stack.item.displayName}",
+                                $"+{picked}", stack.item.icon,
+                                new Color(0.30f, 0.75f, 0.40f));
+                            VoxelEngine.FX.AudioManager.PlayUI(VoxelEngine.FX.SfxLibrary.Get(VoxelEngine.FX.Sfx.Pickup),
+                                0.45f, UnityEngine.Random.Range(0.97f, 1.06f));
+                        }
                     }
                 }
             }

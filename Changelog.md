@@ -1,23 +1,166 @@
 # IndustrialCrusaders — Changelog
 
 **Branch:** `Dev`  
-**Current Version:** `18.37.1`
+**Current Version:** `18.40.0`
 
 All release notes are maintained here so `Roadmap.md` remains focused on planned work and execution status.
 
-### [18.37.1] Static Biofarm Persistence and Machine Loop Stabilization
+### [18.40.0] Remove Scene Searches from Lighting and Storage Hot Paths
 
-**Type:** PATCH - fixes static Biofarm save/load biomass loss and removes residual per-frame/per-physics-step allocations, repeated hierarchy lookups, and mid-batch progress drops in Distillation Plant, Catalytic Cracker, Grid Refinery, and Grid Chemical Plant. Save-compatible: no new features, schema breaks, recipe changes, prefab changes, network changes, or `.meta` changes.
+**Type:** MINOR - closes the main remaining scene-scan lag cause in `SYSTEMS.md` section 3 row 2 across motion-sensor lighting (`GridLightBlock`, `LEDStrip`) and storage (`StorageDrawerController`, `ExternalStorageBlock`, `WirelessTransmitter`, `StorageExporter`, `StorageUI`), routing storage item-id lookups and searches through `WorldStatePersistence`. Save-compatible: no save-schema change (existing saves continue to work; fresh save not required).
 
-**GitHub title:** `[18.37.1] Fix static Biofarm persistence and stabilize machine loops`
+**GitHub title:** `[18.40.0] Replace lighting and storage scene scans with active registries and WorldStatePersistence`
+
+#### Added
+
+- **`PlayerController.Active`** (`Scripts/Player/PlayerController.cs`) — static active-player list maintained in `OnEnable()`/`OnDisable()` (matching the `Sprinkler.Active` registry pattern).
+- **`StorageDrawerController.Active`** (`Scripts/Storage/StorageDrawerController.cs`) and **`WirelessTransmitter.Active`** (`Scripts/Storage/WirelessTransmitter.cs`) — static active registries maintained in `OnEnable()`/`OnDisable()`.
+- **`WorldStatePersistence.AllItems`** (`Scripts/Persistence/WorldStatePersistence.cs`) — cached `IReadOnlyCollection<ItemDefinition>` view over `_itemById.Values` (with lazy `BuildItemCache()`) so storage search boxes read the single item-id authority instead of walking every loaded object.
+
+#### Changed
+
+- **`GridLightBlock.TickMotionSensor` and `LEDStrip.TickMotionSensor`** — iterate `PlayerController.Active` instead of calling `Object.FindObjectsByType<PlayerController>` every 0.2 s on each motion-activated light or strip.
+- **`StorageDrawerController.FindNearest` and `ExternalStorageBlock.IsControllerOwned`** — iterate `StorageDrawerController.Active` instead of calling `FindObjectsByType<StorageDrawerController>`.
+- **`WirelessTransmitter.GetAllOnline`** — iterates `WirelessTransmitter.Active` instead of calling `FindObjectsByType<WirelessTransmitter>` (keeps the `WirelessTransmitter[]` return type unchanged).
+- **`StorageExporter.FindItemDef` and `StorageUI.FindItemDef`** — delegate directly to `WorldStatePersistence.Instance.FindItemById(id)` (matching `DiskManipulator` from `18.17.2-dev`).
+- **`StorageUI` display and filter item searches** — iterate `WorldStatePersistence.Instance.AllItems` with `itemId` deduplication and zero-alloc `OrdinalIgnoreCase` substring matching (removing `ToLowerInvariant()` allocations in the display search).
+
+#### Validation
+
+- `git diff --check`, C# lexical delimiter/balance checks on all 9 edited `.cs` files, targeted checks confirming zero `FindObjectsByType` / `Resources.FindObjectsOfTypeAll` calls left in the edited lighting and storage scripts, `Changelog.md` ASCII check, and `Roadmap.md` 5-round cap check passed.
+- `StorageNetwork.Rebuild()` (1 s graph builder) and `AutoCrafter` (`RecipeRegistry` lookup) remain intentionally untouched for this round.
+- Unity compilation and runtime/playtest validation were not available; no build or in-game success is claimed.
+
+#### Manual Unity steps
+
+- None. No save-schema, prefab, scene, setup-wizard, or `.meta` changes are required. Existing saves remain valid.
+- Optional runtime check: verify motion-activated `GridLightBlock`/`LEDStrip`, drawer controller linking, wireless storage terminals, `StorageExporter`, and `StorageUI` display/filter search boxes behave normally.
+
+### [18.39.1] Guard Drop-Claim Serialization and Full-Inventory Pickup Feedback
+
+**Type:** PATCH - audit of the pending 18.10.0-18.12.0 host-validation gates (`DropSync`, `NetworkBootstrap`, `BuildingSync`). Fixes a drop-loss edge case when `CaptureStackJson` returns empty and suppresses zero-item pickup toast/SFX when a guest inventory fills before the host verdict lands. Save-compatible: no schema, wire-format, prefab, setup, or `.meta` changes.
+
+**GitHub title:** `[18.39.1] Prevent empty drop-claim grants and zero-count pickup toasts`
+
+#### Fixed
+
+- **`NetworkBootstrap.HostApplyDropClaim` now refuses the claim before marking pending or despawning the drop if stack serialization returns null or empty.** Previously a missing `WorldStatePersistence.Instance` or failed `CaptureStackJson` emitted a granted verdict with empty payload and deleted the world drop permanently.
+- **`DropSync.ApplyClaimResult` now shows pickup toast and sound only when at least one unit entered the inventory** (`picked > 0`). Previously a guest whose inventory filled completely between pre-check and verdict received a `"Picked up ... +0"` toast and pickup sound alongside the overflow re-spawn.
+
+#### Validation
+
+- `git diff --check`, C# lexical delimiter/balance checks on `NetworkBootstrap.cs` and `DropSync.cs`, `Changelog.md` ASCII check, and `Roadmap.md` 5-round cap check passed.
+- `BuildingSync` door/lock gates (`18.12.0`) and `NetworkBootstrap.OnServerMachineState` (`18.11.0`) were audited and kept unchanged (no safe code defects found; multiplayer runtime acceptance remains open in `Roadmap.md`).
+- Unity compilation and runtime/playtest validation were not available; no build or in-game success is claimed.
+
+#### Manual Unity steps
+
+- None. No scene, prefab, setup-wizard, save-schema, network wire format, or `.meta` changes are required.
+- Open Scope two-player runtime acceptance for `18.10.0-18.12.0` remains listed in `Roadmap.md`.
+
+### [18.39.0] Consolidate Grid Processor Ticks and Biofarm Hygiene
+
+**Type:** MINOR - removes duplicate bare `Update()` loops and cuts 50 Hz `FixedUpdate()` simulation work to a single `0.2 s` accumulator on `GridBiofarm`, `GridElectricFurnace`, and `GridH2O2Generator`, eliminates `ToLowerInvariant()` allocations in `GridBiofarm.IsBiomass`, and pauses `GridElectricFurnace` when its output is full. Save-compatible: no schema, recipe, balance, network, prefab, setup, or `.meta` changes.
+
+**GitHub title:** `[18.39.0] Consolidate grid processor ticks and remove biofarm string allocations`
+
+#### Changed
+
+- **`GridBiofarm`, `GridElectricFurnace`, and `GridH2O2Generator` each replace their separate `Update()` + 50 Hz `FixedUpdate()` split with a single `0.2 s` throttled `FixedUpdate()` accumulator** (matching `GridRefinery` and `GridChemicalPlant` from `18.37.1`). Grid blocks stay off `SimulationTickManager` on purpose so remote or moving ships never sleep under the 120 m player-radius cull.
+- **`GridBiofarm.IsBiomass` replaces `ToLowerInvariant()` with zero-alloc `OrdinalIgnoreCase` substring checks** for `itemId` and `category`.
+- **`GridElectricFurnace` now pauses at `smeltSeconds` when `outputC` is full** instead of dropping completed batch progress and resetting `_current` (while still resetting cleanly if the input stack was removed mid-batch).
+- **Existing timers and rates are preserved** (`1.2 s` biomass pull, `0.5 s` furnace auto-pull/push, `pullInterval` ice pull, `iceMeltInterval`, and accumulated `dt` production/fluid/gas transfers).
+
+#### Validation
+
+- `git diff --check`, C# lexical delimiter/balance checks, `Changelog.md` ASCII check, and `Roadmap.md` 5-round cap check passed.
+- Unity compilation and runtime/playtest validation were not available; no build or in-game success is claimed.
+
+#### Manual Unity steps
+
+- None. No scene, prefab, setup-wizard, save-schema, network, or `.meta` changes are required.
+- For runtime verification, confirm `GridBiofarm`, `GridElectricFurnace`, and `GridH2O2Generator` maintain their production, auto-pull, and gas/liquid transfer rates, and confirm `GridElectricFurnace` holds at 100% progress when its output slots fill up.
+
+### [18.38.0] Migrate Remaining Stationary Machines onto SimulationTickManager
+
+**Type:** MINOR - completes the `SimulationTickManager` / `IMachine` migration for the remaining stationary world processing machines (`StationaryChemicalPlant`, `CatalyticCracker`, `ElectricFurnace`, `Furnace`, and `Pumpjack`). Save-compatible: no recipe, timing, balance, save-schema, network, prefab, setup, or `.meta` changes.
+
+**GitHub title:** `[18.38.0] Move remaining stationary machines onto the simulation tick`
+
+#### Changed
+
+- **`StationaryChemicalPlant`, `CatalyticCracker`, `ElectricFurnace`, `Furnace`, and `Pumpjack` now register with `SimulationTickManager` and advance inside `SimulationTick(float dt)`.** This finishes the stationary machine fleet migration started in `18.36.0`, removing per-frame `Update()` factory processing across all remaining ground processors.
+- **`CatalyticCracker` keeps only visual dial needle easing and gated sight-glass glow updates in `Update()`.** Thermal kinetics, catalyst replenishment, recipe selection, and cracking progress now run on the central tick (matching `DistillationPlant`'s pattern from `18.36.0`).
+- **Each migrated machine implements the full `IMachine` contract** (`MachineName`, `IsActive`, `IsOnline`, `Progress01`, `CurrentWattage`, `UserEnabled`, `SimulationTick`). `ElectricFurnace` maps `IMachine.UserEnabled` directly to its existing `userEnabled` toggle with no duplicate state.
+- **Timing and production behavior are preserved.** Every machine accumulates the tick interval (`dt`) instead of `Time.deltaTime`; `Pumpjack`'s 1.0 s reservoir probe, `ElectricFurnace`'s 0.5 s non-alloc auto-pull cadence, `Furnace`'s stall diagnostics and fuel burn, and `CatalyticCracker`'s pause-on-full and thermal ramp stay unchanged.
+
+#### Validation
+
+- `git diff --check`, C# lexical delimiter/balance checks across all 5 migrated `.cs` files, `IMachine` contract checks, `Changelog.md` ASCII check, and `Roadmap.md` 5-round cap check passed.
+- Unity compilation and runtime/playtest validation were not available; no build or in-game success is claimed.
+
+#### Manual Unity steps
+
+- None. No scene, prefab, setup-wizard, save-schema, network, or `.meta` changes. Existing saves and placed machines continue working unchanged.
+- For runtime verification, confirm `StationaryChemicalPlant`, `CatalyticCracker`, `ElectricFurnace`, `Furnace`, and `Pumpjack` advance at the same rates, pause cleanly when disabled via `UserEnabled`, and surface live status in the top-left inspection HUD.
+
+### [18.37.3] Persist Grid Furnace, H2/O2 Generator, and Drill Item Buffers
+
+**Type:** PATCH - fixes silent item loss on save/load for `GridElectricFurnace`, `GridH2O2Generator`, and `GridDrill` using the existing `SavedGridBlock.container` field. Save-compatible: no new schema fields, new features, prefab changes, network changes, or `.meta` changes.
+
+**GitHub title:** `[18.37.3] Persist grid furnace, H2/O2 generator and drill buffers`
+
+#### Fixed
+
+- **`GridElectricFurnace` (`inputC`, `outputC`), `GridH2O2Generator` (`iceInput`), and `GridDrill` (`buffer`) now serialize and restore in `WorldStatePersistence`.** Previously none of these three grid blocks had `TryFindContainer` / `RestoreContainer` branches, so every save/load silently cleared ores/ingots in ship furnaces, ice in H2/O2 generators, and mined ore sitting in drill buffers. Older saves without container records continue loading cleanly.
+- **Synced `SYSTEMS.md`** audit version (`18.37.3`) and `WorldStatePersistence` line count (`7,211`).
+
+#### Validation
+
+- `git diff --check`, C# lexical delimiter/balance check on `WorldStatePersistence.cs`, `Changelog.md` ASCII check, and `Roadmap.md` 5-round cap check passed.
+- Unity compilation and runtime/playtest validation were not available; no build or in-game success is claimed.
+
+#### Manual Unity steps
+
+- None. No scene, prefab, item, recipe, research, network wire format, or `.meta` changes are required.
+- For runtime verification, place ore/ingots in a `GridElectricFurnace`, ice in a `GridH2O2Generator`, and ore in a `GridDrill` buffer, then save and reload to confirm all stacks persist.
+
+### [18.37.2] Stationary Chemical Plant and Electric Furnace Allocation Cleanup
+
+**Type:** PATCH - removes remaining per-frame container/fluid-store allocations in `StationaryChemicalPlant` and per-probe `OverlapSphere` array allocations in `ElectricFurnace` auto-pull. Save-compatible: no new features, schema breaks, recipe changes, prefab changes, network changes, or `.meta` changes.
+
+**GitHub title:** `[18.37.2] Remove remaining processor and furnace pull allocations`
+
+#### Fixed
+
+- **`StationaryChemicalPlant` now reuses cached input/output arrays, tank view, and `MachineFluidStore`.** Previously `Update()` allocated new `ItemContainer[]`, `MachineFluidTank[]`, and `MachineFluidStore` objects on every frame and every recipe check.
+- **`ElectricFurnace` auto-pull now uses `Physics.OverlapSphereNonAlloc` with a cleared static probe buffer** instead of allocating a new `Collider[]` on each 0.5 s pull check.
+- **Synced `SYSTEMS.md`** to include `Industrial/StationaryChemicalPlant` in the `Recipes / processing` row.
+
+#### Validation
+
+- `git diff --check`, C# lexical delimiter/balance checks, `Changelog.md` ASCII check, and `Roadmap.md` 5-round cap check passed.
+- Unity compilation and runtime/playtest validation were not available; no build or in-game success is claimed.
+
+#### Manual Unity steps
+
+- None. No scene, prefab, item, recipe, research, network wire format, or `.meta` changes are required.
+
+### [18.37.1] Static Biofarm Persistence, Route Stop Guard, and Machine Loop Stabilization
+
+**Type:** PATCH - fixes static Biofarm save/load biomass loss, prevents unrelated named connectors from running route cargo transfers, and removes residual per-frame/per-physics-step allocations, repeated hierarchy lookups, and mid-batch progress drops in Distillation Plant, Catalytic Cracker, Grid Refinery, and Grid Chemical Plant. Save-compatible: no new features, schema breaks, recipe changes, prefab changes, network changes, or `.meta` changes.
+
+**GitHub title:** `[18.37.1] Fix Biofarm persistence, route stop matching and machine loops`
 
 #### Fixed
 
 - **Static `Biofarm` biomass input and port routing now save and restore in `WorldStatePersistence`.** Previously only `GridBiofarm` was serialized, so every save/load silently cleared stored biomass in static Biofarms (breaking offline oxygen catch-up from stored fuel) and dropped custom port routing. The restore runs directly before `RestoreProcessState` so items are present before offline catch-up is queued; older saves without a container record continue loading cleanly.
+- **`GridRouteAutopilot.CargoModeAt` now trims waymark labels and returns `OFF` for unrelated named stops.** Previously whitespace around a stop label could miss an exact match, and a named connector belonging to neither `startWaymark` nor `endWaymark` fell through to the distance heuristic and transferred cargo at the wrong stop. Nameless stops (nearby Drone Ports) keep the nearer-live-waymark fallback.
 - **`DistillationPlant` no longer retries `AutoWireGauges()` every render frame when a gauge pivot is missing.** A one-shot `_gaugesAutoWired` guard prevents repeated `transform.Find` calls and array/list allocations on legacy or custom instances, and `UpdateGauges()` skips writing `needle.localRotation` once a needle has settled at its target angle.
 - **`GridRefinery` and `GridChemicalPlant` now run on a throttled 0.2 s accumulator with reused cargo/fluid buffers and no per-step recipe-list allocation.** Previously both ran at 50 Hz in `FixedUpdate` and allocated `new List<ItemContainer>()`, `new GridFluidStore(...)`, and a single-element `List<ProcessingRecipe>` when a recipe was locked. `ProcessingRecipeRunner` gains zero-alloc buffer overloads while keeping existing signatures intact.
 - **`GridRefinery`, `GridChemicalPlant`, and `CatalyticCracker` now pause at batch duration when `Run()` returns `false`.** Previously a full output tank or cargo hold silently discarded completed batch progress instead of waiting for space like `OilRefinery` and `DistillationPlant`.
 - **`CatalyticCracker` eliminates per-frame and per-recipe `new[]` container allocations and `ToLowerInvariant()` string allocations in `Update()`.** Cached single-slot input/output arrays and `OrdinalIgnoreCase` substring checks replace them, and `reactorGlowLight` skips native writes while cold and unchanged.
+- **Updated stale `SYSTEMS.md` ownership notes** for the `Recipes / processing`, `Freight handoff`, `Static Biofarm`, and `Persistence` line-count rows.
 
 #### Validation
 

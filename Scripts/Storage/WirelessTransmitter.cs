@@ -29,6 +29,15 @@ namespace VoxelEngine.Storage
 
         private float _timer;
 
+        public static readonly System.Collections.Generic.List<WirelessTransmitter> Active = new();
+
+        private void OnEnable()
+        {
+            if (!Active.Contains(this)) Active.Add(this);
+        }
+
+        private void OnDisable() => Active.Remove(this);
+
         private void Awake()
         {
             // Legacy prefabs carried a PowerConsumer (own grid draw). The relay
@@ -58,9 +67,12 @@ namespace VoxelEngine.Storage
         /// <summary>Get all online wireless transmitters in the world.</summary>
         public static WirelessTransmitter[] GetAllOnline()
         {
-            var all = FindObjectsByType<WirelessTransmitter>(FindObjectsInactive.Exclude);
-            var online = new System.Collections.Generic.List<WirelessTransmitter>();
-            foreach (var t in all) if (t.IsOnline && t.ConnectedRack != null) online.Add(t);
+            var online = new System.Collections.Generic.List<WirelessTransmitter>(Active.Count);
+            for (int i = 0; i < Active.Count; i++)
+            {
+                var t = Active[i];
+                if (t != null && t.IsOnline && t.ConnectedRack != null) online.Add(t);
+            }
             return online.ToArray();
         }
     }

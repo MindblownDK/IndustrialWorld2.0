@@ -228,10 +228,8 @@ namespace VoxelEngine.Storage
         }
 
         private static ItemDefinition FindItemDef(string id)
-        {
-            var all = Resources.FindObjectsOfTypeAll<ItemDefinition>();
-            foreach (var it in all) if (it.itemId == id) return it;
-            return null;
-        }
+            => VoxelEngine.Persistence.WorldStatePersistence.Instance != null
+                ? VoxelEngine.Persistence.WorldStatePersistence.Instance.FindItemById(id)
+                : null;
     }
 }

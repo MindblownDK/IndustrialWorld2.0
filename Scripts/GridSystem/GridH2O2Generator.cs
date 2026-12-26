@@ -54,6 +54,8 @@ namespace VoxelEngine.GridSystem
 
         private float _pullTimer;
         private float _iceMeltTimer;
+        private float _tickAccum;
+        private const float TickInterval = 0.2f;
 
         public override void OnPlaced()
         {
@@ -63,18 +65,20 @@ namespace VoxelEngine.GridSystem
             iceInput.AcceptFilter = (item, wanted) => IsIce(item) ? wanted : 0;
         }
 
-        private void Update()
-        {
-            _pullTimer += Time.deltaTime;
-            if (_pullTimer >= pullInterval) { _pullTimer = 0f; AutoPullIce(); }
-        }
-
+        // Consolidated onto a single 0.2 s throttled FixedUpdate accumulator (18.39.0) so
+        // remote/moving ships never sleep under SimulationTickManager's player-radius cull.
         private void FixedUpdate()
         {
+            _tickAccum += Time.fixedDeltaTime;
+            if (_tickAccum < TickInterval) return;
+            float dt = _tickAccum;
+            _tickAccum = 0f;
+
+            _pullTimer += dt;
+            if (_pullTimer >= pullInterval) { _pullTimer = 0f; AutoPullIce(); }
+
             if (!Enabled) { Status = "Disabled"; IsProducing = false; CurrentWattage = 0; return; }
             if (Grid == null) { Status = "No Grid"; IsProducing = false; CurrentWattage = 0; return; }
-
-            float dt = Time.fixedDeltaTime;
             float effectiveWaterPerIce = Mathf.Max(waterPerIce, 100f);
             float effectiveWaterPerSecond = Mathf.Min(waterPerSecond, 1f);
             float effectiveHydrogenPerSecond = Mathf.Min(hydrogenPerSecond, 1f);

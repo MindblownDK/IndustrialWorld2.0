@@ -1784,13 +1784,18 @@ namespace VoxelEngine.Storage
             void Rebuild(string q)
             {
                 results.Clear();
-                q = (q ?? string.Empty).Trim().ToLowerInvariant();
+                q = (q ?? string.Empty).Trim();
                 if (q.Length < 2) { results.Add(T.Muted("Type at least 2 letters to search.")); return; }
+                var persistence = VoxelEngine.Persistence.WorldStatePersistence.Instance;
+                if (persistence == null) { results.Add(T.Muted("No item catalog loaded.")); return; }
+                var seen = new HashSet<string>();
                 int shown = 0;
-                foreach (var item in Resources.FindObjectsOfTypeAll<ItemDefinition>())
+                foreach (var item in persistence.AllItems)
                 {
-                    if (item == null || string.IsNullOrEmpty(item.displayName)) continue;
-                    if (!item.displayName.ToLowerInvariant().Contains(q) && !item.itemId.ToLowerInvariant().Contains(q)) continue;
+                    if (item == null || string.IsNullOrEmpty(item.itemId) || string.IsNullOrEmpty(item.displayName)) continue;
+                    if (!seen.Add(item.itemId)) continue;
+                    if (item.displayName.IndexOf(q, System.StringComparison.OrdinalIgnoreCase) < 0
+                        && item.itemId.IndexOf(q, System.StringComparison.OrdinalIgnoreCase) < 0) continue;
                     var local = item;
                     var btn = T.SmallButton(local.displayName, () =>
                     {
@@ -1813,11 +1818,9 @@ namespace VoxelEngine.Storage
 
         // ── Helpers ────────────────────────────────────────────────
         internal static ItemDefinition FindItemDef(string id)
-        {
-            var all = Resources.FindObjectsOfTypeAll<ItemDefinition>();
-            foreach (var it in all) if (it.itemId == id) return it;
-            return null;
-        }
+            => VoxelEngine.Persistence.WorldStatePersistence.Instance != null
+                ? VoxelEngine.Persistence.WorldStatePersistence.Instance.FindItemById(id)
+                : null;
 
         // ════════════════════════════════════════════════════════════
         //              SECURITY BLOCK GATE (14.39.0)
@@ -2024,9 +2027,11 @@ namespace VoxelEngine.Storage
                 string q = (e.newValue ?? "").Trim();
                 if (q.Length < 2) return;
 
+                var persistence = VoxelEngine.Persistence.WorldStatePersistence.Instance;
+                if (persistence == null) return;
                 var matches = new List<ItemDefinition>();
                 var seen = new HashSet<string>();
-                foreach (var it in Resources.FindObjectsOfTypeAll<ItemDefinition>())
+                foreach (var it in persistence.AllItems)
                 {
                     if (it == null || string.IsNullOrEmpty(it.itemId) ||
                         string.IsNullOrEmpty(it.displayName)) continue;

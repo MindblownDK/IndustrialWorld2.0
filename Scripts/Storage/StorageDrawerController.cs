@@ -41,16 +41,20 @@ namespace VoxelEngine.Storage
         private float _timer;
         private float _pushTimer;
 
+        public static readonly List<StorageDrawerController> Active = new();
+
         private void Awake() => EnsureRefs();
 
         private void OnEnable()
         {
+            if (!Active.Contains(this)) Active.Add(this);
             EnsureRefs();
             RefreshLinks();
         }
 
         private void OnDisable()
         {
+            Active.Remove(this);
             if (ConnectedRack != null) ConnectedRack.UnregisterExternalStorage(this);
             ConnectedRack = null;
         }
@@ -358,11 +362,11 @@ namespace VoxelEngine.Storage
 
         public static StorageDrawerController FindNearest(Vector3 position, float range = 16f)
         {
-            var controllers = FindObjectsByType<StorageDrawerController>(FindObjectsInactive.Exclude);
             StorageDrawerController best = null;
             float bestD = range * range;
-            foreach (var controller in controllers)
+            for (int i = 0; i < Active.Count; i++)
             {
+                var controller = Active[i];
                 if (controller == null) continue;
                 float d = (controller.transform.position - position).sqrMagnitude;
                 if (d < bestD) { bestD = d; best = controller; }

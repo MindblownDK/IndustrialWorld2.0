@@ -1,8 +1,8 @@
 # 🏭 IndustrialCrusaders — Factory-Forward Development Roadmap
 
 **Branch:** `Dev`  
-**Current Version:** `18.37.1`
-**Roadmap Version:** `18.37.1`
+**Current Version:** `18.40.0`
+**Roadmap Version:** `18.40.0`
 **Date:** 26-12-2026
 **Status:** Working dev version.
 **Release Notes:** [`Changelog.md`](Changelog.md)
@@ -30,30 +30,30 @@
 
 ## 0. Recently Done
 
-### 18.37.1 - Static Biofarm Persistence and Loop Stabilization
-- Static Biofarm biomass input and port routing persist across save/load before offline catch-up
-- Distillation Plant guards one-shot gauge auto-wiring and skips settled needle writes
-- Grid Refinery, Grid Chemical Plant and Catalytic Cracker reuse buffers and pause when outputs are full
+### 18.40.0 - Zero Scene Scans in Lighting & Storage Hot Paths
+- GridLightBlock and LEDStrip motion sensors iterate PlayerController.Active instead of FindObjectsByType
+- StorageDrawerController, ExternalStorageBlock and WirelessTransmitter use active registries
+- StorageExporter and StorageUI read WorldStatePersistence.FindItemById/AllItems with OrdinalIgnoreCase search
 
-### 18.37.0 - Per-Stop Vehicle Cargo Directions
-- Home and far route ends each select OFF, LOAD or UNLOAD
-- Grid Connectors and Drone Ports apply only the direction assigned to their stop
-- Additive loop persistence migrates legacy dual toggles to home-load/far-unload
+### 18.39.1 - Drop-Claim Safety & Pickup Feedback Guard
+- HostApplyDropClaim refuses claims instead of despawning drops when stack serialization is empty
+- DropSync suppresses pickup toast and SFX when zero items fit on verdict arrival
+- Audited 18.11.0 machine-edit and 18.12.0 tiered-piece gates with no API/schema changes
 
-### 18.36.0 - Stationary Process Machines on the Tick Manager
-- Oil Refinery, Distillation Plant and static Biofarm tick via SimulationTickManager/IMachine
-- Per-frame Update processing removed; recipe timing and offline catch-up are unchanged
-- Shared IMachine status surfaces each machine in the inspection HUD
+### 18.39.0 - Grid Processor Tick & Hygiene Consolidation
+- GridBiofarm, GridElectricFurnace and GridH2O2Generator use single 0.2 s FixedUpdate accumulators
+- GridBiofarm.IsBiomass replaces ToLowerInvariant with OrdinalIgnoreCase checks
+- GridElectricFurnace pauses at smeltSeconds when its output container is full
 
-### 18.35.1 - Audit 18.21.0-18.35.0
-- Saved drone flights keep every resolvable stack when one item id is unknown
-- Docked-vehicle loading at a Drone Port completes when the vehicle hold is full
-- Orbital map routes and contacts share one map-plus-relay coverage check
+### 18.38.0 - Remaining Stationary Machines on the Tick Manager
+- StationaryChemicalPlant, CatalyticCracker, ElectricFurnace, Furnace and Pumpjack tick via SimulationTickManager/IMachine
+- CatalyticCracker keeps only dial needle easing and gated glow writes in Update
+- ElectricFurnace maps IMachine.UserEnabled to its existing userEnabled toggle
 
-### 18.35.0 - Drone Port Vehicle Cargo Handoff
-- Docked grid vehicles exchange cargo with nearby Provider chests through the existing logistics path
-- Per-stop vehicle cargo intent governs metered handoff on the DroneNetwork tick
-- Port and docking connector inspection report handoff state
+### 18.37.3 - Grid Machine Buffer Persistence
+- GridElectricFurnace input/output containers persist across save/load
+- GridH2O2Generator ice input buffer persists across save/load
+- GridDrill internal ore buffer persists across save/load
 
 ### Locked Decisions
 - **Networking stack:** Fish-Net (free, MIT, actively maintained, better performance headroom than Mirror, cleaner API than NGO for this scale).

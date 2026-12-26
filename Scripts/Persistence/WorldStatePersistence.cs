@@ -268,6 +268,18 @@ namespace VoxelEngine.Persistence
             return _itemById.TryGetValue(itemId, out var item) ? item : null;
         }
 
+        /// <summary>Cached catalog view backed by the single persistence id table
+        /// (may include alias keys pointing at existing definitions; callers deduplicate
+        /// by itemId when enumerating).</summary>
+        public IReadOnlyCollection<ItemDefinition> AllItems
+        {
+            get
+            {
+                if (_itemById.Count == 0) BuildItemCache();
+                return _itemById.Values;
+            }
+        }
+
         /// <summary>Copies the currently loaded research ranks into the manager's
         /// runtime dictionary. False means the world save has not settled yet.</summary>
         public bool TryCopyResearchRanks(Dictionary<string, int> destination)
@@ -1914,6 +1926,19 @@ namespace VoxelEngine.Persistence
                 AttachPortSnapshot(go, sc);
                 return sc;
             }
+
+            // 18.37.3: grid machine item buffers previously dropped on save/load.
+            var gridFurnace = go.GetComponentInChildren<VoxelEngine.GridSystem.GridElectricFurnace>(true);
+            if (gridFurnace != null)
+                return SerializeMulti(gridFurnace.inputC, gridFurnace.outputC);
+
+            var gridH2O2 = go.GetComponentInChildren<VoxelEngine.GridSystem.GridH2O2Generator>(true);
+            if (gridH2O2 != null)
+                return SerializeContainer(gridH2O2.iceInput);
+
+            var gridDrill = go.GetComponentInChildren<VoxelEngine.GridSystem.GridDrill>(true);
+            if (gridDrill != null)
+                return SerializeContainer(gridDrill.buffer);
 
             // 18.5.0-dev: the grid farm plots keep two containers - the seed bin and the
             // harvest bin - so a stack of seeds and a waiting crop both survive a reload.
@@ -5513,6 +5538,40 @@ namespace VoxelEngine.Persistence
                 biofarmRestore.EnsureContainers();
                 DeserializeInto(biofarmRestore.biomassInput, sc);
                 RestorePortSnapshot(go, sc);
+                return;
+            }
+
+            // 18.37.3: mirror of TryFindContainer for grid furnace, H2/O2 generator, and drill buffers.
+            var gridFurnaceRestore = go.GetComponentInChildren<VoxelEngine.GridSystem.GridElectricFurnace>(true);
+            if (gridFurnaceRestore != null)
+            {
+                if (gridFurnaceRestore.inputC == null)
+                    gridFurnaceRestore.inputC = new ItemContainer("Input", VoxelEngine.GridSystem.GridElectricFurnace.INPUT_SLOTS);
+                else gridFurnaceRestore.inputC.Resize(VoxelEngine.GridSystem.GridElectricFurnace.INPUT_SLOTS);
+                if (gridFurnaceRestore.outputC == null)
+                    gridFurnaceRestore.outputC = new ItemContainer("Output", VoxelEngine.GridSystem.GridElectricFurnace.OUTPUT_SLOTS);
+                else gridFurnaceRestore.outputC.Resize(VoxelEngine.GridSystem.GridElectricFurnace.OUTPUT_SLOTS);
+                DeserializeMulti(sc, gridFurnaceRestore.inputC, gridFurnaceRestore.outputC);
+                return;
+            }
+
+            var gridH2O2Restore = go.GetComponentInChildren<VoxelEngine.GridSystem.GridH2O2Generator>(true);
+            if (gridH2O2Restore != null)
+            {
+                if (gridH2O2Restore.iceInput == null)
+                    gridH2O2Restore.iceInput = new ItemContainer("Ice Input", VoxelEngine.GridSystem.GridH2O2Generator.ICE_SLOTS);
+                else gridH2O2Restore.iceInput.Resize(VoxelEngine.GridSystem.GridH2O2Generator.ICE_SLOTS);
+                DeserializeInto(gridH2O2Restore.iceInput, sc);
+                return;
+            }
+
+            var gridDrillRestore = go.GetComponentInChildren<VoxelEngine.GridSystem.GridDrill>(true);
+            if (gridDrillRestore != null)
+            {
+                if (gridDrillRestore.buffer == null)
+                    gridDrillRestore.buffer = new ItemContainer("Drill Buffer", VoxelEngine.GridSystem.GridDrill.BUFFER_SLOTS);
+                else gridDrillRestore.buffer.Resize(VoxelEngine.GridSystem.GridDrill.BUFFER_SLOTS);
+                DeserializeInto(gridDrillRestore.buffer, sc);
                 return;
             }
 

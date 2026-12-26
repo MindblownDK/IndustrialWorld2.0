@@ -149,9 +149,10 @@ namespace VoxelEngine.Storage
         private bool IsControllerOwned(StorageDrawer drawer)
         {
             if (ConnectedRack == null) return false;
-            var ctrls = FindObjectsByType<StorageDrawerController>();
-            foreach (var dc in ctrls)
+            var ctrls = StorageDrawerController.Active;
+            for (int c = 0; c < ctrls.Count; c++)
             {
+                var dc = ctrls[c];
                 if (dc == null || !dc.IsAvailable || dc.ConnectedRack != ConnectedRack) continue;
                 var list = dc.Drawers;
                 for (int i = 0; i < list.Count; i++)

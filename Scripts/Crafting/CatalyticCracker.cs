@@ -23,7 +23,7 @@ namespace VoxelEngine.Crafting
     [RequireComponent(typeof(CraftingStation))]
     [RequireComponent(typeof(PortConfig))]
     [RequireComponent(typeof(ItemPortRouting))]
-    public class CatalyticCracker : MonoBehaviour, IItemPortHost, IFluidStore, IMachineProcessState
+    public class CatalyticCracker : MonoBehaviour, IItemPortHost, IFluidStore, IMachineProcessState, VoxelEngine.Simulation.IMachine
     {
         public const int INPUT_SLOTS   = 2;
         public const int OUTPUT_SLOTS  = 2;
@@ -136,14 +136,31 @@ namespace VoxelEngine.Crafting
             }
         }
 
+        // ── IMachine ──────────────────────────────────────────────────
+        public string MachineName => "Catalytic Cracker";
+        public bool IsActive => _current != null && IsOnline && UserEnabled;
+        public bool UserEnabled { get; set; } = true;
+
         private void Awake()
         {
             EnsureContainers();
+            VoxelEngine.Simulation.SimulationTickManager.EnsureInstance();
             _power = GetComponent<PowerConsumer>();
             if (_power == null) _power = gameObject.AddComponent<PowerConsumer>();
             _power.connectRadius = 2.2f;
             _store = new MachineFluidStore(FluidTanks);
             AutoWireVisuals();
+        }
+
+        private void OnEnable()
+        {
+            VoxelEngine.Simulation.SimulationTickManager.EnsureInstance();
+            VoxelEngine.Simulation.SimulationTickManager.Instance?.Register(this, this);
+        }
+
+        private void OnDisable()
+        {
+            VoxelEngine.Simulation.SimulationTickManager.Instance?.Unregister(this);
         }
 
         public void EnsureContainers()
@@ -198,20 +215,11 @@ namespace VoxelEngine.Crafting
             }
         }
 
+        // Visual-only: dial needle easing and sight-glass glow stay on the render frame (18.38.0).
         private void Update()
         {
             float dt = Time.deltaTime;
-
-            // Thermal core kinetics
-            bool isProcessing = _current != null && IsOnline;
-            if (isProcessing)
-            {
-                reactorTemperatureC = Mathf.MoveTowards(reactorTemperatureC, targetOperatingTempC, heatingRateCPerSec * dt);
-            }
-            else
-            {
-                reactorTemperatureC = Mathf.MoveTowards(reactorTemperatureC, 25f, coolingRateCPerSec * dt);
-            }
+            bool isProcessing = _current != null && IsOnline && UserEnabled;
 
             // Dial needles animation: -135° (min) to +135° (max)
             AnimateNeedles(dt);
@@ -227,6 +235,28 @@ namespace VoxelEngine.Crafting
                     reactorGlowLight.intensity = (isProcessing ? 2.5f : 0.4f * tempRatio) * tempRatio * flicker;
                     reactorGlowLight.color = Color.Lerp(new Color(0.2f, 0.4f, 0.9f), new Color(1.0f, 0.55f, 0.15f), tempRatio);
                 }
+            }
+        }
+
+        // Driven by SimulationTickManager on a fixed tick (18.38.0): thermal kinetics,
+        // catalyst replenishment, recipe selection, and cracking progress run off Update().
+        public void SimulationTick(float dt)
+        {
+            bool isProcessing = _current != null && IsOnline && UserEnabled;
+            if (isProcessing)
+            {
+                reactorTemperatureC = Mathf.MoveTowards(reactorTemperatureC, targetOperatingTempC, heatingRateCPerSec * dt);
+            }
+            else
+            {
+                reactorTemperatureC = Mathf.MoveTowards(reactorTemperatureC, 25f, coolingRateCPerSec * dt);
+            }
+
+            if (!UserEnabled)
+            {
+                CurrentWattage = 0f;
+                if (_power != null) _power.wattsPerSecond = 0f;
+                return;
             }
 
             // Check catalyst replenishment from input inventory

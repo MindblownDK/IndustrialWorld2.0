@@ -53,6 +53,8 @@ namespace VoxelEngine.GridSystem
             + o2Stored * 0.05f;
 
         private float _pullTimer;
+        private float _tickAccum;
+        private const float TickInterval = 0.2f;
 
         public override void OnPlaced()
         {
@@ -97,18 +99,22 @@ namespace VoxelEngine.GridSystem
             _offlinePendingSeconds = 0f;
         }
 
-        private void Update()
+        // Consolidated onto a single 0.2 s throttled FixedUpdate accumulator (18.39.0) so
+        // remote/moving ships never sleep under SimulationTickManager's player-radius cull.
+        private void FixedUpdate()
         {
-            _pullTimer += Time.deltaTime;
+            _tickAccum += Time.fixedDeltaTime;
+            if (_tickAccum < TickInterval) return;
+            float dt = _tickAccum;
+            _tickAccum = 0f;
+
+            _pullTimer += dt;
             if (_pullTimer >= 1.2f)
             {
                 _pullTimer = 0f;
                 AutoPullBiomass();
             }
-        }
 
-        private void FixedUpdate()
-        {
             _offline.Touch();
             if (_offlinePendingSeconds > 0f && Grid != null)
             {
@@ -118,8 +124,6 @@ namespace VoxelEngine.GridSystem
             }
             if (!Enabled) { Status = "Disabled"; IsProducing = false; return; }
             if (Grid == null) { Status = "No Grid"; IsProducing = false; return; }
-
-            float dt = Time.fixedDeltaTime;
 
             // Refill water from liquid tanks/pipes
             if (waterStored < waterCapacity)
@@ -244,10 +248,19 @@ namespace VoxelEngine.GridSystem
             if (item == null) return false;
             if (item is FoodItem) return true;
             if (item is SeedItem) return true;
-            string id = item.itemId?.ToLowerInvariant() ?? "";
-            if (id.Contains("biomass") || id.Contains("organic") || id.Contains("wheat") || id.Contains("corn") || id.Contains("carrot") || id.Contains("fiber") || id.Contains("algae") || id.Contains("compost"))
+            string id = item.itemId;
+            if (!string.IsNullOrEmpty(id)
+                && (id.IndexOf("biomass", System.StringComparison.OrdinalIgnoreCase) >= 0
+                 || id.IndexOf("organic", System.StringComparison.OrdinalIgnoreCase) >= 0
+                 || id.IndexOf("wheat", System.StringComparison.OrdinalIgnoreCase) >= 0
+                 || id.IndexOf("corn", System.StringComparison.OrdinalIgnoreCase) >= 0
+                 || id.IndexOf("carrot", System.StringComparison.OrdinalIgnoreCase) >= 0
+                 || id.IndexOf("fiber", System.StringComparison.OrdinalIgnoreCase) >= 0
+                 || id.IndexOf("algae", System.StringComparison.OrdinalIgnoreCase) >= 0
+                 || id.IndexOf("compost", System.StringComparison.OrdinalIgnoreCase) >= 0))
                 return true;
-            if (!string.IsNullOrEmpty(item.category) && item.category.ToLowerInvariant().Contains("farm"))
+            if (!string.IsNullOrEmpty(item.category)
+                && item.category.IndexOf("farm", System.StringComparison.OrdinalIgnoreCase) >= 0)
                 return true;
             return false;
         }

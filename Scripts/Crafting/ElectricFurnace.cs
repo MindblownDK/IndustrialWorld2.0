@@ -17,7 +17,7 @@ namespace VoxelEngine.Crafting
     [RequireComponent(typeof(CraftingStation))]
     [RequireComponent(typeof(PortConfig))]
     [RequireComponent(typeof(ItemPortRouting))]
-    public class ElectricFurnace : MonoBehaviour, IItemPortHost, IMachineProcessState
+    public class ElectricFurnace : MonoBehaviour, IItemPortHost, IMachineProcessState, VoxelEngine.Simulation.IMachine
     {
         [Header("Recipes")]
         public List<SmeltingRecipe> knownRecipes = new();
@@ -64,10 +64,22 @@ namespace VoxelEngine.Crafting
 
         public const int OUTPUT_SLOTS  = 4;
         public const int UPGRADE_SLOTS = 4;
+        private static readonly Collider[] s_pullProbe = new Collider[24];
+
+        // ── IMachine ──────────────────────────────────────────────────
+        public string MachineName => "Electric Furnace";
+        public bool IsActive => _current != null && IsOnline && userEnabled;
+        public float Progress01 => SmeltProgress01;
+        public bool UserEnabled
+        {
+            get => userEnabled;
+            set => userEnabled = value;
+        }
 
         private void Awake()
         {
             EnsureContainers();
+            VoxelEngine.Simulation.SimulationTickManager.EnsureInstance();
 
             _station = GetComponent<CraftingStation>();
             var ports = GetComponent<PortConfig>();
@@ -78,6 +90,17 @@ namespace VoxelEngine.Crafting
 
             upgradeC.OnChanged += RecalculateUpgrades;
             RecalculateUpgrades();
+        }
+
+        private void OnEnable()
+        {
+            VoxelEngine.Simulation.SimulationTickManager.EnsureInstance();
+            VoxelEngine.Simulation.SimulationTickManager.Instance?.Register(this, this);
+        }
+
+        private void OnDisable()
+        {
+            VoxelEngine.Simulation.SimulationTickManager.Instance?.Unregister(this);
         }
 
         private void OnDestroy()
@@ -122,7 +145,8 @@ namespace VoxelEngine.Crafting
             return _portContainers;
         }
 
-        private void Update()
+        // Driven by SimulationTickManager on a fixed tick (18.38.0) instead of per-frame Update().
+        public void SimulationTick(float dt)
         {
             EnsureContainers();
 
@@ -145,7 +169,7 @@ namespace VoxelEngine.Crafting
             // Auto-pull smeltable items from nearby containers into the input slot.
             if (autoPull)
             {
-                _pullTimer += Time.deltaTime;
+                _pullTimer += dt;
                 if (_pullTimer >= 0.5f) { _pullTimer = 0f; AutoPullSmeltables(); }
             }
 
@@ -154,7 +178,7 @@ namespace VoxelEngine.Crafting
             if (_current == null) { _smeltProgress = 0; ReportStallChange(); return; }
 
             ReportStallChange();
-            _smeltProgress += Time.deltaTime * SpeedMultiplier;
+            _smeltProgress += dt * SpeedMultiplier;
             if (_smeltProgress >= EffectiveSmeltTime(_current))
                 CompleteOneBatch();
         }
@@ -168,29 +192,38 @@ namespace VoxelEngine.Crafting
             // If the input already holds something the furnace can smelt, only top it up.
             ItemDefinition wanted = !slot.IsEmpty ? slot.item : null;
 
-            var chests = Physics.OverlapSphere(transform.position, autoPullRadius);
-            foreach (var col in chests)
+            int hitCount = Physics.OverlapSphereNonAlloc(transform.position, autoPullRadius, s_pullProbe);
+            try
             {
-                var chest = col.GetComponentInParent<VoxelEngine.Building.Chest>();
-                if (chest == null || chest.container == null) continue;
-
-                for (int i = 0; i < chest.container.Size; i++)
+                for (int h = 0; h < hitCount; h++)
                 {
-                    var s = chest.container.GetSlot(i);
-                    if (s == null || s.IsEmpty || s.item == null) continue;
-                    if (wanted != null && !ItemIdentity.Same(s.item, wanted)) continue;
-                    if (!IsSmeltable(s.item)) continue;
-                    if (!inputC.HasSpace(s.item, 1)) return;
+                    var col = s_pullProbe[h];
+                    if (col == null) continue;
+                    var chest = col.GetComponentInParent<VoxelEngine.Building.Chest>();
+                    if (chest == null || chest.container == null) continue;
 
-                    int take = Mathf.Min(s.count, ItemStack.MaxItemsPerStack(s.item));
-                    int moved = chest.container.Remove(s.item, take);
-                    if (moved > 0)
+                    for (int i = 0; i < chest.container.Size; i++)
                     {
-                        var leftover = inputC.Insert(new ItemStack(s.item, moved));
-                        if (leftover != null && !leftover.IsEmpty) chest.container.Insert(leftover);
-                        return; // one transfer per tick
+                        var s = chest.container.GetSlot(i);
+                        if (s == null || s.IsEmpty || s.item == null) continue;
+                        if (wanted != null && !ItemIdentity.Same(s.item, wanted)) continue;
+                        if (!IsSmeltable(s.item)) continue;
+                        if (!inputC.HasSpace(s.item, 1)) return;
+
+                        int take = Mathf.Min(s.count, ItemStack.MaxItemsPerStack(s.item));
+                        int moved = chest.container.Remove(s.item, take);
+                        if (moved > 0)
+                        {
+                            var leftover = inputC.Insert(new ItemStack(s.item, moved));
+                            if (leftover != null && !leftover.IsEmpty) chest.container.Insert(leftover);
+                            return; // one transfer per tick
+                        }
                     }
                 }
+            }
+            finally
+            {
+                for (int h = 0; h < hitCount; h++) s_pullProbe[h] = null;
             }
         }
 

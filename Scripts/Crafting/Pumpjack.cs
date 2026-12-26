@@ -19,7 +19,7 @@ namespace VoxelEngine.Crafting
 {
     /// <summary>Liquid crude producer. One tank, no item slots.</summary>
     [RequireComponent(typeof(PowerConsumer))]
-    public class Pumpjack : MonoBehaviour, IMachineProcessState, IFluidStore
+    public class Pumpjack : MonoBehaviour, IMachineProcessState, IFluidStore, VoxelEngine.Simulation.IMachine
     {
         [Header("Production")]
         [Tooltip("Seconds of pumping to draw one batch out of the ground.")][Min(0.5f)] public float secondsPerCycle = 14f;
@@ -56,10 +56,28 @@ namespace VoxelEngine.Crafting
         private bool _reservoirFound;
         private float _rescanTimer;
 
+        // ── IMachine ──────────────────────────────────────────────────
+        public string MachineName => "Pumpjack";
+        public bool IsActive => _isPumping;
+        public float Progress01 => CycleProgress01;
+        public bool UserEnabled { get; set; } = true;
+
         private void Awake()
         {
             EnsureContainers();
+            VoxelEngine.Simulation.SimulationTickManager.EnsureInstance();
             _consumer = GetComponent<PowerConsumer>();
+        }
+
+        private void OnEnable()
+        {
+            VoxelEngine.Simulation.SimulationTickManager.EnsureInstance();
+            VoxelEngine.Simulation.SimulationTickManager.Instance?.Register(this, this);
+        }
+
+        private void OnDisable()
+        {
+            VoxelEngine.Simulation.SimulationTickManager.Instance?.Unregister(this);
         }
 
         /// <summary>Keeps the tank present and locked to crude. Never touches what is stored.</summary>
@@ -98,14 +116,22 @@ namespace VoxelEngine.Crafting
         // ============================================================
         //                          Loop
         // ============================================================
-        private void Update()
+        // Driven by SimulationTickManager on a fixed tick (18.38.0) instead of per-frame Update().
+        public void SimulationTick(float dt)
         {
+            if (!UserEnabled)
+            {
+                _isPumping = false;
+                if (_consumer != null) _consumer.wattsPerSecond = 0f;
+                return;
+            }
+
             if (_consumer != null)
             {
                 _consumer.wattsPerSecond = IsPumping ? baseWattsPerSecond : idleWattsPerSecond;
             }
 
-            _rescanTimer -= Time.deltaTime;
+            _rescanTimer -= dt;
             if (_rescanTimer <= 0f)
             {
                 _rescanTimer = 1.0f;
@@ -117,7 +143,7 @@ namespace VoxelEngine.Crafting
 
             if (!_isPumping) return;
 
-            _elapsed += Time.deltaTime;
+            _elapsed += dt;
             if (_elapsed >= secondsPerCycle)
             {
                 _elapsed = 0f;
