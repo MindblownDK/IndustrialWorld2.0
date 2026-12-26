@@ -1,8 +1,8 @@
 # 🏭 IndustrialCrusaders — Factory-Forward Development Roadmap
 
 **Branch:** `Dev`  
-**Current Version:** `18.45.1`
-**Roadmap Version:** `18.45.1`
+**Current Version:** `18.46.0`
+**Roadmap Version:** `18.46.0`
 **Date:** 26-12-2026
 **Status:** Working dev version.
 **Release Notes:** [`Changelog.md`](Changelog.md)
@@ -30,6 +30,11 @@
 
 ## 0. Recently Done
 
+### 18.46.0 - Base Defense Turret Network (Vertical Slice 1)
+- DefenseStatus.Active tracks all 7 defense types with SubsystemRegistration clear
+- IDefenseFirePolicy.MinStock persists via WorldStatePersistence; LogisticsNetwork tops up defenses from nearby Providers every 1 s
+- Defense panel shows Min Stock stepper and Logistics request status; top-left 1 Hz alert chip flags empty/starved/low turrets
+
 ### 18.45.1 - Reload Safety, Reactor Persistence & Grid Loop Cleanup
 - BaseDock uses GridDockingPort.RegisteredPorts; all 14 static registries clear on SubsystemRegistration
 - WorldStatePersistence saves/restores GridPortableReactor fuel, ice, waste containers and burn timer
@@ -49,11 +54,6 @@
 - GridSlidingDoor iterates PlayerController.Active and Crafter iterates CraftingStation.Active
 - CatalyticCracker and Pumpjack cache their FluidTanks arrays
 - GridSteamEngine and GridCargoDropHatch resolve item ids via WorldStatePersistence.FindItemById
-
-### 18.42.0 - Offline Switch Guards & GridH2O2Generator Persistence
-- OilRefinery, DistillationPlant and Biofarm persist UserEnabled and skip offline catch-up when switched off
-- WorldStatePersistence saves/restores GridH2O2Generator water, H2, O2 buffers and voidOverflow toggle
-- Speed-unit display setting (m/s vs km/s) remains queued in Open Scope
 
 ### Locked Decisions
 - **Networking stack:** Fish-Net (free, MIT, actively maintained, better performance headroom than Mirror, cleaner API than NGO for this scale).
@@ -623,9 +623,9 @@ Crusader factories require automated defenses that integrate with production and
 
 - Ammunition chains include casings, propellant, projectile cores, primers, magazines, shells, fuel, guidance components, and optional special payloads.
 - Assemblers, chemical plants, foundries, and explosives facilities produce ammunition continuously.
-- Provider chests, requester chests, belts, chutes, item pipes, drones, and vehicle docks replenish turret buffers automatically.
-- Turrets expose minimum stock, reserve stock, accepted ammo, priority, target class, firing arc, and conserve-ammo settings.
-- Empty turrets publish logistics requests and clear warnings in the production statistics UI.
+- Provider chests, requester chests, belts, chutes, item pipes, drones, and vehicle docks replenish turret buffers automatically (Provider chest auto-resupply for `MinStock` shipped *(18.46.0)*; drone/vehicle turret supply remains open).
+- Turrets expose minimum stock *(18.46.0)*, reserve stock, accepted ammo, priority, target class, firing arc, and conserve-ammo settings.
+- ~~Empty turrets publish logistics requests and clear warnings on the top-left HUD *(18.46.0)*~~ (production statistics UI integration remains open).
 - Damaged or disconnected supply lines create visible defensive weak points.
 
 #### Planet-Specific Ammunition

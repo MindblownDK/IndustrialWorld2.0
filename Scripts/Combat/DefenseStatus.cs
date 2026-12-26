@@ -4,14 +4,35 @@
 // World inspection, interaction prompts, and empty-magazine toasts all read here
 // so every turret kind stays consistent.
 
+using System.Collections.Generic;
 using UnityEngine;
 using VoxelEngine.Items;
+using VoxelEngine.Transport;
 using VoxelEngine.UI;
 
 namespace VoxelEngine.Combat
 {
     public static class DefenseStatus
     {
+        public static readonly List<Component> Active = new();
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetStaticRegistry()
+        {
+            Active.Clear();
+            _nextEmptyToastAt = 0f;
+        }
+
+        public static void Register(Component defense)
+        {
+            if (defense != null && !Active.Contains(defense)) Active.Add(defense);
+        }
+
+        public static void Unregister(Component defense)
+        {
+            if (defense != null) Active.Remove(defense);
+        }
+
         private static float _nextEmptyToastAt;
 
         public struct Info
@@ -24,6 +45,8 @@ namespace VoxelEngine.Combat
             public bool showHealth;
             public bool isEmpty;
             public bool isLow;
+            public AmmoRequestState requestState;
+            public int nearbyAvailable;
         }
 
         public static bool TryDescribe(Component c, out Info info)
@@ -31,8 +54,8 @@ namespace VoxelEngine.Combat
             info = default;
             if (c == null) return false;
 
-            if (c is Artillery art) { Fill(ref info, art.variant.ToString(), art.autoMode, art.filter, CountMagazine(art.ShellMagazine), 6, art); info.status = $"Shells: {CountMagazine(art.ShellMagazine)} · {FilterLabel(art.filter)}{PolicySuffix(art)}{EngagementSuffix(art)}"; ApplyReserveLow(ref info, art); return true; }
-            if (c is Turret tur) { Fill(ref info, "Auto Turret", tur.autoMode, tur.filter, tur.ammo, tur.maxAmmo, tur); info.status = $"Ammo: {tur.ammo}/{tur.maxAmmo} · {FilterLabel(tur.filter)}{PolicySuffix(tur)}{EngagementSuffix(tur)}"; info.isEmpty = tur.ammo <= 0; info.isLow = tur.ammo > 0 && tur.ammo <= Mathf.Max(5, tur.maxAmmo / 5); ApplyReserveLow(ref info, tur); return true; }
+            if (c is Artillery art) { Fill(ref info, art.variant.ToString(), art.autoMode, art.filter, CountMagazine(art.ShellMagazine), 6, art); info.status = $"Shells: {CountMagazine(art.ShellMagazine)} · {FilterLabel(art.filter)}{PolicySuffix(art)}{EngagementSuffix(art)}"; ApplyReserveLow(ref info, art); ApplyLogistics(ref info, art, art); return true; }
+            if (c is Turret tur) { Fill(ref info, "Auto Turret", tur.autoMode, tur.filter, tur.ammo, tur.maxAmmo, tur); info.status = $"Ammo: {tur.ammo}/{tur.maxAmmo} · {FilterLabel(tur.filter)}{PolicySuffix(tur)}{EngagementSuffix(tur)}"; info.isEmpty = tur.ammo <= 0; info.isLow = tur.ammo > 0 && tur.ammo <= Mathf.Max(5, tur.maxAmmo / 5); ApplyReserveLow(ref info, tur); ApplyLogistics(ref info, tur, tur); return true; }
             if (c is FlamethrowerTurret flame)
             {
                 int fuelItems = CountMagazine(flame.FuelMagazine);
@@ -42,18 +65,20 @@ namespace VoxelEngine.Combat
                 info.isEmpty = fuelSec <= 0.05f && fuelItems <= 0;
                 info.isLow = !info.isEmpty && fuelSec < 3f && fuelItems <= 1;
                 ApplyReserveLow(ref info, flame);
+                ApplyLogistics(ref info, flame, flame);
                 return true;
             }
-            if (c is MortarTurret mortar) { Fill(ref info, "Mortar Turret", mortar.autoMode, mortar.filter, CountMagazine(mortar.ShellMagazine), 6, mortar); info.status = $"Shells: {CountMagazine(mortar.ShellMagazine)} · {FilterLabel(mortar.filter)}{PolicySuffix(mortar)}{EngagementSuffix(mortar)}"; ApplyReserveLow(ref info, mortar); return true; }
-            if (c is GiantShellTurret giant) { Fill(ref info, "Giant Shell Turret", giant.autoMode, giant.filter, CountMagazine(giant.ShellMagazine), 4, giant); info.status = $"Giant Shells: {CountMagazine(giant.ShellMagazine)} · {FilterLabel(giant.filter)}{PolicySuffix(giant)}{EngagementSuffix(giant)}"; ApplyReserveLow(ref info, giant); return true; }
+            if (c is MortarTurret mortar) { Fill(ref info, "Mortar Turret", mortar.autoMode, mortar.filter, CountMagazine(mortar.ShellMagazine), 6, mortar); info.status = $"Shells: {CountMagazine(mortar.ShellMagazine)} · {FilterLabel(mortar.filter)}{PolicySuffix(mortar)}{EngagementSuffix(mortar)}"; ApplyReserveLow(ref info, mortar); ApplyLogistics(ref info, mortar, mortar); return true; }
+            if (c is GiantShellTurret giant) { Fill(ref info, "Giant Shell Turret", giant.autoMode, giant.filter, CountMagazine(giant.ShellMagazine), 4, giant); info.status = $"Giant Shells: {CountMagazine(giant.ShellMagazine)} · {FilterLabel(giant.filter)}{PolicySuffix(giant)}{EngagementSuffix(giant)}"; ApplyReserveLow(ref info, giant); ApplyLogistics(ref info, giant, giant); return true; }
             if (c is AntiAirTurret aa)
             {
                 Fill(ref info, "Anti-Air Turret", aa.autoMode, aa.filter, CountMagazine(aa.AmmoMagazine), 12, aa);
                 info.status = $"AA Ammo: {CountMagazine(aa.AmmoMagazine)} · {(aa.preferAerialOnly ? "Aerial" : "All")} · {FilterLabel(aa.filter)}{PolicySuffix(aa)}{EngagementSuffix(aa)}";
                 ApplyReserveLow(ref info, aa);
+                ApplyLogistics(ref info, aa, aa);
                 return true;
             }
-            if (c is EnergyRelicTurret energy) { Fill(ref info, "Energy / Relic Turret", energy.autoMode, energy.filter, CountMagazine(energy.CellMagazine), 8, energy); info.status = $"Cells: {CountMagazine(energy.CellMagazine)} · {FilterLabel(energy.filter)}{PolicySuffix(energy)}{EngagementSuffix(energy)}"; ApplyReserveLow(ref info, energy); return true; }
+            if (c is EnergyRelicTurret energy) { Fill(ref info, "Energy / Relic Turret", energy.autoMode, energy.filter, CountMagazine(energy.CellMagazine), 8, energy); info.status = $"Cells: {CountMagazine(energy.CellMagazine)} · {FilterLabel(energy.filter)}{PolicySuffix(energy)}{EngagementSuffix(energy)}"; ApplyReserveLow(ref info, energy); ApplyLogistics(ref info, energy, energy); return true; }
 
             // Also accept any child Damageable host looked at via collider.
             var d = c.GetComponentInParent<Damageable>();
@@ -156,6 +181,65 @@ namespace VoxelEngine.Combat
             // Holding at reserve counts as LOW so the player sees why auto-fire stopped.
             if (p.CurrentStock > 0 && !DefenseFirePolicy.CanAutoSpend(p))
                 info.isLow = true;
+        }
+
+        private static void ApplyLogistics(ref Info info, Component c, IDefenseFirePolicy p)
+        {
+            if (p == null) return;
+            int deficit = DefenseFirePolicy.GetShortfall(p);
+            bool wantsSupply = info.isEmpty || info.isLow || deficit > 0;
+            if (!wantsSupply)
+            {
+                info.requestState = AmmoRequestState.Adequate;
+                return;
+            }
+
+            var net = LogisticsNetwork.Instance;
+            int avail = net != null ? net.CountCompatibleAmmoNear(c, LogisticsNetwork.DefaultRange) : 0;
+            info.nearbyAvailable = avail;
+            if (avail > 0)
+            {
+                info.requestState = AmmoRequestState.Requesting;
+                info.status += $" · REQ ({avail} avail)";
+            }
+            else
+            {
+                info.requestState = AmmoRequestState.Starved;
+                info.status += " · NO SUPPLY";
+            }
+        }
+
+        /// <summary>Zero-alloc summary across all active defenses for the top-left alert chip.</summary>
+        public static void GetNetworkSummary(out int total, out int empty, out int starved, out int requesting, out int low)
+        {
+            total = 0; empty = 0; starved = 0; requesting = 0; low = 0;
+            var net = LogisticsNetwork.Instance;
+            for (int i = Active.Count - 1; i >= 0; i--)
+            {
+                var c = Active[i];
+                if (c == null) { Active.RemoveAt(i); continue; }
+                if (c is Behaviour b && !b.isActiveAndEnabled) continue;
+                if (c is not IDefenseFirePolicy p) continue;
+
+                total++;
+                int stock = p.CurrentStock;
+                bool isEmpty = stock <= 0;
+                if (c is FlamethrowerTurret f && f.FuelSeconds > 0.05f) isEmpty = false;
+                bool holding = p.ConserveAmmo && stock > 0 && !DefenseFirePolicy.CanAutoSpend(p);
+                int deficit = DefenseFirePolicy.GetShortfall(p);
+                bool isLow = !isEmpty && (holding || deficit > 0);
+                if (c is Turret t && !isEmpty && stock <= Mathf.Max(5, t.maxAmmo / 5)) isLow = true;
+
+                if (isEmpty) empty++;
+                else if (isLow) low++;
+
+                if (isEmpty || deficit > 0 || isLow)
+                {
+                    int avail = net != null ? net.CountCompatibleAmmoNear(c, LogisticsNetwork.DefaultRange) : 0;
+                    if (avail > 0) requesting++;
+                    else if (isEmpty || deficit > 0) starved++;
+                }
+            }
         }
     }
 }

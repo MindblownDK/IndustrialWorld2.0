@@ -52,6 +52,8 @@ namespace VoxelEngine.Transport
 
         /// <summary>Items moved by the last completed pass. Read by the panel for its readout.</summary>
         public int LastPassTransferred { get; private set; }
+        /// <summary>Ammo units delivered to defenses by the last completed pass.</summary>
+        public int LastPassDefenseTransferred { get; private set; }
 
         public static void EnsureInstance()
         {
@@ -117,12 +119,73 @@ namespace VoxelEngine.Transport
         {
             PruneDestroyed();
             LastPassTransferred = 0;
-            if (_providers.Count == 0 || _requesters.Count == 0) return;
+            LastPassDefenseTransferred = 0;
+            if (_providers.Count == 0) return;
 
-            foreach (var requester in _requesters)
+            for (int i = 0; i < _requesters.Count; i++)
             {
+                var requester = _requesters[i];
                 if (requester == null || requester.container == null) continue;
                 LastPassTransferred += FulfilOne(requester);
+            }
+
+            FulfilDefenses();
+        }
+
+        /// <summary>Counts compatible ammo held in Provider/Buffer chests within <paramref name="range"/>.</summary>
+        public int CountCompatibleAmmoNear(Component defense, float range = DefaultRange)
+        {
+            if (defense == null || _providers.Count == 0) return 0;
+            Vector3 origin = defense.transform.position;
+            float maxSqr = range * range;
+            int total = 0;
+            for (int i = 0; i < _providers.Count; i++)
+            {
+                var p = _providers[i];
+                if (p == null || p.container == null) continue;
+                if ((p.transform.position - origin).sqrMagnitude > maxSqr) continue;
+                var c = p.container;
+                for (int s = 0; s < c.Size; s++)
+                {
+                    var slot = c.GetSlot(s);
+                    if (slot == null || slot.IsEmpty || slot.item == null) continue;
+                    if (VoxelEngine.Combat.DefenseLogistics.AcceptsAmmoType(defense, slot.item))
+                        total += slot.count;
+                }
+            }
+            return total;
+        }
+
+        private void FulfilDefenses()
+        {
+            var defenses = VoxelEngine.Combat.DefenseStatus.Active;
+            if (defenses.Count == 0) return;
+            float maxSqr = DefaultRange * DefaultRange;
+
+            for (int d = defenses.Count - 1; d >= 0; d--)
+            {
+                var defense = defenses[d];
+                if (defense == null) { defenses.RemoveAt(d); continue; }
+                if (defense is Behaviour b && !b.isActiveAndEnabled) continue;
+                if (defense is not VoxelEngine.Combat.IDefenseFirePolicy policy) continue;
+
+                int deficit = VoxelEngine.Combat.DefenseFirePolicy.GetShortfall(policy);
+                if (deficit <= 0) continue;
+
+                int want = Mathf.Min(deficit, MaxItemsPerTransfer);
+                int delivered = 0;
+                Vector3 origin = defense.transform.position;
+
+                for (int i = 0; i < _providers.Count && delivered < want; i++)
+                {
+                    var provider = _providers[i];
+                    if (provider == null || provider.container == null) continue;
+                    if ((provider.transform.position - origin).sqrMagnitude > maxSqr) continue;
+                    delivered += VoxelEngine.Combat.DefenseLogistics.SupplyFromContainer(
+                        defense, provider.container, want - delivered);
+                }
+
+                LastPassDefenseTransferred += delivered;
             }
         }
 

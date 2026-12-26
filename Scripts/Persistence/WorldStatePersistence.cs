@@ -1496,6 +1496,7 @@ namespace VoxelEngine.Persistence
             if (state == null || p == null) return;
             state.conserveAmmo = p.ConserveAmmo;
             state.reserveStock = p.ReserveStock;
+            state.minStock = p.MinStock;
             state.hasAmmoPolicy = true;
         }
 
@@ -1504,6 +1505,7 @@ namespace VoxelEngine.Persistence
             if (state == null || p == null || !state.hasAmmoPolicy) return;
             p.ConserveAmmo = state.conserveAmmo;
             p.ReserveStock = state.reserveStock;
+            p.MinStock = state.minStock;
         }
 
         private static void WriteEngagement(SavedDefenseState state, VoxelEngine.Combat.IDefenseEngagement e)
@@ -6656,6 +6658,7 @@ namespace VoxelEngine.Persistence
             public bool hasPreferAerial;     // legacy saves leave this false
             public bool conserveAmmo;        // additive ammo policy
             public int reserveStock;         // additive reserve units
+            public int minStock;             // additive logistics resupply target (18.46.0)
             public bool hasAmmoPolicy;       // legacy saves leave false
             public float engagementRange;    // additive engagement range
             public float firingArcDegrees;   // additive firing arc

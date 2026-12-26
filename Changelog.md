@@ -1,9 +1,23 @@
 # IndustrialCrusaders — Changelog
 
 **Branch:** `Dev`  
-**Current Version:** `18.45.1`
+**Current Version:** `18.46.0`
 
 All release notes are maintained here so `Roadmap.md` remains focused on planned work and execution status.
+
+### [18.46.0] Base Defense Turret Network (Vertical Slice 1)
+
+**Type:** MINOR - adds per-turret minimum stock targets, automatic `LogisticsNetwork` resupply from nearby Provider chests, live ammo-class request status, and a top-left HUD defense alert chip across all seven automated defense types. Additive save field only (`SavedDefenseState.minStock`; existing saves remain valid, fresh save not required).
+
+**GitHub title:** `[18.46.0] Base Defense Turret Network: min stock, auto-resupply, request status, HUD alerts`
+
+#### Added
+
+- **Active defense registry** (`Scripts/Combat/DefenseStatus.cs`, all 7 defense types) — `DefenseStatus.Active` tracks enabled `Turret`, `Artillery`, `FlamethrowerTurret`, `MortarTurret`, `GiantShellTurret`, `AntiAirTurret`, and `EnergyRelicTurret` instances in `OnEnable`/`OnDisable` with a `SubsystemRegistration` clear for domain-reload safety and zero scene scans.
+- **Min-stock resupply policy** (`Scripts/Combat/DefenseLogistics.cs`, all 7 defense types, `Scripts/Persistence/WorldStatePersistence.cs`) — extended `IDefenseFirePolicy` with `MinStock` (`0..200`), persisted as additive `SavedDefenseState.minStock` via `WriteAmmoPolicy`/`ReadAmmoPolicy`.
+- **Automatic Provider-to-turret resupply** (`Scripts/Transport/LogisticsNetwork.cs`, `Scripts/Combat/DefenseLogistics.cs`) — reuses the existing 1 s `LogisticsNetwork.RunFulfilmentPass()` to deliver up to `MaxItemsPerTransfer` compatible ammo units per pass from Provider chests within `DefaultRange` (48 m) to defenses below `MinStock`, reusing each magazine's `AcceptFilter` (and `item_bullets` for `Turret`). Added `CountCompatibleAmmoNear(...)` and `LastPassDefenseTransferred`.
+- **Ammo request status & panel controls** (`Scripts/Combat/DefenseStatus.cs`, `Scripts/UI/GameUIController.cs`) — `DefenseStatus.TryDescribe` now reports `AmmoRequestState` (`Adequate`, `Requesting`, `Starved`) and nearby Provider supply count (`REQ (N avail)` / `NO SUPPLY`). The shared defense panel adds a `Min Stock` stepper (`-5`, `-1`, `+1`, `+5`) and a color-coded `Logistics:` status line.
+- **Top-left defense alert chip** (`Scripts/UI/GameUIController.cs`) — compact, dirty-checked 1 Hz HUD indicator summarizing `EMPTY`, `NO SUPPLY`, `RESUPPLYING`, and `LOW` counts across `DefenseStatus.Active`; hidden when all defenses are stocked or none are placed.
 
 ### [18.45.1] BaseDock Fix, Domain-Reload Registry Clears, Reactor Persistence & Grid Tick Cleanup
 

@@ -180,6 +180,12 @@ namespace VoxelEngine.UI
         private VoxelEngine.Combat.ArmorUpgradeStation _openArmorUpgradeStation;
         private bool _previousLooking;
 
+        // 18.46.0: top-left defense network alert chip (1 Hz, dirty-checked).
+        private VisualElement _defenseAlertChip;
+        private Label _defenseAlertLabel;
+        private float _defenseAlertAccum;
+        private int _defAlertEmpty = -1, _defAlertStarved = -1, _defAlertReq = -1, _defAlertLow = -1;
+
         // Drag-drop state
         private DragSource _dragSource;
         private VisualElement _dragGhost;
@@ -480,6 +486,7 @@ namespace VoxelEngine.UI
             LogisticsMapScreen.Tick();
             GrinderHud.Tick();
             BuildCostHud.Tick();
+            TickDefenseAlertChip();
             if (_openQuarry != null) QuarryHud.Tick(_openQuarry);
             // Periodic refresh for machine panels that need live updates (1 Hz).
             // SUSPENDED while a PortConfig dropdown is open — otherwise the
@@ -1566,6 +1573,7 @@ namespace VoxelEngine.UI
             VoxelEngine.GridSystem.GridPilotHud.EnsureMounted(_hudLayer);
             GrinderHud.EnsureMounted(_hudLayer);
             BuildCostHud.EnsureMounted(_hudLayer);
+            EnsureDefenseAlertChip(_hudLayer);
             RailCostHud.EnsureMounted(_hudLayer);
             DeathScreenHud.EnsureMounted(_hudLayer);
             CryobedConfigHud.EnsureMounted(_hudLayer);
@@ -3488,8 +3496,60 @@ namespace VoxelEngine.UI
                 hint.style.color = new Color(0.7f, 0.75f, 0.8f);
                 hint.style.fontSize = 10;
                 hint.style.whiteSpace = WhiteSpace.Normal;
-                hint.style.marginBottom = 4;
+                hint.style.marginBottom = 6;
                 panel.Add(hint);
+
+                var minRow = new VisualElement();
+                minRow.style.flexDirection = FlexDirection.Row;
+                minRow.style.alignItems = Align.Center;
+                minRow.style.marginBottom = 4;
+                var mLab = new Label(policy.MinStock > 0 ? $"Min Stock: {policy.MinStock}" : "Min Stock: Off");
+                mLab.style.color = Color.white; mLab.style.fontSize = 11;
+                mLab.style.flexGrow = 1; mLab.style.minWidth = 96;
+                minRow.Add(mLab);
+
+                void bumpMin(int delta)
+                {
+                    policy.MinStock = policy.MinStock + delta;
+                    Refresh();
+                }
+                var m5 = new Button(() => bumpMin(-5)) { text = "−5" };
+                var m1 = new Button(() => bumpMin(-1)) { text = "−1" };
+                var p1 = new Button(() => bumpMin(+1)) { text = "+1" };
+                var p5 = new Button(() => bumpMin(+5)) { text = "+5" };
+                StyleBtn(m5); StyleBtn(m1); StyleBtn(p1); StyleBtn(p5);
+                m5.style.width = 30; m1.style.width = 30; p1.style.width = 30; p5.style.width = 30;
+                m5.style.marginBottom = 0; m1.style.marginBottom = 0; p1.style.marginBottom = 0; p5.style.marginBottom = 0;
+                m5.style.marginRight = 3; m1.style.marginRight = 3; p1.style.marginRight = 3;
+                minRow.Add(m5); minRow.Add(m1); minRow.Add(p1); minRow.Add(p5);
+                panel.Add(minRow);
+
+                if (VoxelEngine.Combat.DefenseStatus.TryDescribe(defense, out var logInfo))
+                {
+                    string logText;
+                    Color logColor;
+                    if (logInfo.requestState == VoxelEngine.Combat.AmmoRequestState.Starved)
+                    {
+                        logText = logInfo.isEmpty ? "Logistics: EMPTY · NO SUPPLY in 48 m" : "Logistics: LOW · NO SUPPLY in 48 m";
+                        logColor = new Color(1f, 0.36f, 0.30f);
+                    }
+                    else if (logInfo.requestState == VoxelEngine.Combat.AmmoRequestState.Requesting)
+                    {
+                        logText = $"Logistics: REQUESTING ({logInfo.nearbyAvailable} avail in Providers)";
+                        logColor = new Color(1f, 0.78f, 0.28f);
+                    }
+                    else
+                    {
+                        logText = policy.MinStock > 0 ? "Logistics: STOCK OK" : "Logistics: Auto-resupply off (set Min Stock)";
+                        logColor = new Color(0.45f, 0.85f, 0.50f);
+                    }
+                    var logLab = new Label(logText);
+                    logLab.style.color = logColor;
+                    logLab.style.fontSize = 10;
+                    logLab.style.marginBottom = 6;
+                    logLab.style.whiteSpace = WhiteSpace.Normal;
+                    panel.Add(logLab);
+                }
             }
 
             // Engagement range + firing arc.
@@ -8242,6 +8302,76 @@ else if (VoxelEngine.Items.HydrogenCanisterItem.IsPortableHydrogenTank(stack.ite
 
 
         public void RefreshCurrentPanel() => Refresh();
+
+        // 18.46.0: compact, dirty-checked top-left defense network alert chip (1 Hz).
+        private void EnsureDefenseAlertChip(VisualElement layer)
+        {
+            if (layer == null) return;
+            if (_defenseAlertChip != null && _defenseAlertChip.parent == layer) return;
+
+            _defenseAlertChip = new VisualElement();
+            _defenseAlertChip.pickingMode = PickingMode.Ignore;
+            _defenseAlertChip.style.position = Position.Absolute;
+            _defenseAlertChip.style.left = 16;
+            _defenseAlertChip.style.top = 16;
+            _defenseAlertChip.style.paddingLeft = 10;
+            _defenseAlertChip.style.paddingRight = 10;
+            _defenseAlertChip.style.paddingTop = 4;
+            _defenseAlertChip.style.paddingBottom = 4;
+            _defenseAlertChip.style.backgroundColor = new Color(0.08f, 0.09f, 0.12f, 0.86f);
+            _defenseAlertChip.style.borderLeftWidth = 3;
+            _defenseAlertChip.style.borderTopLeftRadius = 4;
+            _defenseAlertChip.style.borderBottomLeftRadius = 4;
+            _defenseAlertChip.style.borderTopRightRadius = 4;
+            _defenseAlertChip.style.borderBottomRightRadius = 4;
+            _defenseAlertChip.style.display = DisplayStyle.None;
+
+            _defenseAlertLabel = new Label();
+            _defenseAlertLabel.pickingMode = PickingMode.Ignore;
+            _defenseAlertLabel.style.fontSize = 11;
+            _defenseAlertLabel.style.unityFontStyleAndWeight = FontStyle.Bold;
+            _defenseAlertChip.Add(_defenseAlertLabel);
+            layer.Add(_defenseAlertChip);
+        }
+
+        private void TickDefenseAlertChip()
+        {
+            if (_defenseAlertChip == null || _defenseAlertLabel == null) return;
+            _defenseAlertAccum += Time.unscaledDeltaTime;
+            if (_defenseAlertAccum < 1f) return;
+            _defenseAlertAccum = 0f;
+
+            VoxelEngine.Combat.DefenseStatus.GetNetworkSummary(
+                out _, out int empty, out int starved, out int requesting, out int low);
+
+            if (empty == _defAlertEmpty && starved == _defAlertStarved &&
+                requesting == _defAlertReq && low == _defAlertLow)
+                return;
+
+            _defAlertEmpty = empty;
+            _defAlertStarved = starved;
+            _defAlertReq = requesting;
+            _defAlertLow = low;
+
+            if (empty == 0 && starved == 0 && requesting == 0 && low == 0)
+            {
+                _defenseAlertChip.style.display = DisplayStyle.None;
+                return;
+            }
+
+            bool critical = empty > 0 || starved > 0;
+            Color accent = critical ? new Color(1f, 0.34f, 0.28f) : new Color(1f, 0.78f, 0.28f);
+            _defenseAlertChip.style.borderLeftColor = accent;
+            _defenseAlertLabel.style.color = accent;
+
+            string msg = "DEFENSE:";
+            if (empty > 0) msg += $" {empty} EMPTY";
+            if (starved > 0) msg += empty > 0 ? $" · {starved} NO SUPPLY" : $" {starved} NO SUPPLY";
+            else if (requesting > 0) msg += (empty > 0 ? " · " : " ") + $"{requesting} RESUPPLYING";
+            else if (low > 0) msg += (empty > 0 ? " · " : " ") + $"{low} LOW";
+            _defenseAlertLabel.text = msg;
+            _defenseAlertChip.style.display = DisplayStyle.Flex;
+        }
 
         /// <summary>The per-face port editor every machine panel gets, opened for a world block that is
         /// not a `GridBlock` — a static refuel pad, whose drum is filled and drained through the same

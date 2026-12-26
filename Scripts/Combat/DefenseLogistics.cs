@@ -65,17 +65,95 @@ namespace VoxelEngine.Combat
             ammo += got;
             return got;
         }
+
+        /// <summary>Returns the refillable ammo container for a magazine defense, or null for counter-based Turret.</summary>
+        public static ItemContainer GetAmmoContainer(Component defense)
+        {
+            if (defense is Artillery art) return art.ShellMagazine;
+            if (defense is FlamethrowerTurret flame) return flame.FuelMagazine;
+            if (defense is MortarTurret mortar) return mortar.ShellMagazine;
+            if (defense is GiantShellTurret giant) return giant.ShellMagazine;
+            if (defense is AntiAirTurret aa) return aa.AmmoMagazine;
+            if (defense is EnergyRelicTurret energy) return energy.CellMagazine;
+            return null;
+        }
+
+        /// <summary>How many units of <paramref name="item"/> this defense can accept right now.</summary>
+        public static int GetAmmoCapacity(Component defense, ItemDefinition item)
+        {
+            if (defense == null || item == null) return 0;
+            if (defense is Turret tur) return GetBulletCapacity(tur.ammo, tur.maxAmmo, item);
+            var mag = GetAmmoContainer(defense);
+            return mag != null ? GetMagazineCapacity(mag, item) : 0;
+        }
+
+        /// <summary>True when <paramref name="defense"/> accepts <paramref name="item"/> (even if full).</summary>
+        public static bool AcceptsAmmoType(Component defense, ItemDefinition item)
+        {
+            if (defense == null || item == null) return false;
+            if (defense is Turret) return item.itemId == "item_bullets";
+            var mag = GetAmmoContainer(defense);
+            if (mag == null) return false;
+            mag.EnsureValid();
+            return mag.AcceptFilter == null || mag.AcceptFilter(item, 1) > 0;
+        }
+
+        /// <summary>Transfers up to <paramref name="maxMove"/> accepted ammo units from a Provider container into a defense.</summary>
+        public static int SupplyFromContainer(Component defense, ItemContainer from, int maxMove)
+        {
+            if (defense == null || from == null || maxMove <= 0) return 0;
+            int moved = 0;
+            if (defense is Turret tur)
+            {
+                for (int i = 0; i < from.Size && moved < maxMove; i++)
+                {
+                    var slot = from.GetSlot(i);
+                    if (slot == null || slot.IsEmpty || slot.item == null) continue;
+                    int want = Mathf.Min(maxMove - moved, slot.count);
+                    int got = InsertBullets(ref tur.ammo, tur.maxAmmo, slot.item, want);
+                    if (got <= 0) continue;
+                    from.Remove(slot.item, got);
+                    moved += got;
+                }
+                return moved;
+            }
+
+            var mag = GetAmmoContainer(defense);
+            if (mag == null) return 0;
+            for (int i = 0; i < from.Size && moved < maxMove; i++)
+            {
+                var slot = from.GetSlot(i);
+                if (slot == null || slot.IsEmpty || slot.item == null) continue;
+                int cap = GetMagazineCapacity(mag, slot.item);
+                if (cap <= 0) continue;
+                int want = Mathf.Min(Mathf.Min(maxMove - moved, slot.count), cap);
+                int got = InsertIntoMagazine(mag, slot.item, want);
+                if (got <= 0) continue;
+                from.Remove(slot.item, got);
+                moved += got;
+            }
+            return moved;
+        }
+    }
+
+    public enum AmmoRequestState : byte
+    {
+        Adequate = 0,
+        Requesting = 1,
+        Starved = 2
     }
 
     /// <summary>
-    /// Conserve-ammo / reserve-stock policy shared by every automated defense piece.
+    /// Conserve-ammo / reserve-stock / min-stock logistics policy shared by every automated defense piece.
     /// When conserve is on, auto-fire stops once stock is at or below the reserve.
     /// Manual cockpit fire (artillery) intentionally ignores the reserve.
+    /// MinStock sets the logistics resupply target pulled from in-range Provider chests.
     /// </summary>
     public interface IDefenseFirePolicy
     {
         bool ConserveAmmo { get; set; }
         int ReserveStock { get; set; }
+        int MinStock { get; set; }
         /// <summary>Current usable stock units (magazine count, bullets, or fuel cans).</summary>
         int CurrentStock { get; }
     }
@@ -84,6 +162,8 @@ namespace VoxelEngine.Combat
     {
         public const int DefaultReserve = 0;
         public const int MaxReserveClamp = 50;
+        public const int DefaultMinStock = 0;
+        public const int MaxMinStockClamp = 200;
 
         /// <summary>
         /// True when auto-fire is allowed to spend another unit.
@@ -97,12 +177,23 @@ namespace VoxelEngine.Combat
         }
 
         public static int ClampReserve(int v) => Mathf.Clamp(v, 0, MaxReserveClamp);
+        public static int ClampMinStock(int v) => Mathf.Clamp(v, 0, MaxMinStockClamp);
+
+        public static int GetShortfall(IDefenseFirePolicy p)
+        {
+            if (p == null) return 0;
+            int target = ClampMinStock(p.MinStock);
+            if (target <= 0) return 0;
+            return Mathf.Max(0, target - Mathf.Max(0, p.CurrentStock));
+        }
 
         public static string Describe(IDefenseFirePolicy p)
         {
             if (p == null) return "";
-            if (!p.ConserveAmmo) return "Reserve off";
-            return $"Reserve {Mathf.Max(0, p.ReserveStock)}";
+            if (!p.ConserveAmmo) return p.MinStock > 0 ? $"Min {ClampMinStock(p.MinStock)}" : "Reserve off";
+            return p.MinStock > 0
+                ? $"Reserve {Mathf.Max(0, p.ReserveStock)} · Min {ClampMinStock(p.MinStock)}"
+                : $"Reserve {Mathf.Max(0, p.ReserveStock)}";
         }
     }
 

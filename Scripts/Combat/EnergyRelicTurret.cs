@@ -42,10 +42,16 @@ namespace VoxelEngine.Combat
         public bool conserveAmmo = false;
         [Tooltip("Units kept in reserve while Conserve Ammo is on (magazine count / bullets).")]
         public int reserveStock = 0;
+        [Tooltip("Target stock pulled from in-range logistics Provider chests (0 = off).")]
+        public int minStock = 0;
 
         public bool ConserveAmmo { get => conserveAmmo; set => conserveAmmo = value; }
         public int ReserveStock { get => DefenseFirePolicy.ClampReserve(reserveStock); set => reserveStock = DefenseFirePolicy.ClampReserve(value); }
+        public int MinStock { get => DefenseFirePolicy.ClampMinStock(minStock); set => minStock = DefenseFirePolicy.ClampMinStock(value); }
         public int CurrentStock => DefenseStatus.CountMagazine(CellMagazine);
+
+        private void OnEnable() => DefenseStatus.Register(this);
+        private void OnDisable() => DefenseStatus.Unregister(this);
 
 
         [Header("Engagement")]

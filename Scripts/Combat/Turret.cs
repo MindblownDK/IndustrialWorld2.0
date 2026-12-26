@@ -26,9 +26,14 @@ namespace VoxelEngine.Combat
         [Header("Ammo Policy")]
         public bool conserveAmmo = false;
         public int reserveStock = 0;
+        public int minStock = 0;
         public bool ConserveAmmo { get => conserveAmmo; set => conserveAmmo = value; }
         public int ReserveStock { get => DefenseFirePolicy.ClampReserve(reserveStock); set => reserveStock = DefenseFirePolicy.ClampReserve(value); }
+        public int MinStock { get => DefenseFirePolicy.ClampMinStock(minStock); set => minStock = DefenseFirePolicy.ClampMinStock(value); }
         public int CurrentStock => ammo;
+
+        private void OnEnable() => DefenseStatus.Register(this);
+        private void OnDisable() => DefenseStatus.Unregister(this);
 
 
         [Header("Engagement")]
