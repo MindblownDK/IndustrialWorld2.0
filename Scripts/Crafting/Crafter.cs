@@ -112,10 +112,13 @@ namespace VoxelEngine.Crafting
         public static StationTier MaxAccessibleStation(Vector3 origin, float radius)
         {
             StationTier best = StationTier.None;
-            var stations = Object.FindObjectsByType<CraftingStation>(FindObjectsInactive.Exclude);
-            foreach (var st in stations)
+            float radiusSqr = radius * radius;
+            var stations = CraftingStation.Active;
+            for (int i = 0; i < stations.Count; i++)
             {
-                if ((st.transform.position - origin).sqrMagnitude > radius * radius) continue;
+                var st = stations[i];
+                if (st == null || !st.isActiveAndEnabled) continue;
+                if ((st.transform.position - origin).sqrMagnitude > radiusSqr) continue;
                 StationTier tier = EffectiveStationTier(st);
                 if ((int)tier > (int)best) best = tier;
             }

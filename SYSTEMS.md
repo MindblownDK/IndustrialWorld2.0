@@ -1,6 +1,6 @@
 # IndustrialCrusaders — Active Systems Map
 
-**Branch:** `Dev` · **Audit version:** `18.42.0` · **Scope audited:** offline catch-up switch gating and persistence on `OilRefinery`, `DistillationPlant`, and `Biofarm` (`UserEnabled` saved in `MachineProcessState` and checked before `SettleOfflineProduction`), plus `GridH2O2Generator` buffer and `voidOverflow` persistence in `WorldStatePersistence`.
+**Branch:** `Dev` · **Audit version:** `18.43.0` · **Scope audited:** `GridSlidingDoor` (`PlayerController.Active`), `Crafter`/`CraftingStation` (`CraftingStation.Active`), `CatalyticCracker` & `Pumpjack` cached `FluidTanks` arrays, and `GridSteamEngine` / `GridCargoDropHatch` `WorldStatePersistence.FindItemById` routing.
 
 This file is the one-page answer to "what owns what". Keep it current: one row per system, the script that owns the state, and what it must not start doing. If a system is not in this table, it is either editor-only or it has been deleted — there is no third case.
 

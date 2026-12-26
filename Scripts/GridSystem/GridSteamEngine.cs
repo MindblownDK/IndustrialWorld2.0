@@ -118,15 +118,9 @@ namespace VoxelEngine.GridSystem
         }
 
         private static ItemDefinition FindItem(string id)
-        {
-            // The project has no item registry object; the established runtime lookup
-            // is the Resources sweep PlayerInteractionTool uses for the same job.
-            foreach (var item in Resources.LoadAll<ItemDefinition>(""))
-                if (item != null && item.itemId == id) return item;
-            foreach (var item in Resources.FindObjectsOfTypeAll<ItemDefinition>())
-                if (item != null && item.itemId == id) return item;
-            return null;
-        }
+            => VoxelEngine.Persistence.WorldStatePersistence.Instance != null
+                ? VoxelEngine.Persistence.WorldStatePersistence.Instance.FindItemById(id)
+                : null;
 
         private void Update()
         {

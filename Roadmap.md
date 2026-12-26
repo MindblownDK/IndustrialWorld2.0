@@ -1,8 +1,8 @@
 # 🏭 IndustrialCrusaders — Factory-Forward Development Roadmap
 
 **Branch:** `Dev`  
-**Current Version:** `18.42.0`
-**Roadmap Version:** `18.42.0`
+**Current Version:** `18.43.0`
+**Roadmap Version:** `18.43.0`
 **Date:** 26-12-2026
 **Status:** Working dev version.
 **Release Notes:** [`Changelog.md`](Changelog.md)
@@ -30,6 +30,11 @@
 
 ## 0. Recently Done
 
+### 18.43.0 - Door/Crafting Registries, Grid Item Lookups & Tank Caches
+- GridSlidingDoor iterates PlayerController.Active and Crafter iterates CraftingStation.Active
+- CatalyticCracker and Pumpjack cache their FluidTanks arrays
+- GridSteamEngine and GridCargoDropHatch resolve item ids via WorldStatePersistence.FindItemById
+
 ### 18.42.0 - Offline Switch Guards & GridH2O2Generator Persistence
 - OilRefinery, DistillationPlant and Biofarm persist UserEnabled and skip offline catch-up when switched off
 - WorldStatePersistence saves/restores GridH2O2Generator water, H2, O2 buffers and voidOverflow toggle
@@ -49,11 +54,6 @@
 - HostApplyDropClaim refuses claims instead of despawning drops when stack serialization is empty
 - DropSync suppresses pickup toast and SFX when zero items fit on verdict arrival
 - Audited 18.11.0 machine-edit and 18.12.0 tiered-piece gates with no API/schema changes
-
-### 18.39.0 - Grid Processor Tick & Hygiene Consolidation
-- GridBiofarm, GridElectricFurnace and GridH2O2Generator use single 0.2 s FixedUpdate accumulators
-- GridBiofarm.IsBiomass replaces ToLowerInvariant with OrdinalIgnoreCase checks
-- GridElectricFurnace pauses at smeltSeconds when its output container is full
 
 ### Locked Decisions
 - **Networking stack:** Fish-Net (free, MIT, actively maintained, better performance headroom than Mirror, cleaner API than NGO for this scale).

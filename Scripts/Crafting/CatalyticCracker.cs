@@ -117,7 +117,18 @@ namespace VoxelEngine.Crafting
                 0f, maxReactorTemperature);
         }
 
-        public IReadOnlyList<MachineFluidTank> FluidTanks => new[] { fluidInA, fluidInB, fluidOutA, fluidOutB };
+        private MachineFluidTank[] _fluidTanks;
+        public IReadOnlyList<MachineFluidTank> FluidTanks
+        {
+            get
+            {
+                if (_fluidTanks == null
+                    || _fluidTanks[0] != fluidInA || _fluidTanks[1] != fluidInB
+                    || _fluidTanks[2] != fluidOutA || _fluidTanks[3] != fluidOutB)
+                    _fluidTanks = new[] { fluidInA, fluidInB, fluidOutA, fluidOutB };
+                return _fluidTanks;
+            }
+        }
         public float Progress01 => _current == null ? 0f : Mathf.Clamp01(_progress / Mathf.Max(0.1f, _current.secondsPerBatch));
         /// <summary>18.15.0-dev: what the socketed modules add up to.</summary>
         public VoxelEngine.Simulation.MachineModuleProfile Modules { get; private set; }

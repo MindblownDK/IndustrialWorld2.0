@@ -93,20 +93,15 @@ namespace VoxelEngine.GridSystem
             items ??= new List<ItemDefinition>();
             if (items.Count > 0) return;
 
-            var all = Resources.FindObjectsOfTypeAll<ItemDefinition>();
+            var persistence = VoxelEngine.Persistence.WorldStatePersistence.Instance;
+            if (persistence == null) return;
             for (int i = 0; i < savedItemIds.Count; i++)
             {
                 string id = savedItemIds[i];
                 if (string.IsNullOrEmpty(id)) continue;
-                for (int j = 0; j < all.Length; j++)
-                {
-                    if (all[j] != null && all[j].itemId == id)
-                    {
-                        if (!items.Contains(all[j]))
-                            items.Add(all[j]);
-                        break;
-                    }
-                }
+                var def = persistence.FindItemById(id);
+                if (def != null && !items.Contains(def))
+                    items.Add(def);
             }
         }
 

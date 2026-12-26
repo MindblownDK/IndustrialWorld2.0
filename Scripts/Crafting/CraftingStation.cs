@@ -15,7 +15,18 @@ namespace VoxelEngine.Crafting
         [Tooltip("When enabled, this station lists only recipes that require exactly its tier instead of every recipe up to it.")]
         public bool exclusiveRecipes = false;
 
-        private void OnEnable() => VoxelEngine.Storage.StorageNetwork.RegisterDevice(this);
-        private void OnDisable() => VoxelEngine.Storage.StorageNetwork.UnregisterDevice(this);
+        public static readonly System.Collections.Generic.List<CraftingStation> Active = new();
+
+        private void OnEnable()
+        {
+            if (!Active.Contains(this)) Active.Add(this);
+            VoxelEngine.Storage.StorageNetwork.RegisterDevice(this);
+        }
+
+        private void OnDisable()
+        {
+            VoxelEngine.Storage.StorageNetwork.UnregisterDevice(this);
+            Active.Remove(this);
+        }
     }
 }

@@ -1,9 +1,36 @@
 # IndustrialCrusaders — Changelog
 
 **Branch:** `Dev`  
-**Current Version:** `18.42.0`
+**Current Version:** `18.43.0`
 
 All release notes are maintained here so `Roadmap.md` remains focused on planned work and execution status.
+
+### [18.43.0] Remove Remaining Door, Crafting, Item-Lookup Scans and Tank Array Allocations
+
+**Type:** MINOR - removes `FindObjectsByType` from `GridSlidingDoor` and `Crafter`, replaces `Resources.FindObjectsOfTypeAll`/`LoadAll` item lookups in `GridSteamEngine` and `GridCargoDropHatch` with `WorldStatePersistence.FindItemById`, and caches `FluidTanks` arrays on `CatalyticCracker` and `Pumpjack`. Save-compatible: no save-schema change (fresh save not required).
+
+**GitHub title:** `[18.43.0] Replace door/crafting scene scans, route grid item lookups to WorldStatePersistence, cache fluid tank arrays`
+
+#### Added
+
+- **`CraftingStation.Active`** (`Scripts/Crafting/CraftingStation.cs`) — static active workstation registry maintained alongside `StorageNetwork.RegisterDevice`/`UnregisterDevice` in `OnEnable()`/`OnDisable()`.
+
+#### Changed
+
+- **`GridSlidingDoor.TickMotionSensor`** (`Scripts/GridSystem/GridSlidingDoor.cs`) — iterates `PlayerController.Active` instead of calling `Object.FindObjectsByType<PlayerController>` every 0.2 s per motion-activated door.
+- **`Crafter.MaxAccessibleStation`** (`Scripts/Crafting/Crafter.cs`) — iterates `CraftingStation.Active` instead of calling `Object.FindObjectsByType<CraftingStation>`.
+- **`CatalyticCracker.FluidTanks` and `Pumpjack.FluidTanks`** — cache their `MachineFluidTank[]` arrays (refreshing only if a tank reference changes) to stop allocating on every fluid-network read.
+- **`GridSteamEngine.FindItem` and `GridCargoDropHatch.ResolveSavedIds`** — delegate item-id resolution directly to `WorldStatePersistence.Instance.FindItemById` instead of sweeping `Resources.LoadAll<ItemDefinition>("")` and `Resources.FindObjectsOfTypeAll<ItemDefinition>()`.
+
+#### Validation
+
+- `git diff --check`, C# lexical delimiter/balance checks on all 7 edited `.cs` files, hygiene checks confirming zero `FindObjectsByType` / `FindObjectsOfTypeAll` / `Resources.LoadAll` left in the edited scripts and cached `FluidTanks` arrays on `CatalyticCracker` and `Pumpjack`, `Changelog.md` ASCII check, and `Roadmap.md` 5-round cap + speed-unit Open Scope check passed.
+- Unity compilation and runtime/playtest validation were not available; no build or in-game success is claimed.
+
+#### Manual Unity steps
+
+- None. No fresh save, prefab, scene, setup-wizard, or `.meta` changes are required.
+- Optional runtime check: verify motion-activated `GridSlidingDoor` panels, nearby crafting-station discovery, `GridSteamEngine` fuel lookup, `GridCargoDropHatch` saved-item restore, and `CatalyticCracker`/`Pumpjack` fluid transfers behave normally.
 
 ### [18.42.0] Offline Switch Guards and GridH2O2Generator Buffer Persistence
 

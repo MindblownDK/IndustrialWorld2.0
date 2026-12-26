@@ -96,7 +96,16 @@ namespace VoxelEngine.Crafting
         //        Fluid store — what the fluid chain draws from
         // ============================================================
 
-        public IReadOnlyList<MachineFluidTank> FluidTanks => new[] { crudeTank };
+        private MachineFluidTank[] _fluidTanks;
+        public IReadOnlyList<MachineFluidTank> FluidTanks
+        {
+            get
+            {
+                if (_fluidTanks == null || _fluidTanks[0] != crudeTank)
+                    _fluidTanks = new[] { crudeTank };
+                return _fluidTanks;
+            }
+        }
 
         public float Available(LiquidType type) =>
             crudeTank != null && crudeTank.liquid == type ? crudeTank.stored : 0f;
