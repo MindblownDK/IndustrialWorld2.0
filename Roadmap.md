@@ -1,8 +1,8 @@
 # 🏭 IndustrialCrusaders — Factory-Forward Development Roadmap
 
 **Branch:** `Dev`  
-**Current Version:** `18.46.0`
-**Roadmap Version:** `18.46.0`
+**Current Version:** `18.47.0`
+**Roadmap Version:** `18.47.0`
 **Date:** 26-12-2026
 **Status:** Working dev version.
 **Release Notes:** [`Changelog.md`](Changelog.md)
@@ -30,6 +30,11 @@
 
 ## 0. Recently Done
 
+### 18.47.0 - Engine Works (Vertical Slice 1)
+- GridEngineWorks ties config, displacement, intake, LiquidType fuels, compression knock limits, and cooling to CombustionAirRules, ContentMass, and IHeatSourceBlock/ThermalService
+- GridBlockUI adds the Engine Works configurator panel with live balance sheet, named refusals, Build Spec, and Run/Stop controls
+- WorldInspectionHud surfaces cached Engine Works status; WorldStatePersistence persists spec, build, and run state additively
+
 ### 18.46.0 - Base Defense Turret Network (Vertical Slice 1)
 - DefenseStatus.Active tracks all 7 defense types with SubsystemRegistration clear
 - IDefenseFirePolicy.MinStock persists via WorldStatePersistence; LogisticsNetwork tops up defenses from nearby Providers every 1 s
@@ -49,11 +54,6 @@
 - FarmPlot, CropPlanter, PlantBox, TreeFarmPlot, GridFarmPlotBase and GridAutoTreeFarm maintain Active lists
 - Harvester, AutoTreeFarm and GridScreenBlock.Pages replace 11 FindObjectsByType scans with Active registries
 - Farm-bed discovery shares one Active-registry pattern matching Sprinkler.Active
-
-### 18.43.0 - Door/Crafting Registries, Grid Item Lookups & Tank Caches
-- GridSlidingDoor iterates PlayerController.Active and Crafter iterates CraftingStation.Active
-- CatalyticCracker and Pumpjack cache their FluidTanks arrays
-- GridSteamEngine and GridCargoDropHatch resolve item ids via WorldStatePersistence.FindItemById
 
 ### Locked Decisions
 - **Networking stack:** Fish-Net (free, MIT, actively maintained, better performance headroom than Mirror, cleaner API than NGO for this scale).
@@ -639,6 +639,8 @@ Crusader factories require automated defenses that integrate with production and
 - Specialized ammunition requires research and local resources but never invalidates standard ammunition entirely.
 
 ### Engine Works — Custom Engine Builder Block
+
+*Status:* Vertical slice 1 shipped *(18.47.0)* in `GridEngineWorks` (spec, balance sheet, named refusals, `CombustionAirRules`, fractionation `LiquidType` fuels, `ContentMass`, `IHeatSourceBlock`/`ThermalService`, configurator panel, inspection status, and save/load). Itemised build costs, artefact tiers, fuel pipe consumption, and shaft/drivetrain outputs remain open.
 
 A machine that builds the engine the player specified instead of the engine a recipe offers. The
 interesting part is not the UI: it is that every choice the player makes has to survive contact with

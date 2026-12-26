@@ -4038,6 +4038,7 @@ namespace VoxelEngine.Player
             if (b is VoxelEngine.Maritime.GridHullBlock) return true;
             if (b is VoxelEngine.Maritime.GridBilgePump) return true;
             if (b is VoxelEngine.Maritime.GridMarineWaterPump) return true;
+            if (b is VoxelEngine.Maritime.GridEngineWorks) return true;
 
             return b is VoxelEngine.GridSystem.GridLiquidTank
                 || b is VoxelEngine.GridSystem.GridGasTank

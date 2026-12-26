@@ -63,6 +63,7 @@ namespace VoxelEngine.GridSystem.UI
                 case GridBeacon bc:         return BeaconPanel(bc);
                 case GridOreDetector od:    return MakeScrollable(OreDetectorPanel(od));
                 case GridBiofarm bio:      return MakeScrollable(BiofarmPanel(bio, slot));
+                case VoxelEngine.Maritime.GridEngineWorks ew: return MakeScrollable(EngineWorksPanel(ew));
                 // 18.5.0-dev / 18.8.0-dev: the grid farm plots (Vertical Farm, Farm Box,
                 // Grid Seed Planter) and the Grid Automatic Tree Farm.
                 case GridFarmPlotBase plot: return MakeScrollable(GridFarmPlotPanel(plot, slot));
@@ -4037,6 +4038,106 @@ namespace VoxelEngine.GridSystem.UI
             if (s == "DRY" || s == "NO O2" || s == "OUTPUT FULL" || s == "NO SAPLING") return T.AccentAmber;
             if (s == "GROWING") return T.AccentCyan;
             return T.TextMuted;
+        }
+
+        private static VisualElement EngineWorksPanel(VoxelEngine.Maritime.GridEngineWorks ew)
+        {
+            ew.RefreshAir();
+            ew.RecomputeSheet();
+            var s = ew.Spec;
+            var b = ew.LastSheet;
+            var air = ew.LastAir;
+
+            var p = T.MachinePanel();
+            string badge = !b.IsValid ? "REFUSED" : ew.Running ? "RUNNING" : ew.Built ? "BUILT" : "DRAFT";
+            Color badgeColor = !b.IsValid ? T.AccentRed : ew.Running ? T.AccentGreen : ew.Built ? T.AccentCyan : T.AccentAmber;
+            var (hdr, _, _, _) = T.HeaderRow("Engine Works", badge, badgeColor);
+            p.Add(hdr);
+            p.Add(IndustrialTheme.HazardDivider());
+
+            void Refresh(System.Action mut)
+            {
+                mut();
+                VoxelEngine.Networking.GridStateSync.NotifyLocalInteraction(ew);
+                VoxelEngine.UI.GameUIController.Instance?.RefreshCurrentPanel();
+            }
+
+            VisualElement DialRow(string label, string value, System.Action prev, System.Action next)
+            {
+                var row = new VisualElement();
+                row.style.flexDirection = FlexDirection.Row;
+                row.style.alignItems = Align.Center;
+                row.style.marginBottom = 3;
+                var l = new Label(label);
+                l.style.color = T.TextSecondary;
+                l.style.fontSize = 11;
+                l.style.width = 92;
+                row.Add(l);
+                var v = new Label(value);
+                v.style.color = Color.white;
+                v.style.fontSize = 11;
+                v.style.flexGrow = 1;
+                row.Add(v);
+                var prevBtn = T.SmallButton("<", () => Refresh(prev), T.AccentDim);
+                prevBtn.style.marginRight = 3;
+                row.Add(prevBtn);
+                row.Add(T.SmallButton(">", () => Refresh(next), T.AccentDim));
+                return row;
+            }
+
+            p.Add(DialRow("Config", s.config.ToString(), () => ew.CycleConfig(-1), () => ew.CycleConfig(+1)));
+            p.Add(DialRow("Cylinders", s.cylinders.ToString(), () => ew.AdjustCylinders(-1), () => ew.AdjustCylinders(+1)));
+            p.Add(DialRow("Bore/Stroke", s.boreStroke.ToString(), () => ew.CycleBoreStroke(-1), () => ew.CycleBoreStroke(+1)));
+            p.Add(DialRow("Intake (L)", $"{s.intakeLitres:0.#} / {b.blockVolumeL:0.#} L", () => ew.AdjustIntake(-0.5f), () => ew.AdjustIntake(+0.5f)));
+            p.Add(DialRow("Fuel", s.fuel.DisplayName(), () => ew.CycleFuel(-1), () => ew.CycleFuel(+1)));
+            p.Add(DialRow("Compression", $"{s.compressionRatio:0.#}:1 (max {b.knockLimitRatio:0.#}:1)", () => ew.AdjustCompression(-0.5f), () => ew.AdjustCompression(+0.5f)));
+            p.Add(DialRow("Cooling", $"{s.cooling} ({b.coolingCapKw:0} kW)", () => ew.CycleCooling(-1), () => ew.CycleCooling(+1)));
+            p.Add(T.SmallButton(s.allowAirFallback ? "Air Fallback: ON" : "Air Fallback: STRICT",
+                () => Refresh(() => ew.ToggleAirFallback()), s.allowAirFallback ? T.AccentAmber : T.AccentCyan));
+
+            p.Add(T.Spacer(6));
+            p.Add(T.StatRow("D", "Displacement", $"{b.displacementL:0.#} L", T.AccentCyan));
+            p.Add(T.StatRow("P", "Power / Torque", $"{b.powerKw:0} kW · {b.torqueNm:0} Nm @ {b.peakRpm:0} rpm", T.AccentGreen));
+            p.Add(T.StatRow("F", "SFC", $"{b.sfcKgPerKwh:0.00} kg/kWh", T.TextSecondary));
+            p.Add(T.StatRow("A", "Intake Air", $"{b.airDemandLps:0} L/s · {air.Label} ({b.airQuality01 * 100f:0}%)",
+                air.Source == VoxelEngine.Thermal.AirSource.None ? T.AccentRed : T.AccentCyan));
+            p.Add(T.StatRow("H", "Heat Reject", $"{b.heatRejectionKw:0} / {b.coolingCapKw:0} kW",
+                b.heatRejectionKw > b.coolingCapKw ? T.AccentRed : T.AccentAmber));
+            p.Add(T.StatRow("M", "Mass", MassFormat.Format(b.massKg), T.AccentCyan));
+
+            p.Add(T.Spacer(6));
+            if (!b.IsValid)
+            {
+                var err = new Label("REFUSED: " + b.primaryRefusal);
+                err.style.color = T.AccentRed;
+                err.style.fontSize = 11;
+                err.style.whiteSpace = WhiteSpace.Normal;
+                err.style.marginBottom = 6;
+                p.Add(err);
+            }
+            else
+            {
+                var ok = new Label(ew.Built ? "SPEC BUILT · READY" : "SPEC VALID · COMMIT TO BUILD");
+                ok.style.color = T.AccentGreen;
+                ok.style.fontSize = 11;
+                ok.style.marginBottom = 6;
+                p.Add(ok);
+            }
+
+            var actions = new VisualElement();
+            actions.style.flexDirection = FlexDirection.Row;
+            var buildBtn = T.SmallButton(ew.Built ? "Recommit Spec" : "Build Spec", () => Refresh(() => ew.TryCommitBuild(out _)),
+                b.IsValid ? T.AccentCyan : T.AccentDim);
+            buildBtn.style.marginRight = 6;
+            actions.Add(buildBtn);
+            actions.Add(T.SmallButton(ew.Running ? "Stop Engine" : "Run Engine", () => Refresh(() => ew.SetRunning(!ew.Running)),
+                ew.Running ? T.AccentRed : (b.IsValid ? T.AccentGreen : T.AccentDim)));
+            p.Add(actions);
+
+            p.Add(T.Spacer(6));
+            AddThermalRow(p, ew);
+            IndustrialTheme.Frame(p);
+            return p;
         }
 
         private static VisualElement GenericPanel(GridBlock block)

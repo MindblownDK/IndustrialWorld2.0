@@ -1,9 +1,23 @@
 # IndustrialCrusaders — Changelog
 
 **Branch:** `Dev`  
-**Current Version:** `18.46.0`
+**Current Version:** `18.47.0`
 
 All release notes are maintained here so `Roadmap.md` remains focused on planned work and execution status.
+
+### [18.47.0] Engine Works (Vertical Slice 1)
+
+**Type:** MINOR - adds the `GridEngineWorks` custom engine builder block tying configuration, displacement, intake volume, fractionation `LiquidType` fuels, compression knock limits, and cooling directly into `CombustionAirRules`, `GridBlock.ContentMass` / `GridEntity.RecalculateMass()`, `IHeatSourceBlock`, and `ThermalService.ReportWasteHeat`, with live panel controls, aimed inspection status, and save/load persistence. Additive save fields only (`SavedGridBlock.hasEngineWorksState`; existing saves remain valid, fresh save not required).
+
+**GitHub title:** `[18.47.0] Engine Works vertical slice 1: custom engine spec, balance sheet, air/heat/mass hooks`
+
+#### Added
+
+- **`GridEngineWorks` custom engine builder block** (`Scripts/Maritime/GridEngineWorks.cs`) — single-owner `GridBlock` implementing `IHeatSourceBlock` with `Active` registry and `SubsystemRegistration` clear for domain-reload safety. Supports `EngineConfiguration` (`Inline`, `V`, `W`, `Radial`, `Boxer`, `Opposed`, `Turbine`), `cylinders` (`1..16`), `EngineBoreStroke` (`Square`, `Overbore`, `Oversquare`), `intakeLitres` (`0.5..30`), fractionation `LiquidType` fuels (`Gasoline`, `Kerosene`, `Diesel`, `MarineGasOil`, `HeavyFuelOil`, `Lpg`, `Biofuel`, `LiquidFuel`), `compressionRatio` (`6..22`), `EngineCooling` (`Air`, `RawWater`, `ClosedLoop`), and `allowAirFallback`.
+- **Shared balance sheet & named refusals** (`GridEngineWorks.Evaluate`) — derives displacement, block volume, power, torque, peak RPM, SFC, air demand, heat rejection, fuel knock ceiling, cooling capacity, and mass from one pure evaluator. Invalid specs are refused with the exact dial named (oversized intake, knock limit exceeded, undersized cooling, or air starvation).
+- **Live simulation hooks** (`Scripts/Maritime/GridEngineWorks.cs`) — `0.2 s` `FixedUpdate()` accumulator refreshes `CombustionAirRules.Resolve(...)` every `1.0 s`, reports waste heat via `ThermalService.ReportWasteHeat`, drives `SelfHeatC`/`NeighbourHeatC`, and updates `ContentMass` plus `GridEntity.RecalculateMass()` when committed or changed. Zero per-frame allocations or unthrottled `Update()` loops.
+- **Configurator UI & top-left inspection readout** (`Scripts/GridSystem/UI/GridBlockUI.cs`, `Scripts/Player/PlayerInteractionTool.cs`, `Scripts/UI/WorldInspectionHud.cs`) — registered `GridEngineWorks` in `PlayerInteractionTool.GridBlockHasUI` so right-clicking opens the configurator panel; added `EngineWorksPanel` with spec dials, live balance sheet metrics, refusal banner, `Build Spec` / `Run Engine` controls, and shared `AddThermalRow`. `WorldInspectionHud` surfaces the dirty-checked `StatusLine` (configuration, displacement, fuel, kW, `CombustionAir.Label`, mass, and run/refusal state).
+- **Persistence** (`Scripts/Persistence/WorldStatePersistence.cs`) — added additive `hasEngineWorksState` and spec/build/run fields on `SavedGridBlock` in `CaptureGridBlockState` and `ApplyGridBlockState`.
 
 ### [18.46.0] Base Defense Turret Network (Vertical Slice 1)
 
