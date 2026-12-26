@@ -1,10 +1,14 @@
 // Assets/Scripts/VoxelEngine/Maritime/GridEngineWorks.cs
 //
-// Engine Works custom engine builder block (18.48.2).
-// - Fixes standalone/unmounted block air check (falls back to PressureRules.SampleAmbient
-//   when block.Grid == null) and adds a Studio Preview Environment switch (Site / 1 atm / Vacuum).
-// - Decouples BUILD SPEC (mechanical validity only) from RUN ENGINE (requires live air).
-// - Always computes RATED kW/Nm separately from air-starved ACTUAL kW/Nm.
+// Engine Works custom engine builder block (18.49.0).
+// - Real Bill of Materials using ONLY existing repo ItemDefinitions (item_steelplate,
+//   iron_plate, iron_gear, copper_wire, item_circuit with canonical fallbacks).
+// - Atomic consumption across player inventory + same-grid IGridItemStore containers,
+//   net-delta rebuilds against saved _paidSpec (refunding surplus), and one-shot
+//   dismantle/OnRemoved refunds with zero duplication exploits.
+// - Live fractionation LiquidType fuel burn via GridLiquidNetwork / same-grid
+//   GridLiquidTank on the existing 0.2 s FixedUpdate accumulator (stops cleanly with
+//   OUT OF FUEL when empty) and delivers real watts via GridBlock.PowerOutput.
 // - Zero Update() loops; zero per-frame allocations; clean Dispose() on teardown.
 
 using System;
@@ -13,8 +17,11 @@ using System.Globalization;
 using UnityEngine;
 using VoxelEngine.GridSystem;
 using VoxelEngine.Items;
+using VoxelEngine.Networking;
+using VoxelEngine.Persistence;
 using VoxelEngine.Pressure;
 using VoxelEngine.Thermal;
+using VoxelEngine.UI;
 
 namespace VoxelEngine.Maritime
 {
@@ -73,6 +80,26 @@ namespace VoxelEngine.Maritime
             cooling = EngineCooling.RawWater,
             allowAirFallback = true,
         };
+
+        public bool SameAs(in EngineWorksSpec other) =>
+            config == other.config &&
+            cylinders == other.cylinders &&
+            boreStroke == other.boreStroke &&
+            Mathf.Abs(intakeLitres - other.intakeLitres) < 0.05f &&
+            fuel == other.fuel &&
+            Mathf.Abs(compressionRatio - other.compressionRatio) < 0.05f &&
+            cooling == other.cooling;
+    }
+
+    public struct EngineCostLine
+    {
+        public string label;
+        public string itemId;
+        public ItemDefinition item;
+        public int need;
+        public int paid;
+        public int delta; // need - paid (>0 pull, <0 refund)
+        public int have;
     }
 
     [Flags]
@@ -94,6 +121,7 @@ namespace VoxelEngine.Maritime
         public float actualTorqueNm;
         public float peakRpm;
         public float sfcKgPerKwh;
+        public float fuelBurnLps;
         public float airDemandLps;
         public float heatRejectionKw;
         public float coolingCapKw;
@@ -124,13 +152,38 @@ namespace VoxelEngine.Maritime
             LiquidType.LiquidFuel,
         };
 
+        // 5 canonical material slots — ONLY real existing repo ItemDefinitions!
+        public const int CostSlotCount = 5;
+        private static readonly string[][] CostCandidates =
+        {
+            new[] { "item_steelplate", "steel_plate", "steel_ingot" },
+            new[] { "iron_plate", "iron_ingot" },
+            new[] { "iron_gear", "iron_ingot" },
+            new[] { "copper_wire", "copper_ingot" },
+            new[] { "item_circuit", "item_advcircuit" },
+        };
+        private static readonly string[] CostLabels =
+        {
+            "Steel Plate",
+            "Iron Plate",
+            "Iron Gear",
+            "Copper Wire",
+            "Circuit",
+        };
+
         private const float TickInterval = 0.2f;
         private const float AirRefreshInterval = 1.0f;
+
+        private static readonly List<ItemContainer> _storeScratch = new(8);
+        private static readonly int[] _needScratch = new int[CostSlotCount];
+        private static readonly int[] _paidScratch = new int[CostSlotCount];
+        private static readonly EngineCostLine[] _costScratch = new EngineCostLine[CostSlotCount];
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void ResetStaticRegistry()
         {
             Active.Clear();
+            _storeScratch.Clear();
         }
 
         [Header("Engine Works Spec")]
@@ -138,6 +191,9 @@ namespace VoxelEngine.Maritime
 
         [SerializeField] private bool _built;
         [SerializeField] private bool _running;
+        [SerializeField] private bool _hasPaidSpec;
+        [SerializeField] private EngineWorksSpec _paidSpec;
+        [SerializeField] private bool _outOfFuel;
 
         private EnginePreviewEnv _previewEnv = EnginePreviewEnv.Site;
         private EngineBalanceSheet _sheet;
@@ -145,20 +201,29 @@ namespace VoxelEngine.Maritime
         private string _airDiag = "Ambient Planet Air";
         private float _tickAccum;
         private float _airAccum;
-        private string _statusLine = "ENGINE WORKS · DRAFT";
-        private bool _statusDirty = true;
+        private float _fuelAvailL;
+        private float _liveFuelLps;
         private float _lastWasteReported = -1f;
+        private string _statusLine = "ENGINE WORKS · UNBUILT";
+        private bool _statusDirty = true;
         private EngineWorksRig _worldRig;
 
         public static string Fmt(float v, string format) => v.ToString(format, CultureInfo.InvariantCulture);
 
         public EngineWorksSpec Spec => spec;
+        public EngineWorksSpec PaidSpec => _paidSpec;
+        public bool HasPaidSpec => _hasPaidSpec;
+        public bool HasUncommittedChanges => _hasPaidSpec && !spec.SameAs(in _paidSpec);
         public EnginePreviewEnv PreviewEnv => _previewEnv;
-        public bool Built => _built;
-        public bool Running => _running && _built && Enabled && _sheet.CanRun;
+        public bool Built => _built && _hasPaidSpec;
+        public bool OutOfFuel => _outOfFuel;
+        public float FuelAvailableL => _fuelAvailL;
+        public float LiveFuelBurnLps => _liveFuelLps;
+        public bool Running => _running && Built && Enabled && _sheet.CanRun && !_outOfFuel;
         public EngineBalanceSheet LastSheet => _sheet;
         public CombustionAir LastAir => _lastAir;
         public string AirDiagnostics => _airDiag;
+
         public string StatusLine
         {
             get
@@ -168,7 +233,9 @@ namespace VoxelEngine.Maritime
             }
         }
 
-        public override float ContentMass => _built ? Mathf.Max(0f, _sheet.massKg - BlockMass) : 0f;
+        // Real grid power output in watts (matches GridHydrogenEngine / GridBlock contract)
+        public override float PowerOutput => Running ? _sheet.actualPowerKw * 1000f : 0f;
+        public override float ContentMass => Built ? Mathf.Max(0f, _sheet.massKg - BlockMass) : 0f;
 
         public float SelfHeatC => Running ? Mathf.Clamp(_sheet.heatRejectionKw * 1.15f, 0f, 380f) : 0f;
         public float NeighbourHeatC => SelfHeatC * 0.42f;
@@ -197,14 +264,23 @@ namespace VoxelEngine.Maritime
         {
             base.OnPlaced();
             if (string.IsNullOrEmpty(blockName)) blockName = "Engine Works";
+            // Newly placed blocks start UNBUILT — no free mounted engine or output
+            _built = false;
+            _running = false;
+            _hasPaidSpec = false;
+            _outOfFuel = false;
             ClampSpec();
             RefreshAir();
             RecomputeSheet();
             RebuildWorldVisual();
+            _statusDirty = true;
         }
 
         public override void OnRemoved()
         {
+            // One-shot refund of invested materials when block is broken/deconstructed
+            if (_hasPaidSpec && NetworkSession.Mode != SessionMode.Client)
+                RefundPaidSpecInternal();
             DestroyWorldVisual();
             if (_lastWasteReported > 0f)
             {
@@ -223,10 +299,10 @@ namespace VoxelEngine.Maritime
         private void RebuildWorldVisual()
         {
             DestroyWorldVisual();
-            if (!_built) return;
-            // Apply same base-clearance check as studio so nothing ever clips into the block floor
+            if (!Built) return;
+            var renderSpec = _hasPaidSpec ? _paidSpec : spec;
             _worldRig = EngineWorksMeshBuilder.Build(
-                in spec, in _sheet, Running, 0f, transform, gameObject.layer, 0.42f, 0.62f, 0.50f);
+                in renderSpec, in _sheet, Running, 0f, transform, gameObject.layer, 0.42f, 0.62f, 0.50f);
         }
 
         private void FixedUpdate()
@@ -242,11 +318,46 @@ namespace VoxelEngine.Maritime
                 _airAccum = 0f;
                 RefreshAir();
                 RecomputeSheet();
+                _fuelAvailL = SampleAvailableFuelL(spec.fuel);
+                _statusDirty = true;
                 if (_worldRig != null)
                 {
                     float heatRatio = _sheet.coolingCapKw > 1f ? _sheet.heatRejectionKw / _sheet.coolingCapKw : 1f;
                     _worldRig.ApplyStatusTints(_sheet.mechRefusals, _sheet.airStarved, heatRatio, Running, dt);
                 }
+            }
+
+            // Live fractionation LiquidType fuel burn when running
+            if (_running && Built && Enabled && _sheet.CanRun)
+            {
+                float burnLps = _sheet.fuelBurnLps;
+                if (NetworkSession.Mode != SessionMode.Client)
+                {
+                    float wantL = Mathf.Max(0.0005f, burnLps) * dt;
+                    float drawn = DrawFuelFromGrid(spec.fuel, wantL);
+                    if (drawn + 0.00001f < wantL)
+                    {
+                        _outOfFuel = true;
+                        _running = false;
+                        _liveFuelLps = 0f;
+                        _fuelAvailL = SampleAvailableFuelL(spec.fuel);
+                        _statusDirty = true;
+                    }
+                    else
+                    {
+                        _outOfFuel = false;
+                        _liveFuelLps = burnLps;
+                        _fuelAvailL = Mathf.Max(0f, _fuelAvailL - drawn);
+                    }
+                }
+                else
+                {
+                    _liveFuelLps = burnLps;
+                }
+            }
+            else
+            {
+                _liveFuelLps = 0f;
             }
 
             if (_worldRig != null && Running)
@@ -258,6 +369,217 @@ namespace VoxelEngine.Maritime
                 ThermalService.ReportWasteHeat(this, waste);
                 _lastWasteReported = waste;
             }
+        }
+
+        // ── Fuel network & same-grid tank helpers ────────────────────────────
+
+        public float SampleAvailableFuelL(LiquidType fuel)
+        {
+            if (Grid == null) return 0f;
+            float piped = 0f;
+            if (GridLiquidNetwork.Instance != null && GridLiquidNetwork.Instance.HasPipes(Grid))
+                piped = GridLiquidNetwork.Instance.AvailableLiquidFor(this, fuel);
+            float sameGrid = 0f;
+            foreach (var b in Grid.AllBlocks)
+            {
+                if (b is GridLiquidTank tank && tank.liquidType == fuel && tank.stored > 0.001f)
+                    sameGrid += tank.stored;
+            }
+            return Mathf.Max(piped, sameGrid);
+        }
+
+        private float DrawFuelFromGrid(LiquidType fuel, float litres)
+        {
+            if (Grid == null || litres <= 0f) return 0f;
+            float drawn = 0f;
+            if (GridLiquidNetwork.Instance != null && GridLiquidNetwork.Instance.HasPipes(Grid))
+                drawn = GridLiquidNetwork.Instance.DrawLiquidFor(this, fuel, litres);
+            if (drawn < litres)
+            {
+                foreach (var b in Grid.AllBlocks)
+                {
+                    if (drawn >= litres) break;
+                    if (b is GridLiquidTank tank && tank.liquidType == fuel && tank.stored > 0f)
+                        drawn += tank.Remove(litres - drawn);
+                }
+            }
+            return drawn;
+        }
+
+        // ── Bill of Materials & Resource Checking ────────────────────────────
+
+        /// <summary>Pure deterministic material cost scaling with layout, cylinders, bore/stroke, intake & cooling.</summary>
+        public static void ComputeBuildCost(in EngineWorksSpec s, int[] outCounts)
+        {
+            int cyl = Mathf.Clamp(s.cylinders, 1, 16);
+            bool turbine = s.config == EngineConfiguration.Turbine;
+
+            float cfgMul = s.config switch
+            {
+                EngineConfiguration.Inline  => 1.00f,
+                EngineConfiguration.V       => 1.18f,
+                EngineConfiguration.W       => 1.38f,
+                EngineConfiguration.Radial  => 1.24f,
+                EngineConfiguration.Boxer   => 1.15f,
+                EngineConfiguration.Opposed => 1.20f,
+                EngineConfiguration.Turbine => 1.65f,
+                _                           => 1.00f,
+            };
+            float boreMul = s.boreStroke switch
+            {
+                EngineBoreStroke.Overbore   => 1.08f,
+                EngineBoreStroke.Oversquare => 1.14f,
+                _                           => 1.00f,
+            };
+            float intakeAdd = Mathf.Clamp(s.intakeLitres, 0.5f, 30f) * 0.25f;
+            float coolSteel = s.cooling == EngineCooling.ClosedLoop ? 6f : s.cooling == EngineCooling.RawWater ? 2f : 0f;
+            float coolCopper = s.cooling == EngineCooling.ClosedLoop ? 8f : s.cooling == EngineCooling.RawWater ? 3f : 0f;
+            float scale = (0.55f + cyl * 0.14f) * cfgMul * boreMul;
+
+            outCounts[0] = Mathf.Max(4, Mathf.RoundToInt(4f * scale + intakeAdd * 0.6f + coolSteel));              // Steel Plate
+            outCounts[1] = Mathf.Max(3, Mathf.RoundToInt(3f * scale + intakeAdd * 1.1f));                           // Iron Plate
+            outCounts[2] = Mathf.Max(3, Mathf.RoundToInt((turbine ? 5f : 3.5f) * scale));                           // Iron Gear
+            outCounts[3] = Mathf.Max(2, Mathf.RoundToInt(1.8f * scale + coolCopper));                               // Copper Wire
+            outCounts[4] = Mathf.Max(1, Mathf.RoundToInt((turbine ? 3.2f : 1.0f) * (0.6f + cyl * 0.12f) * (s.cooling == EngineCooling.ClosedLoop ? 1.3f : 1f))); // Circuit
+        }
+
+        private static ItemDefinition ResolveCostItem(int slot, bool preferAdvCircuit)
+        {
+            var wsp = WorldStatePersistence.Instance;
+            if (wsp == null) return null;
+            if (slot == 4 && preferAdvCircuit)
+            {
+                var adv = wsp.FindItemById("item_advcircuit");
+                if (adv != null) return adv;
+            }
+            var cands = CostCandidates[slot];
+            for (int i = 0; i < cands.Length; i++)
+            {
+                var def = wsp.FindItemById(cands[i]);
+                if (def != null) return def;
+            }
+            return null;
+        }
+
+        private static Inventory FindPlayerInventory()
+        {
+            return GameUIController.Instance != null ? GameUIController.Instance.inventory : null;
+        }
+
+        private void CollectStores(List<ItemContainer> outStores)
+        {
+            outStores.Clear();
+            var pInv = FindPlayerInventory();
+            if (pInv != null && pInv.container != null)
+                outStores.Add(pInv.container);
+            if (Grid != null)
+            {
+                foreach (var b in Grid.AllBlocks)
+                {
+                    if (b is IGridItemStore s && s.ItemStore != null && !outStores.Contains(s.ItemStore))
+                        outStores.Add(s.ItemStore);
+                }
+            }
+        }
+
+        private static int CountAcrossStores(List<ItemContainer> stores, ItemDefinition def)
+        {
+            if (def == null) return 0;
+            int total = 0;
+            for (int i = 0; i < stores.Count; i++)
+                total += stores[i].CountOf(def);
+            return total;
+        }
+
+        public bool BuildCostLines(EngineCostLine[] dst, out bool allResolved, out bool canAfford, out int totalPositiveDelta)
+        {
+            allResolved = true;
+            canAfford = true;
+            totalPositiveDelta = 0;
+            ComputeBuildCost(in spec, _needScratch);
+            if (_hasPaidSpec) ComputeBuildCost(in _paidSpec, _paidScratch);
+            else Array.Clear(_paidScratch, 0, CostSlotCount);
+
+            CollectStores(_storeScratch);
+            bool preferAdv = spec.config == EngineConfiguration.Turbine;
+
+            for (int i = 0; i < CostSlotCount; i++)
+            {
+                var def = ResolveCostItem(i, preferAdv);
+                int need = _needScratch[i];
+                int paid = _paidScratch[i];
+                int delta = need - paid;
+                int have = CountAcrossStores(_storeScratch, def);
+                dst[i] = new EngineCostLine
+                {
+                    label = def != null && !string.IsNullOrEmpty(def.displayName) ? def.displayName : CostLabels[i],
+                    itemId = def != null ? def.itemId : CostCandidates[i][0],
+                    item = def,
+                    need = need,
+                    paid = paid,
+                    delta = delta,
+                    have = have,
+                };
+                if (delta > 0)
+                {
+                    totalPositiveDelta += delta;
+                    if (def == null) allResolved = false;
+                    else if (have < delta) canAfford = false;
+                }
+            }
+            return allResolved && canAfford;
+        }
+
+        private void GiveOrDropRefund(ItemDefinition def, int count)
+        {
+            if (def == null || count <= 0) return;
+            var rem = new ItemStack(def, count);
+            CollectStores(_storeScratch);
+            for (int i = 0; i < _storeScratch.Count && rem.count > 0; i++)
+            {
+                var left = _storeScratch[i].Insert(rem);
+                rem = left ?? new ItemStack();
+            }
+            if (rem.count > 0 && rem.item != null)
+                DroppedItem.Spawn(rem, transform.position + Vector3.up * 0.85f, Vector3.up);
+        }
+
+        private void RefundPaidSpecInternal()
+        {
+            if (!_hasPaidSpec) return;
+            // Clear flag BEFORE spawning refunds so no re-entry can ever duplicate items
+            var refundedSpec = _paidSpec;
+            _hasPaidSpec = false;
+            _built = false;
+            _running = false;
+            _outOfFuel = false;
+            _liveFuelLps = 0f;
+
+            ComputeBuildCost(in refundedSpec, _paidScratch);
+            bool preferAdv = refundedSpec.config == EngineConfiguration.Turbine;
+            for (int i = 0; i < CostSlotCount; i++)
+            {
+                int amt = _paidScratch[i];
+                if (amt <= 0) continue;
+                var def = ResolveCostItem(i, preferAdv);
+                GiveOrDropRefund(def, amt);
+            }
+            DestroyWorldVisual();
+            _statusDirty = true;
+            Grid?.RecalculateMass();
+        }
+
+        public bool Dismantle()
+        {
+            if (!_hasPaidSpec) return false;
+            if (NetworkSession.Mode == SessionMode.Client) return false;
+            RefundPaidSpecInternal();
+            if (_lastWasteReported > 0f)
+            {
+                ThermalService.ReportWasteHeat(this, 0f);
+                _lastWasteReported = 0f;
+            }
+            return true;
         }
 
         public void CyclePreviewEnv(int delta = 1)
@@ -284,7 +606,6 @@ namespace VoxelEngine.Maritime
                 return;
             }
 
-            // On a mounted grid block, use the single shared CombustionAirRules contract.
             if (Grid != null)
             {
                 _lastAir = CombustionAirRules.Resolve(
@@ -296,17 +617,11 @@ namespace VoxelEngine.Maritime
                     allowFallback: spec.allowAirFallback);
 
                 if (_lastAir.Source == AirSource.Atmosphere)
-                {
                     _airDiag = $"Ambient Planet Air ({Fmt(_lastAir.Quality01 * 100f, "0")}%)";
-                }
                 else if (_lastAir.Source == AirSource.RoomAir)
-                {
                     _airDiag = $"Room O2 ({Fmt(_lastAir.Quality01 * 100f, "0")}%)";
-                }
                 else if (_lastAir.Source == AirSource.PipedOxygen)
-                {
                     _airDiag = "Piped O2 (100%)";
-                }
                 else
                 {
                     var cell = GridPos + CombustionAirRules.IntakeCellOf(transform);
@@ -321,7 +636,6 @@ namespace VoxelEngine.Maritime
                 return;
             }
 
-            // Unmounted/standalone test block: sample planet ambient air directly so outdoor blocks work!
             if (!spec.allowAirFallback)
             {
                 _lastAir = new CombustionAir(AirSource.None, null, false, false, true, 0f, starvedOnLine: true);
@@ -338,7 +652,6 @@ namespace VoxelEngine.Maritime
             }
             else if (siteAir.PressureAtm <= 0.001f && !siteAir.IsOxygenBearing)
             {
-                // Fallback safety when placed on a raw test scene without planetary pressure volume
                 _lastAir = new CombustionAir(AirSource.Atmosphere, null, false, true, false, 1f);
                 _airDiag = "Unmapped test site (assumed 1.0 atm breathable)";
             }
@@ -358,6 +671,8 @@ namespace VoxelEngine.Maritime
             var prevMass = _sheet.massKg;
 
             _sheet = Evaluate(in spec, in _lastAir);
+            _fuelAvailL = SampleAvailableFuelL(spec.fuel);
+            if (_fuelAvailL > 0.05f) _outOfFuel = false;
 
             if (!_sheet.CanRun && _running)
                 _running = false;
@@ -368,7 +683,7 @@ namespace VoxelEngine.Maritime
                 Mathf.Abs(prevMass - _sheet.massKg) > 0.5f)
             {
                 _statusDirty = true;
-                if (_built && Mathf.Abs(prevMass - _sheet.massKg) > 0.5f)
+                if (Built && Mathf.Abs(prevMass - _sheet.massKg) > 0.5f)
                     Grid?.RecalculateMass();
             }
         }
@@ -542,18 +857,19 @@ namespace VoxelEngine.Maritime
             b.peakRpm = baseRpm;
             b.ratedTorqueNm = turbine ? b.ratedPowerKw * 1.6f : (b.ratedPowerKw * 9549f) / Mathf.Max(600f, b.peakRpm) * boreTorqueMul;
 
-            // Actual live output scales by available combustion air quality (0 when starved)
             b.actualPowerKw = b.ratedPowerKw * airQ;
             b.actualTorqueNm = b.ratedTorqueNm * airQ;
 
             b.airDemandLps = b.displacementL * (turbine ? 18f : 7.5f) * Mathf.Max(0.6f, intakeRatio);
             b.heatRejectionKw = b.ratedPowerKw * 0.54f * configHeatMul * fuelH * (0.85f + (s.compressionRatio - 6f) * 0.024f);
             b.sfcKgPerKwh = Mathf.Clamp((0.26f / (compMul * fuelE)) * (turbine ? 1.18f : 1.0f), 0.14f, 0.58f);
+            float densityKgL = Mathf.Max(0.5f, s.fuel.DensityKgPerL());
+            b.fuelBurnLps = (b.actualPowerKw * b.sfcKgPerKwh) / 3600f / densityKgL;
+
             b.coolingCapKw = GetCoolingCapacityKw(s.cooling);
             b.knockLimitRatio = GetFuelKnockLimit(s.fuel);
             b.massKg = 140f + b.displacementL * 62f * configMassMul + (s.cooling == EngineCooling.ClosedLoop ? 90f : s.cooling == EngineCooling.RawWater ? 42f : 0f);
 
-            // Mechanical refusals ONLY (air supply is a runtime readiness check, never blocks BUILD SPEC)
             var flags = EngineRefusalFlags.None;
             string reason = null;
             if (s.intakeLitres > b.blockVolumeL)
@@ -586,7 +902,48 @@ namespace VoxelEngine.Maritime
                 reason = _sheet.primaryMechRefusal;
                 return false;
             }
+            if (NetworkSession.Mode == SessionMode.Client)
+            {
+                reason = "Host validates build materials";
+                return false;
+            }
+
+            if (!BuildCostLines(_costScratch, out bool resolved, out bool afford, out _))
+            {
+                if (!resolved)
+                {
+                    reason = "Missing item definitions in registry";
+                    return false;
+                }
+                reason = "Missing required materials";
+                return false;
+            }
+
+            // Pull all positive deltas atomically across player inventory + same-grid cargo
+            CollectStores(_storeScratch);
+            for (int i = 0; i < CostSlotCount; i++)
+            {
+                int needPull = _costScratch[i].delta;
+                if (needPull <= 0) continue;
+                var def = _costScratch[i].item;
+                for (int s = 0; s < _storeScratch.Count && needPull > 0; s++)
+                {
+                    int took = _storeScratch[s].Remove(def, needPull);
+                    needPull -= took;
+                }
+            }
+
+            // Refund any negative deltas (when downsizing an already-built engine)
+            for (int i = 0; i < CostSlotCount; i++)
+            {
+                if (_costScratch[i].delta < 0)
+                    GiveOrDropRefund(_costScratch[i].item, -_costScratch[i].delta);
+            }
+
+            _paidSpec = spec;
+            _hasPaidSpec = true;
             _built = true;
+            _outOfFuel = false;
             _statusDirty = true;
             Grid?.RecalculateMass();
             RebuildWorldVisual();
@@ -596,23 +953,46 @@ namespace VoxelEngine.Maritime
 
         public void SetRunning(bool on)
         {
-            if (on && !_built)
+            if (!on)
             {
-                if (!TryCommitBuild(out _)) return;
+                _running = false;
+                _liveFuelLps = 0f;
+                _statusDirty = true;
+                if (_worldRig != null)
+                {
+                    float heatRatio = _sheet.coolingCapKw > 1f ? _sheet.heatRejectionKw / _sheet.coolingCapKw : 1f;
+                    _worldRig.ApplyStatusTints(_sheet.mechRefusals, _sheet.airStarved, heatRatio, false, 0f);
+                }
+                if (_lastWasteReported > 0f)
+                {
+                    ThermalService.ReportWasteHeat(this, 0f);
+                    _lastWasteReported = 0f;
+                }
+                return;
             }
+
+            // Never run an unbuilt/unpaid engine for free
+            if (!Built) return;
             RefreshAir();
             RecomputeSheet();
-            _running = on && _built && _sheet.CanRun;
+            if (!_sheet.CanRun) return;
+
+            _fuelAvailL = SampleAvailableFuelL(spec.fuel);
+            if (_fuelAvailL < 0.01f)
+            {
+                _outOfFuel = true;
+                _running = false;
+                _statusDirty = true;
+                return;
+            }
+
+            _outOfFuel = false;
+            _running = true;
             _statusDirty = true;
             if (_worldRig != null)
             {
                 float heatRatio = _sheet.coolingCapKw > 1f ? _sheet.heatRejectionKw / _sheet.coolingCapKw : 1f;
-                _worldRig.ApplyStatusTints(_sheet.mechRefusals, _sheet.airStarved, heatRatio, _running, 0f);
-            }
-            if (!_running && _lastWasteReported > 0f)
-            {
-                ThermalService.ReportWasteHeat(this, 0f);
-                _lastWasteReported = 0f;
+                _worldRig.ApplyStatusTints(_sheet.mechRefusals, _sheet.airStarved, heatRatio, true, 0f);
             }
         }
 
@@ -677,30 +1057,43 @@ namespace VoxelEngine.Maritime
 
         private void MarkSpecChanged()
         {
-            _built = false;
-            _running = false;
-            DestroyWorldVisual();
+            // Keep previously paid mounted engine intact until player commits delta rebuild or dismantles!
+            if (_hasPaidSpec && _running && !spec.SameAs(in _paidSpec))
+                _running = false;
             RecomputeSheet();
             _statusDirty = true;
-            Grid?.RecalculateMass();
         }
 
         private void RebuildStatusLine()
         {
             _statusDirty = false;
-            string tag = !_sheet.IsMechanicallyValid
-                ? "FAULT"
-                : Running ? "RUNNING"
-                : _built ? (_sheet.airStarved ? "BUILT · NO AIR" : "BUILT · READY")
-                : (_sheet.airStarved ? "DRAFT · NO AIR" : "DRAFT");
-            _statusLine = $"{GetLayoutNote(spec.config, spec.cylinders)} · {Fmt(_sheet.displacementL, "0.#")} L {spec.fuel.DisplayName()} · {Fmt(_sheet.ratedPowerKw, "0")} kW · {_lastAir.Label} · {Fmt(_sheet.massKg, "0")} kg · {tag}";
+            string tag;
+            if (!Built)
+            {
+                bool ok = BuildCostLines(_costScratch, out _, out bool afford, out _);
+                tag = !_sheet.IsMechanicallyValid ? "FAULT"
+                    : (!ok || !afford) ? "MISSING MATERIALS"
+                    : "UNBUILT";
+            }
+            else if (!_sheet.IsMechanicallyValid) tag = "FAULT";
+            else if (_outOfFuel) tag = $"OUT OF FUEL ({spec.fuel.DisplayName()})";
+            else if (Running) tag = $"RUNNING · {Fmt(_sheet.actualPowerKw, "0")} kW · {Fmt(_liveFuelLps * 60f, "0.0")} L/m";
+            else if (_sheet.airStarved) tag = "BUILT · NO AIR";
+            else if (HasUncommittedChanges) tag = "BUILT · UNCOMMITTED DELTA";
+            else tag = "BUILT · READY";
+
+            _statusLine = $"{GetLayoutNote(spec.config, spec.cylinders)} · {Fmt(_sheet.displacementL, "0.#")} L {spec.fuel.DisplayName()} · {Fmt(_sheet.ratedPowerKw, "0")} kW · {Fmt(_sheet.massKg, "0")} kg · {tag}";
         }
 
-        public void RestoreState(EngineWorksSpec savedSpec, bool built, bool running)
+        public void RestoreState(EngineWorksSpec savedSpec, bool built, bool running,
+            bool hasPaidSpec = false, EngineWorksSpec paidSpec = default, bool outOfFuel = false)
         {
             spec = savedSpec;
-            _built = built;
-            _running = running;
+            _hasPaidSpec = hasPaidSpec || built;
+            _paidSpec = hasPaidSpec ? paidSpec : savedSpec;
+            _built = built && _hasPaidSpec;
+            _outOfFuel = outOfFuel;
+            _running = running && _built && !_outOfFuel;
             ClampSpec();
             RefreshAir();
             RecomputeSheet();

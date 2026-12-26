@@ -2858,6 +2858,7 @@ namespace VoxelEngine.Persistence
             if (block is VoxelEngine.Maritime.GridEngineWorks ewBlock)
             {
                 var s = ewBlock.Spec;
+                var ps = ewBlock.PaidSpec;
                 savedBlock.hasEngineWorksState = true;
                 savedBlock.ewConfig = (int)s.config;
                 savedBlock.ewCylinders = s.cylinders;
@@ -2869,6 +2870,16 @@ namespace VoxelEngine.Persistence
                 savedBlock.ewAllowAirFallback = s.allowAirFallback;
                 savedBlock.ewBuilt = ewBlock.Built;
                 savedBlock.ewRunning = ewBlock.Running;
+                savedBlock.ewHasPaidSpec = ewBlock.HasPaidSpec;
+                savedBlock.ewPaidConfig = (int)ps.config;
+                savedBlock.ewPaidCylinders = ps.cylinders;
+                savedBlock.ewPaidBoreStroke = (int)ps.boreStroke;
+                savedBlock.ewPaidIntakeLitres = ps.intakeLitres;
+                savedBlock.ewPaidFuel = (int)ps.fuel;
+                savedBlock.ewPaidCompression = ps.compressionRatio;
+                savedBlock.ewPaidCooling = (int)ps.cooling;
+                savedBlock.ewPaidAllowAirFallback = ps.allowAirFallback;
+                savedBlock.ewOutOfFuel = ewBlock.OutOfFuel;
             }
 
             if (block is VoxelEngine.GridSystem.GridSteamEngine engineBlock)
@@ -3135,7 +3146,20 @@ namespace VoxelEngine.Persistence
                     cooling = (VoxelEngine.Maritime.EngineCooling)saved.ewCooling,
                     allowAirFallback = saved.ewAllowAirFallback,
                 };
-                restoredEw.RestoreState(s, saved.ewBuilt, saved.ewRunning);
+                var ps = saved.ewHasPaidSpec
+                    ? new VoxelEngine.Maritime.EngineWorksSpec
+                    {
+                        config = (VoxelEngine.Maritime.EngineConfiguration)saved.ewPaidConfig,
+                        cylinders = saved.ewPaidCylinders,
+                        boreStroke = (VoxelEngine.Maritime.EngineBoreStroke)saved.ewPaidBoreStroke,
+                        intakeLitres = saved.ewPaidIntakeLitres,
+                        fuel = (VoxelEngine.Items.LiquidType)saved.ewPaidFuel,
+                        compressionRatio = saved.ewPaidCompression,
+                        cooling = (VoxelEngine.Maritime.EngineCooling)saved.ewPaidCooling,
+                        allowAirFallback = saved.ewPaidAllowAirFallback,
+                    }
+                    : s;
+                restoredEw.RestoreState(s, saved.ewBuilt, saved.ewRunning, saved.ewHasPaidSpec, ps, saved.ewOutOfFuel);
             }
         }
 
@@ -6347,7 +6371,7 @@ namespace VoxelEngine.Persistence
             // Additive 18.45.1: GridPortableReactor partial pellet burn timer.
             public bool hasGridReactorState;
             public float gridReactorBurnTimer;
-            // Additive 18.47.0: GridEngineWorks custom engine spec and runtime state.
+            // Additive 18.47.0 / 18.49.0: GridEngineWorks spec, paid BOM snapshot & fuel state.
             public bool hasEngineWorksState;
             public int ewConfig;
             public int ewCylinders;
@@ -6359,6 +6383,16 @@ namespace VoxelEngine.Persistence
             public bool ewAllowAirFallback;
             public bool ewBuilt;
             public bool ewRunning;
+            public bool ewHasPaidSpec;
+            public int ewPaidConfig;
+            public int ewPaidCylinders;
+            public int ewPaidBoreStroke;
+            public float ewPaidIntakeLitres;
+            public int ewPaidFuel;
+            public float ewPaidCompression;
+            public int ewPaidCooling;
+            public bool ewPaidAllowAirFallback;
+            public bool ewOutOfFuel;
             public bool hasGridDisplayState;
             public int gridDisplayKind;
             public int gridDisplaySource;

@@ -4101,12 +4101,16 @@ namespace VoxelEngine.GridSystem.UI
 
             string badgeText = !b.IsMechanicallyValid ? "FAULT"
                 : ew.Running ? "RUNNING"
+                : ew.OutOfFuel ? "OUT OF FUEL"
+                : ew.Built && ew.HasUncommittedChanges ? "DELTA PENDING"
                 : ew.Built ? (b.airStarved ? "BUILT · NO AIR" : "BUILT · READY")
-                : (b.airStarved ? "NEEDS AIR" : "VALID SPEC");
+                : (b.airStarved ? "NEEDS AIR" : "UNBUILT");
             Color badgeCol = !b.IsMechanicallyValid ? new Color(0.95f, 0.34f, 0.28f)
                 : ew.Running ? new Color(0.18f, 0.82f, 0.56f)
+                : ew.OutOfFuel ? new Color(0.96f, 0.52f, 0.26f)
+                : ew.Built && ew.HasUncommittedChanges ? new Color(0.32f, 0.78f, 0.94f)
                 : b.airStarved ? new Color(0.96f, 0.68f, 0.20f)
-                : new Color(0.22f, 0.76f, 0.90f);
+                : new Color(0.58f, 0.72f, 0.84f);
 
             var statusPill = new Label(badgeText);
             statusPill.style.fontSize = 10;
@@ -4445,6 +4449,102 @@ namespace VoxelEngine.GridSystem.UI
                 coolBad ? new Color(0.95f, 0.34f, 0.28f) : (heatPct > 0.82f ? new Color(0.96f, 0.68f, 0.20f) : new Color(0.18f, 0.82f, 0.56f)), heatPct));
             grid.Add(MetricCard("MASS / SFC", $"{F(b.massKg, "0")} kg · {F(b.sfcKgPerKwh, "0.00")}", new Color(0.45f, 0.65f, 0.86f)));
             scroll.Add(grid);
+
+            // Bill of Materials card (real existing repo items, Have / Need & delta +/-)
+            var costLines = new VoxelEngine.Maritime.EngineCostLine[VoxelEngine.Maritime.GridEngineWorks.CostSlotCount];
+            bool costOk = ew.BuildCostLines(costLines, out bool costResolved, out bool canAfford, out int totalPosDelta);
+
+            var bomCard = new VisualElement();
+            bomCard.style.backgroundColor = new Color(0.075f, 0.095f, 0.125f, 0.94f);
+            bomCard.style.borderTopWidth = 1; bomCard.style.borderBottomWidth = 1;
+            bomCard.style.borderLeftWidth = 1; bomCard.style.borderRightWidth = 1;
+            var bomBorder = new Color(1f, 1f, 1f, 0.07f);
+            bomCard.style.borderTopColor = bomBorder; bomCard.style.borderBottomColor = bomBorder;
+            bomCard.style.borderLeftColor = bomBorder; bomCard.style.borderRightColor = bomBorder;
+            bomCard.style.borderTopLeftRadius = 5; bomCard.style.borderTopRightRadius = 5;
+            bomCard.style.borderBottomLeftRadius = 5; bomCard.style.borderBottomRightRadius = 5;
+            bomCard.style.paddingLeft = 10; bomCard.style.paddingRight = 10;
+            bomCard.style.paddingTop = 7; bomCard.style.paddingBottom = 6;
+            bomCard.style.marginBottom = 6;
+
+            var bomHdr = new VisualElement();
+            bomHdr.style.flexDirection = FlexDirection.Row;
+            bomHdr.style.justifyContent = Justify.SpaceBetween;
+            bomHdr.style.marginBottom = 5;
+            var bomTitle = new Label(ew.HasPaidSpec && ew.HasUncommittedChanges ? "BILL OF MATERIALS · REBUILD DELTA" : "BILL OF MATERIALS");
+            bomTitle.style.fontSize = 9;
+            bomTitle.style.unityFontStyleAndWeight = FontStyle.Bold;
+            bomTitle.style.color = new Color(0.62f, 0.72f, 0.82f);
+            bomHdr.Add(bomTitle);
+            var fuelTag = new Label($"{s.fuel.DisplayName()}: {F(ew.FuelAvailableL, "0.#")} L · {F(b.fuelBurnLps * 60f, "0.0")} L/m");
+            fuelTag.style.fontSize = 9;
+            fuelTag.style.color = ew.FuelAvailableL > 0.05f ? new Color(0.32f, 0.82f, 0.62f) : new Color(0.95f, 0.64f, 0.24f);
+            bomHdr.Add(fuelTag);
+            bomCard.Add(bomHdr);
+
+            for (int ci = 0; ci < costLines.Length; ci++)
+            {
+                var line = costLines[ci];
+                var row = new VisualElement();
+                row.style.flexDirection = FlexDirection.Row;
+                row.style.alignItems = Align.Center;
+                row.style.justifyContent = Justify.SpaceBetween;
+                row.style.paddingTop = 2; row.style.paddingBottom = 2;
+
+                var leftRow = new VisualElement();
+                leftRow.style.flexDirection = FlexDirection.Row;
+                leftRow.style.alignItems = Align.Center;
+
+                var ico = new VisualElement();
+                ico.style.width = 16; ico.style.height = 16;
+                ico.style.marginRight = 6;
+                ico.style.flexShrink = 0;
+                ico.style.borderTopLeftRadius = 3; ico.style.borderTopRightRadius = 3;
+                ico.style.borderBottomLeftRadius = 3; ico.style.borderBottomRightRadius = 3;
+                if (line.item != null && line.item.icon != null)
+                {
+                    ico.style.backgroundImage = new StyleBackground(line.item.icon);
+                }
+                else
+                {
+                    ico.style.backgroundColor = new Color(0.18f, 0.24f, 0.30f, 0.9f);
+                }
+                leftRow.Add(ico);
+
+                var nm = new Label(line.label);
+                nm.style.fontSize = 11;
+                nm.style.color = new Color(0.86f, 0.91f, 0.95f);
+                leftRow.Add(nm);
+                row.Add(leftRow);
+
+                var rightRow = new VisualElement();
+                rightRow.style.flexDirection = FlexDirection.Row;
+                rightRow.style.alignItems = Align.Center;
+
+                bool okLine = line.delta <= 0 || (line.item != null && line.have >= line.delta);
+                Color numCol = okLine ? new Color(0.22f, 0.84f, 0.58f) : new Color(0.96f, 0.52f, 0.30f);
+
+                if (ew.HasPaidSpec && line.delta != 0)
+                {
+                    var dLbl = new Label(line.delta > 0 ? $"+{line.delta}" : $"{line.delta}");
+                    dLbl.style.fontSize = 10;
+                    dLbl.style.unityFontStyleAndWeight = FontStyle.Bold;
+                    dLbl.style.marginRight = 8;
+                    dLbl.style.color = line.delta > 0 ? numCol : new Color(0.32f, 0.80f, 0.94f);
+                    rightRow.Add(dLbl);
+                }
+
+                string qtyTxt = ew.HasPaidSpec ? $"{line.have} / {(line.delta > 0 ? line.delta : 0)}" : $"{line.have} / {line.need}";
+                if (ew.HasPaidSpec && line.delta <= 0) qtyTxt = $"paid {line.paid}";
+                var qty = new Label(qtyTxt);
+                qty.style.fontSize = 11;
+                qty.style.unityFontStyleAndWeight = FontStyle.Bold;
+                qty.style.color = ew.HasPaidSpec && line.delta < 0 ? new Color(0.32f, 0.80f, 0.94f) : numCol;
+                rightRow.Add(qty);
+                row.Add(rightRow);
+                bomCard.Add(row);
+            }
+            scroll.Add(bomCard);
             right.Add(scroll);
 
             // Pinned non-overlapping status banner + primary actions footer
@@ -4458,18 +4558,34 @@ namespace VoxelEngine.GridSystem.UI
             banner.style.marginTop = 8;
             banner.style.marginBottom = 8;
             Color bAcc = !b.IsMechanicallyValid ? new Color(0.95f, 0.34f, 0.28f)
+                : (!costResolved || !canAfford) && (!ew.Built || ew.HasUncommittedChanges) ? new Color(0.96f, 0.52f, 0.30f)
+                : ew.OutOfFuel ? new Color(0.96f, 0.58f, 0.22f)
                 : b.airStarved ? new Color(0.96f, 0.68f, 0.20f)
                 : new Color(0.18f, 0.82f, 0.56f);
             banner.style.backgroundColor = new Color(bAcc.r * 0.24f, bAcc.g * 0.24f, bAcc.b * 0.24f, 0.90f);
             banner.style.borderLeftColor = bAcc;
 
-            var bannerLbl = new Label(!b.IsMechanicallyValid
-                ? $"MECHANICAL FAULT: {b.primaryMechRefusal}"
-                : b.airStarved
-                ? (ew.Built ? "Built / Valid Spec — Needs Air/O2 to Run" : "Mechanically Valid — BUILD SPEC enabled; needs Air/O2 to Run")
-                : ew.Running ? "RUNNING — heat & mass live on placed block"
-                : ew.Built ? "SPEC BUILT — ready to run"
-                : "SPEC VALID — click BUILD SPEC to mount");
+            string bannerMsg;
+            if (!b.IsMechanicallyValid)
+                bannerMsg = $"MECHANICAL FAULT: {b.primaryMechRefusal}";
+            else if (!costResolved)
+                bannerMsg = "MISSING ITEM DEFINITIONS — verify world item registry";
+            else if ((!ew.Built || ew.HasUncommittedChanges) && !canAfford)
+                bannerMsg = ew.Built ? "MISSING MATERIALS for rebuild delta (current build stays mounted)" : "MISSING MATERIALS — gather items in inventory or grid cargo";
+            else if (ew.OutOfFuel)
+                bannerMsg = $"OUT OF FUEL — add {s.fuel.DisplayName()} to connected grid tank";
+            else if (b.airStarved)
+                bannerMsg = ew.Built ? "Built / Valid Spec — Needs Air/O2 to Run" : "Mechanically Valid — BUILD SPEC ready; needs Air/O2 to Run";
+            else if (ew.Running)
+                bannerMsg = $"RUNNING — {F(b.actualPowerKw, "0")} kW to grid · {F(ew.LiveFuelBurnLps * 60f, "0.0")} L/m {s.fuel.DisplayName()}";
+            else if (ew.HasUncommittedChanges)
+                bannerMsg = totalPosDelta > 0 ? "MODIFIED SPEC — click REBUILD (DELTA) to apply changes" : "MODIFIED SPEC — click REBUILD (DELTA) to refund surplus";
+            else if (ew.Built)
+                bannerMsg = ew.FuelAvailableL > 0.05f ? "SPEC BUILT — ready to run" : $"SPEC BUILT — needs {s.fuel.DisplayName()} in grid tank";
+            else
+                bannerMsg = "SPEC VALID — click BUILD SPEC to consume materials & mount";
+
+            var bannerLbl = new Label(bannerMsg);
             bannerLbl.style.fontSize = 11;
             bannerLbl.style.color = new Color(0.94f, 0.96f, 0.98f);
             bannerLbl.style.whiteSpace = WhiteSpace.Normal;
@@ -4486,7 +4602,7 @@ namespace VoxelEngine.GridSystem.UI
                 btn.SetEnabled(enabled);
                 btn.style.flexGrow = 1;
                 btn.style.height = 38;
-                btn.style.fontSize = 12;
+                btn.style.fontSize = 11;
                 btn.style.unityFontStyleAndWeight = FontStyle.Bold;
                 btn.style.backgroundColor = enabled ? bg : new Color(0.12f, 0.14f, 0.18f, 0.9f);
                 btn.style.color = enabled ? fg : new Color(0.46f, 0.52f, 0.58f);
@@ -4501,20 +4617,40 @@ namespace VoxelEngine.GridSystem.UI
                 return btn;
             }
 
-            var buildBtn = PrimaryBtn(ew.Built ? "RECOMMIT SPEC" : "BUILD SPEC",
-                b.IsMechanicallyValid,
+            bool needsCommit = !ew.Built || ew.HasUncommittedChanges;
+            bool buildEnabled = b.IsMechanicallyValid && costOk && needsCommit;
+            string buildCaption = !b.IsMechanicallyValid ? "FAULT"
+                : !costOk && needsCommit ? "MISSING MATERIALS"
+                : ew.Built && ew.HasUncommittedChanges ? "REBUILD (DELTA)"
+                : ew.Built ? "SPEC MOUNTED"
+                : "BUILD SPEC";
+
+            var buildBtn = PrimaryBtn(buildCaption, buildEnabled,
                 new Color(0.08f, 0.42f, 0.52f), Color.white,
                 () => Mutate(() => ew.TryCommitBuild(out _)));
             buildBtn.style.marginRight = 8;
             actions.Add(buildBtn);
 
-            bool runEnabled = ew.Running || b.CanRun;
-            var runBtn = PrimaryBtn(ew.Running ? "STOP ENGINE" : "RUN ENGINE",
-                runEnabled,
+            bool runEnabled = ew.Running || (ew.Built && b.CanRun && ew.FuelAvailableL > 0.01f);
+            string runCaption = ew.Running ? "STOP ENGINE"
+                : ew.OutOfFuel || (ew.Built && ew.FuelAvailableL <= 0.01f) ? "OUT OF FUEL"
+                : "RUN ENGINE";
+            var runBtn = PrimaryBtn(runCaption, runEnabled,
                 ew.Running ? new Color(0.64f, 0.16f, 0.15f) : new Color(0.08f, 0.48f, 0.34f),
                 Color.white,
                 () => Mutate(() => ew.SetRunning(!ew.Running)));
             actions.Add(runBtn);
+
+            if (ew.HasPaidSpec)
+            {
+                var disBtn = PrimaryBtn("DISMANTLE", true,
+                    new Color(0.28f, 0.14f, 0.16f), new Color(0.95f, 0.68f, 0.64f),
+                    () => Mutate(() => ew.Dismantle()));
+                disBtn.style.flexGrow = 0;
+                disBtn.style.width = 96;
+                disBtn.style.marginLeft = 8;
+                actions.Add(disBtn);
+            }
             right.Add(actions);
 
             body.Add(right);

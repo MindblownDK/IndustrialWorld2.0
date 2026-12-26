@@ -1,9 +1,22 @@
 # IndustrialCrusaders — Changelog
 
 **Branch:** `Dev`  
-**Current Version:** `18.48.5`
+**Current Version:** `18.49.0`
 
 All release notes are maintained here so `Roadmap.md` remains focused on planned work and execution status.
+
+### [18.49.0] Engine Works Material Costs, Rebuild Deltas, Fuel Burn & Grid Power Output
+
+**Type:** MINOR - turns Engine Works from a free sandbox block into a resource-backed, fuel-burning, grid-power-producing feature using only existing repo items (`item_steelplate`, `iron_plate`, `iron_gear`, `copper_wire`, `item_circuit` with canonical fallbacks). Newly placed blocks start unbuilt while the studio remains free to prototype, spin, and explode; committing pulls materials atomically from player inventory and same-grid `IGridItemStore` cargo containers; rebuilding charges only the net delta against the persisted `_paidSpec` and refunds surplus; dismantling or removing a built block refunds invested materials once; running burns real fractionation `LiquidType` fuel from `GridLiquidNetwork` / same-grid `GridLiquidTank` blocks on the existing `0.2 s` `FixedUpdate()` accumulator (stopping cleanly with `OUT OF FUEL` when dry) and delivers real watts via `GridBlock.PowerOutput`. Additive save fields added to `WorldStatePersistence.cs` (a fresh save is recommended to test clean unbuilt placement and paid-spec restore).
+
+**GitHub title:** `[18.49.0] Engine Works: BOM costs, rebuild deltas, refunds, live fuel burn & grid power`
+
+#### Added
+
+- **Deterministic Bill of Materials & existing-item resolution** (`Scripts/Maritime/GridEngineWorks.cs`) — added `ComputeBuildCost(in EngineWorksSpec, int[])` scaling realistically with configuration, cylinders, bore/stroke, intake volume, and cooling across five canonical existing items (`Steel Plate`, `Iron Plate`, `Iron Gear`, `Copper Wire`, `Circuit` / `Advanced Circuit` preference on Turbines) resolved via `WorldStatePersistence.FindItemById`.
+- **Atomic consumption, net-delta rebuilds & one-shot refunds** (`Scripts/Maritime/GridEngineWorks.cs`, `Scripts/Persistence/WorldStatePersistence.cs`) — newly placed Engine Works blocks start unbuilt (`Built = false`, zero free output); `TryCommitBuild` gates on mechanical validity and full material availability across player inventory plus same-grid `IGridItemStore` containers, charges positive deltas, and refunds surplus (dropping at the block when full). Modifying a built spec preserves the mounted engine until `REBUILD (DELTA)` is committed. `Dismantle()` and `OnRemoved()` clear `_hasPaidSpec` before refunding to prevent double-refund exploits. Paid-spec snapshots and `ewOutOfFuel` persist in `SavedGridBlockData`.
+- **Live fractionation fuel burn & real grid power output** (`Scripts/Maritime/GridEngineWorks.cs`) — overrode `GridBlock.PowerOutput` in watts (`actualPowerKw * 1000f` while running, matching `GridHydrogenEngine`), wired `0.2 s` `FixedUpdate()` fuel draw from `GridLiquidNetwork` / same-grid `GridLiquidTank` blocks matching `spec.fuel` (host-authoritative), stopped cleanly on empty tanks with `OUT OF FUEL`, and updated `WorldInspectionHud` `StatusLine` for unbuilt, missing materials, ready, running (`kW` and `L/m`), delta pending, and out-of-fuel states.
+- **Compact Bill of Materials & dismantle controls** (`Scripts/GridSystem/UI/GridBlockUI.cs`) — added a non-overlapping obsidian Bill of Materials card with item icons, Have / Need counts, emerald/coral status coding, +/- delta tags, and live fuel availability/burn summary; gated `BUILD SPEC` / `REBUILD (DELTA)` / `MISSING MATERIALS` and `RUN ENGINE` / `OUT OF FUEL` buttons; updated the header status pill; and added a secondary `DISMANTLE` button when built.
 
 ### [18.48.5] Engine Works Open-Hitch Fix, Sleek PBR Calibration & Seamless Studio Deck
 

@@ -1,8 +1,8 @@
 # 🏭 IndustrialCrusaders — Factory-Forward Development Roadmap
 
 **Branch:** `Dev`  
-**Current Version:** `18.48.5`
-**Roadmap Version:** `18.48.5`
+**Current Version:** `18.49.0`
+**Roadmap Version:** `18.49.0`
 **Date:** 26-12-2026
 **Status:** Working dev version.
 **Release Notes:** [`Changelog.md`](Changelog.md)
@@ -30,6 +30,11 @@
 
 ## 0. Recently Done
 
+### 18.49.0 - Engine Works Material Costs, Rebuild Deltas & Fuel-Burning Power
+- Added pure ComputeBuildCost using five existing repo items (item_steelplate, iron_plate, iron_gear, copper_wire, item_circuit/item_advcircuit), starting placed blocks unbuilt while keeping the studio free to prototype
+- Wired atomic player + same-grid IGridItemStore consumption, persisted _paidSpec delta rebuilds, and one-shot Dismantle/OnRemoved refunds with a compact Bill of Materials card in GridBlockUI
+- Overrode GridBlock.PowerOutput in watts and added host-authoritative 0.2 s FixedUpdate() LiquidType fuel burn via GridLiquidNetwork / same-grid GridLiquidTank with OUT OF FUEL shutoff and HUD status reporting
+
 ### 18.48.5 - Engine Works Open-Hitch Fix & Subtle Machined PBR Studio
 - Kept studio textures, softbox Cubemap, turntable meshes, and materials in persistent static caches with fast tileable hash noise and pooled DetailBatch buffers
 - Dialed back PBR _BumpScale (0.04-0.12), calibrated neutral aluminum/charcoal iron/satin bronze/matte burgundy filter materials, and softened softbox lighting
@@ -49,11 +54,6 @@
 - Excluded GridEngineWorks from GameUIController 4 Hz rebuilds and added ~60 Hz Mouse.current drag latch with dynamic RenderTexture sizing
 - Fixed procedural mesh winding (EnsureOutwardClosed/EnsureOutwardRadial), forced opaque URP Lit materials, and tightened high-cylinder proportions
 - Fixed unmounted Grid == null air check via PressureRules.SampleAmbient, decoupled BUILD SPEC from live air, added rated vs actual output, and upgraded to responsive 94%x92% obsidian studio UI
-
-### 18.48.1 - Engine Works Studio Overhaul, Drag Fix & Diagnostics
-- EngineWorksMeshBuilder builds sculpted procedural Mesh geometry with cached seamless PBR Texture2D maps, curved swept exhaust headers, guide-rodded exploded view, pulsing emissive alerts, and Dispose() cleanup
-- EngineWorksStudioView uses a dedicated pointer-captured drag surface, smooth damped zoom, compact gunmetal pedestal, pill overlay plates, and corner diagnostic badge
-- GridBlockUI expands the scrimmed two-column workbench with non-overlapping flex layout, inline offending-row hints, utilization bars, and plain-language air explanations
 
 ### Locked Decisions
 - **Networking stack:** Fish-Net (free, MIT, actively maintained, better performance headroom than Mirror, cleaner API than NGO for this scale).
