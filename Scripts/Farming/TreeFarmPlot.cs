@@ -121,12 +121,17 @@ namespace VoxelEngine.Farming
             UpdateTreeGrowthVisuals();
         }
 
+        public static readonly System.Collections.Generic.List<TreeFarmPlot> Active = new();
+
         private void OnEnable()
         {
+            if (!Active.Contains(this)) Active.Add(this);
             ResolveDefaultItems();
             EnsurePlanterVisuals();
             UpdateTreeGrowthVisuals();
         }
+
+        private void OnDisable() => Active.Remove(this);
 
         private void Update()
         {

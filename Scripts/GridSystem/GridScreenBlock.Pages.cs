@@ -3045,23 +3045,23 @@ namespace VoxelEngine.GridSystem
             // Three searches rather than one: a bed type that does not exist in this save
             // costs one empty array, and a bed type that has been added since never has to
             // be remembered here again.
-            var soil = UnityEngine.Object.FindObjectsByType<FarmPlot>(FindObjectsInactive.Exclude);
-            for (int i = 0; i < soil.Length; i++) AddFarmBed(soil[i], here, radiusSq);
+            var soil = FarmPlot.Active;
+            for (int i = 0; i < soil.Count; i++) AddFarmBed(soil[i], here, radiusSq);
 
-            var planters = UnityEngine.Object.FindObjectsByType<CropPlanter>(FindObjectsInactive.Exclude);
-            for (int i = 0; i < planters.Length; i++) AddFarmBed(planters[i], here, radiusSq);
+            var planters = CropPlanter.Active;
+            for (int i = 0; i < planters.Count; i++) AddFarmBed(planters[i], here, radiusSq);
 
-            var boxes = UnityEngine.Object.FindObjectsByType<PlantBox>(FindObjectsInactive.Exclude);
-            for (int i = 0; i < boxes.Length; i++) AddFarmBed(boxes[i], here, radiusSq);
+            var boxes = PlantBox.Active;
+            for (int i = 0; i < boxes.Count; i++) AddFarmBed(boxes[i], here, radiusSq);
 
-            var trees = UnityEngine.Object.FindObjectsByType<TreeFarmPlot>(FindObjectsInactive.Exclude);
-            for (int i = 0; i < trees.Length; i++) AddFarmBed(trees[i], here, radiusSq);
+            var trees = TreeFarmPlot.Active;
+            for (int i = 0; i < trees.Count; i++) AddFarmBed(trees[i], here, radiusSq);
 
-            var gridPlots = UnityEngine.Object.FindObjectsByType<GridFarmPlotBase>(FindObjectsInactive.Exclude);
-            for (int i = 0; i < gridPlots.Length; i++) AddFarmBed(gridPlots[i], here, radiusSq);
+            var gridPlots = GridFarmPlotBase.Active;
+            for (int i = 0; i < gridPlots.Count; i++) AddFarmBed(gridPlots[i], here, radiusSq);
 
-            var gridTreeFarms = UnityEngine.Object.FindObjectsByType<GridAutoTreeFarm>(FindObjectsInactive.Exclude);
-            for (int i = 0; i < gridTreeFarms.Length; i++) AddFarmBed(gridTreeFarms[i], here, radiusSq);
+            var gridTreeFarms = GridAutoTreeFarm.Active;
+            for (int i = 0; i < gridTreeFarms.Count; i++) AddFarmBed(gridTreeFarms[i], here, radiusSq);
 
             _farmFound.Sort((a, b) => a.distanceSq.CompareTo(b.distanceSq));
         }

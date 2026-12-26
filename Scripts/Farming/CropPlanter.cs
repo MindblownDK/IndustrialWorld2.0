@@ -143,6 +143,15 @@ namespace VoxelEngine.Farming
         private static readonly int ColorId = Shader.PropertyToID("_Color");
         private static readonly Color DeadTint = new Color(0.42f, 0.31f, 0.18f);
 
+        public static readonly System.Collections.Generic.List<CropPlanter> Active = new();
+
+        private void OnEnable()
+        {
+            if (!Active.Contains(this)) Active.Add(this);
+        }
+
+        private void OnDisable() => Active.Remove(this);
+
         private void Awake()
         {
             isOxygenated = FarmEnvironment.HasBreathableEnclosure(transform.position);

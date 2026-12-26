@@ -278,6 +278,15 @@ namespace VoxelEngine.GridSystem
         private Transform _treeCanopy;
         private MaterialPropertyBlock _mpb;
 
+        public static readonly System.Collections.Generic.List<GridFarmPlotBase> Active = new();
+
+        protected virtual void OnEnable()
+        {
+            if (!Active.Contains(this)) Active.Add(this);
+        }
+
+        protected virtual void OnDisable() => Active.Remove(this);
+
         // ── Lifecycle ─────────────────────────────────────────────────────────
         protected virtual void Awake()
         {

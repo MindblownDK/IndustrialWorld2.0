@@ -104,6 +104,15 @@ namespace VoxelEngine.Farming
         private float _irrigCheckTimer;
         private float _dumpTimer;
 
+        public static readonly System.Collections.Generic.List<FarmPlot> Active = new();
+
+        private void OnEnable()
+        {
+            if (!Active.Contains(this)) Active.Add(this);
+        }
+
+        private void OnDisable() => Active.Remove(this);
+
         private void Awake()
         {
             _soilRenderer = GetComponent<MeshRenderer>();

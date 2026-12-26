@@ -1,9 +1,30 @@
 # IndustrialCrusaders — Changelog
 
 **Branch:** `Dev`  
-**Current Version:** `18.43.0`
+**Current Version:** `18.44.0`
 
 All release notes are maintained here so `Roadmap.md` remains focused on planned work and execution status.
+
+### [18.44.0] Active Farm-Bed Registries for Harvesters and Ship Screens
+
+**Type:** MINOR - replaces 11 `FindObjectsByType` whole-scene scans across `Harvester`, `AutoTreeFarm`, and `GridScreenBlock.Pages` with static `Active` registries on all six farm bed types (matching `Sprinkler.Active`). Existing saves remain valid.
+
+**GitHub title:** `[18.44.0] Replace 11 farm-bed FindObjectsByType scans with Active registries`
+
+#### Added
+
+- **`Active` registries** maintained in `OnEnable()`/`OnDisable()` on `FarmPlot`, `CropPlanter`, `PlantBox`, `TreeFarmPlot`, `GridFarmPlotBase` (covering `GridFarmBox`, `GridSeedPlanter`, and `GridVerticalFarm`), and `GridAutoTreeFarm`.
+
+#### Changed
+
+- **`Harvester`** (`Scripts/Farming/Harvester.cs`) - iterates `CropPlanter.Active`, `FarmPlot.Active`, `PlantBox.Active`, and `TreeFarmPlot.Active` instead of four `FindObjectsByType` scans.
+- **`AutoTreeFarm`** (`Scripts/Farming/AutoTreeFarm.cs`) - iterates `TreeFarmPlot.Active` instead of `FindObjectsByType<TreeFarmPlot>`.
+- **`GridScreenBlock.Pages`** (`Scripts/GridSystem/GridScreenBlock.Pages.cs`) - iterates all six farm-bed `Active` registries instead of six `FindObjectsByType` scans when refreshing farm screens.
+
+#### Validation
+
+- `git diff --check`, C# lexical delimiter/balance checks on all 9 edited `.cs` files, checks confirming zero `FindObjectsByType` calls left in `Harvester`, `AutoTreeFarm`, and the farm-bed refresh block of `GridScreenBlock.Pages`, `Changelog.md` ASCII check, and `Roadmap.md` 5-round cap + speed-unit Open Scope check passed.
+- Unity compilation and runtime playtesting were not available; no build or in-game success is claimed.
 
 ### [18.43.0] Remove Remaining Door, Crafting, Item-Lookup Scans and Tank Array Allocations
 
@@ -27,11 +48,6 @@ All release notes are maintained here so `Roadmap.md` remains focused on planned
 - `git diff --check`, C# lexical delimiter/balance checks on all 7 edited `.cs` files, hygiene checks confirming zero `FindObjectsByType` / `FindObjectsOfTypeAll` / `Resources.LoadAll` left in the edited scripts and cached `FluidTanks` arrays on `CatalyticCracker` and `Pumpjack`, `Changelog.md` ASCII check, and `Roadmap.md` 5-round cap + speed-unit Open Scope check passed.
 - Unity compilation and runtime/playtest validation were not available; no build or in-game success is claimed.
 
-#### Manual Unity steps
-
-- None. No fresh save, prefab, scene, setup-wizard, or `.meta` changes are required.
-- Optional runtime check: verify motion-activated `GridSlidingDoor` panels, nearby crafting-station discovery, `GridSteamEngine` fuel lookup, `GridCargoDropHatch` saved-item restore, and `CatalyticCracker`/`Pumpjack` fluid transfers behave normally.
-
 ### [18.42.0] Offline Switch Guards and GridH2O2Generator Buffer Persistence
 
 **Type:** MINOR - prevents switched-off `OilRefinery`, `DistillationPlant`, and `Biofarm` units from generating offline catch-up batches, persists their `UserEnabled` flag across save/load, and persists `GridH2O2Generator` water/H2/O2 buffers plus its `voidOverflow` toggle. Additive save fields only (existing saves continue to work; fresh save not required).
@@ -48,11 +64,6 @@ All release notes are maintained here so `Roadmap.md` remains focused on planned
 - `git diff --check`, C# lexical delimiter/balance checks on all 4 edited `.cs` files, `Changelog.md` ASCII check, and `Roadmap.md` 5-round cap check passed.
 - The unimplemented speed-unit (`m/s` vs `km/s`) setting remains in `Roadmap.md` Open Scope.
 - Unity compilation and runtime/playtest validation were not available; no build or in-game success is claimed.
-
-#### Manual Unity steps
-
-- None. No fresh save, prefab, scene, setup-wizard, or `.meta` changes are required.
-- Optional runtime check: switch off an `OilRefinery` or `DistillationPlant`, save/reload, and confirm no offline batches run; verify a `GridH2O2Generator` retains its water, H2, O2 levels and `voidOverflow` toggle across save/reload.
 
 ### [18.41.0] Replace StorageNetwork Scene Scans with Explicit Registries
 
@@ -76,11 +87,6 @@ All release notes are maintained here so `Roadmap.md` remains focused on planned
 - `git diff --check`, C# lexical delimiter/balance checks on all 17 edited `.cs` files, hygiene checks confirming zero `FindObjectsByType` calls left in `StorageNetwork.cs` and cached `FluidTanks` in `FlareStack.cs`, `Changelog.md` ASCII check, and `Roadmap.md` 5-round cap check passed.
 - `AutoCrafter.ResolveRecipe` (`RecipeRegistry` one-time fallback, 2 s cooldown) remains intentionally untouched.
 - Unity compilation and runtime/playtest validation were not available; no build or in-game success is claimed.
-
-#### Manual Unity steps
-
-- None. No save-schema, prefab, scene, setup-wizard, or `.meta` changes are required. Existing saves remain valid.
-- Optional runtime check: verify Data Pipe networks, Server Controller linking, crafting station discovery, and `FlareStack` fluid readouts behave normally after placing/removing blocks.
 
 ### [18.40.0] Remove Scene Searches from Lighting and Storage Hot Paths
 
@@ -108,14 +114,9 @@ All release notes are maintained here so `Roadmap.md` remains focused on planned
 - `StorageNetwork.Rebuild()` (1 s graph builder) and `AutoCrafter` (`RecipeRegistry` lookup) remain intentionally untouched for this round.
 - Unity compilation and runtime/playtest validation were not available; no build or in-game success is claimed.
 
-#### Manual Unity steps
-
-- None. No save-schema, prefab, scene, setup-wizard, or `.meta` changes are required. Existing saves remain valid.
-- Optional runtime check: verify motion-activated `GridLightBlock`/`LEDStrip`, drawer controller linking, wireless storage terminals, `StorageExporter`, and `StorageUI` display/filter search boxes behave normally.
-
 ### [18.39.1] Guard Drop-Claim Serialization and Full-Inventory Pickup Feedback
 
-**Type:** PATCH - audit of the pending 18.10.0-18.12.0 host-validation gates (`DropSync`, `NetworkBootstrap`, `BuildingSync`). Fixes a drop-loss edge case when `CaptureStackJson` returns empty and suppresses zero-item pickup toast/SFX when a guest inventory fills before the host verdict lands. Save-compatible: no schema, wire-format, prefab, setup, or `.meta` changes.
+**Type:** PATCH - audit of the pending 18.10.0-18.12.0 host-validation gates (`DropSync`, `NetworkBootstrap`, `BuildingSync`). Fixes a drop-loss edge case when `CaptureStackJson` returns empty and suppresses zero-item pickup toast/SFX when a guest inventory fills before the host verdict lands. Save-compatible: no schema, wire-format, prefab, or `.meta` changes.
 
 **GitHub title:** `[18.39.1] Prevent empty drop-claim grants and zero-count pickup toasts`
 
@@ -130,14 +131,9 @@ All release notes are maintained here so `Roadmap.md` remains focused on planned
 - `BuildingSync` door/lock gates (`18.12.0`) and `NetworkBootstrap.OnServerMachineState` (`18.11.0`) were audited and kept unchanged (no safe code defects found; multiplayer runtime acceptance remains open in `Roadmap.md`).
 - Unity compilation and runtime/playtest validation were not available; no build or in-game success is claimed.
 
-#### Manual Unity steps
-
-- None. No scene, prefab, setup-wizard, save-schema, network wire format, or `.meta` changes are required.
-- Open Scope two-player runtime acceptance for `18.10.0-18.12.0` remains listed in `Roadmap.md`.
-
 ### [18.39.0] Consolidate Grid Processor Ticks and Biofarm Hygiene
 
-**Type:** MINOR - removes duplicate bare `Update()` loops and cuts 50 Hz `FixedUpdate()` simulation work to a single `0.2 s` accumulator on `GridBiofarm`, `GridElectricFurnace`, and `GridH2O2Generator`, eliminates `ToLowerInvariant()` allocations in `GridBiofarm.IsBiomass`, and pauses `GridElectricFurnace` when its output is full. Save-compatible: no schema, recipe, balance, network, prefab, setup, or `.meta` changes.
+**Type:** MINOR - removes duplicate bare `Update()` loops and cuts 50 Hz `FixedUpdate()` simulation work to a single `0.2 s` accumulator on `GridBiofarm`, `GridElectricFurnace`, and `GridH2O2Generator`, eliminates `ToLowerInvariant()` allocations in `GridBiofarm.IsBiomass`, and pauses `GridElectricFurnace` when its output is full. Save-compatible: no schema, recipe, balance, network, prefab, or `.meta` changes.
 
 **GitHub title:** `[18.39.0] Consolidate grid processor ticks and remove biofarm string allocations`
 
@@ -153,14 +149,9 @@ All release notes are maintained here so `Roadmap.md` remains focused on planned
 - `git diff --check`, C# lexical delimiter/balance checks, `Changelog.md` ASCII check, and `Roadmap.md` 5-round cap check passed.
 - Unity compilation and runtime/playtest validation were not available; no build or in-game success is claimed.
 
-#### Manual Unity steps
-
-- None. No scene, prefab, setup-wizard, save-schema, network, or `.meta` changes are required.
-- For runtime verification, confirm `GridBiofarm`, `GridElectricFurnace`, and `GridH2O2Generator` maintain their production, auto-pull, and gas/liquid transfer rates, and confirm `GridElectricFurnace` holds at 100% progress when its output slots fill up.
-
 ### [18.38.0] Migrate Remaining Stationary Machines onto SimulationTickManager
 
-**Type:** MINOR - completes the `SimulationTickManager` / `IMachine` migration for the remaining stationary world processing machines (`StationaryChemicalPlant`, `CatalyticCracker`, `ElectricFurnace`, `Furnace`, and `Pumpjack`). Save-compatible: no recipe, timing, balance, save-schema, network, prefab, setup, or `.meta` changes.
+**Type:** MINOR - completes the `SimulationTickManager` / `IMachine` migration for the remaining stationary world processing machines (`StationaryChemicalPlant`, `CatalyticCracker`, `ElectricFurnace`, `Furnace`, and `Pumpjack`). Save-compatible: no recipe, timing, balance, save-schema, network, prefab, or `.meta` changes.
 
 **GitHub title:** `[18.38.0] Move remaining stationary machines onto the simulation tick`
 
@@ -175,11 +166,6 @@ All release notes are maintained here so `Roadmap.md` remains focused on planned
 
 - `git diff --check`, C# lexical delimiter/balance checks across all 5 migrated `.cs` files, `IMachine` contract checks, `Changelog.md` ASCII check, and `Roadmap.md` 5-round cap check passed.
 - Unity compilation and runtime/playtest validation were not available; no build or in-game success is claimed.
-
-#### Manual Unity steps
-
-- None. No scene, prefab, setup-wizard, save-schema, network, or `.meta` changes. Existing saves and placed machines continue working unchanged.
-- For runtime verification, confirm `StationaryChemicalPlant`, `CatalyticCracker`, `ElectricFurnace`, `Furnace`, and `Pumpjack` advance at the same rates, pause cleanly when disabled via `UserEnabled`, and surface live status in the top-left inspection HUD.
 
 ### [18.37.3] Persist Grid Furnace, H2/O2 Generator, and Drill Item Buffers
 
@@ -197,11 +183,6 @@ All release notes are maintained here so `Roadmap.md` remains focused on planned
 - `git diff --check`, C# lexical delimiter/balance check on `WorldStatePersistence.cs`, `Changelog.md` ASCII check, and `Roadmap.md` 5-round cap check passed.
 - Unity compilation and runtime/playtest validation were not available; no build or in-game success is claimed.
 
-#### Manual Unity steps
-
-- None. No scene, prefab, item, recipe, research, network wire format, or `.meta` changes are required.
-- For runtime verification, place ore/ingots in a `GridElectricFurnace`, ice in a `GridH2O2Generator`, and ore in a `GridDrill` buffer, then save and reload to confirm all stacks persist.
-
 ### [18.37.2] Stationary Chemical Plant and Electric Furnace Allocation Cleanup
 
 **Type:** PATCH - removes remaining per-frame container/fluid-store allocations in `StationaryChemicalPlant` and per-probe `OverlapSphere` array allocations in `ElectricFurnace` auto-pull. Save-compatible: no new features, schema breaks, recipe changes, prefab changes, network changes, or `.meta` changes.
@@ -218,10 +199,6 @@ All release notes are maintained here so `Roadmap.md` remains focused on planned
 
 - `git diff --check`, C# lexical delimiter/balance checks, `Changelog.md` ASCII check, and `Roadmap.md` 5-round cap check passed.
 - Unity compilation and runtime/playtest validation were not available; no build or in-game success is claimed.
-
-#### Manual Unity steps
-
-- None. No scene, prefab, item, recipe, research, network wire format, or `.meta` changes are required.
 
 ### [18.37.1] Static Biofarm Persistence, Route Stop Guard, and Machine Loop Stabilization
 
@@ -243,12 +220,6 @@ All release notes are maintained here so `Roadmap.md` remains focused on planned
 
 - `git diff --check` and C# lexical delimiter/balance checks passed on all modified scripts.
 - Unity compilation and runtime/playtest validation were not available; no build or in-game success is claimed.
-
-#### Manual Unity steps
-
-- None. No scene, prefab, item, recipe, research, network wire format, or `.meta` changes are required.
-- For runtime verification, place biomass in a static Biofarm, save and reload, and confirm the biomass stack and port routing survive and offline oxygen catch-up accounts for stored biomass.
-
 ### [18.37.0] Per-Stop Vehicle Cargo Directions
 
 **Type:** MINOR - replaces vehicle-wide route cargo toggles with one save-compatible OFF, LOAD, or UNLOAD direction at each loop end. Existing items, transfer rates, logistics ownership, network behavior, prefabs, and setup content are unchanged.

@@ -1,8 +1,8 @@
 # 🏭 IndustrialCrusaders — Factory-Forward Development Roadmap
 
 **Branch:** `Dev`  
-**Current Version:** `18.43.0`
-**Roadmap Version:** `18.43.0`
+**Current Version:** `18.44.0`
+**Roadmap Version:** `18.44.0`
 **Date:** 26-12-2026
 **Status:** Working dev version.
 **Release Notes:** [`Changelog.md`](Changelog.md)
@@ -30,6 +30,11 @@
 
 ## 0. Recently Done
 
+### 18.44.0 - Active Farm-Bed Registries
+- FarmPlot, CropPlanter, PlantBox, TreeFarmPlot, GridFarmPlotBase and GridAutoTreeFarm maintain Active lists
+- Harvester, AutoTreeFarm and GridScreenBlock.Pages replace 11 FindObjectsByType scans with Active registries
+- Farm-bed discovery shares one Active-registry pattern matching Sprinkler.Active
+
 ### 18.43.0 - Door/Crafting Registries, Grid Item Lookups & Tank Caches
 - GridSlidingDoor iterates PlayerController.Active and Crafter iterates CraftingStation.Active
 - CatalyticCracker and Pumpjack cache their FluidTanks arrays
@@ -49,11 +54,6 @@
 - GridLightBlock and LEDStrip motion sensors iterate PlayerController.Active instead of FindObjectsByType
 - StorageDrawerController, ExternalStorageBlock and WirelessTransmitter use active registries
 - StorageExporter and StorageUI read WorldStatePersistence.FindItemById/AllItems with OrdinalIgnoreCase search
-
-### 18.39.1 - Drop-Claim Safety & Pickup Feedback Guard
-- HostApplyDropClaim refuses claims instead of despawning drops when stack serialization is empty
-- DropSync suppresses pickup toast and SFX when zero items fit on verdict arrival
-- Audited 18.11.0 machine-edit and 18.12.0 tiered-piece gates with no API/schema changes
 
 ### Locked Decisions
 - **Networking stack:** Fish-Net (free, MIT, actively maintained, better performance headroom than Mirror, cleaner API than NGO for this scale).

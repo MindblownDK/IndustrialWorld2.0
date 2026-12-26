@@ -311,9 +311,9 @@ namespace VoxelEngine.Farming
 
         private void ScanAndHarvestExternalTreePlots()
         {
-            var plots = FindObjectsByType<TreeFarmPlot>(FindObjectsInactive.Exclude);
+            var plots = TreeFarmPlot.Active;
             float rSqr = externalPlotScanRadius * externalPlotScanRadius;
-            for (int i = 0; i < plots.Length; i++)
+            for (int i = 0; i < plots.Count; i++)
             {
                 var plot = plots[i];
                 if (plot == null) continue;

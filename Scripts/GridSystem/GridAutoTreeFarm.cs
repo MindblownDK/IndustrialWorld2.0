@@ -196,6 +196,15 @@ namespace VoxelEngine.GridSystem
             UpdateTreeVisuals();
         }
 
+        public static readonly System.Collections.Generic.List<GridAutoTreeFarm> Active = new();
+
+        private void OnEnable()
+        {
+            if (!Active.Contains(this)) Active.Add(this);
+        }
+
+        private void OnDisable() => Active.Remove(this);
+
         private void Awake()
         {
             EnsureContainers();

@@ -126,32 +126,32 @@ namespace VoxelEngine.Farming
 
             if (harvestPlanters)
             {
-                var found = FindObjectsByType<CropPlanter>(FindObjectsInactive.Exclude);
-                for (int i = 0; i < found.Length; i++)
+                var found = CropPlanter.Active;
+                for (int i = 0; i < found.Count; i++)
                     if (found[i] != null && Vector3.SqrMagnitude(found[i].transform.position - here) <= radiusSq)
                         _planters.Add(found[i]);
             }
 
             if (harvestSoilPlots)
             {
-                var found = FindObjectsByType<FarmPlot>(FindObjectsInactive.Exclude);
-                for (int i = 0; i < found.Length; i++)
+                var found = FarmPlot.Active;
+                for (int i = 0; i < found.Count; i++)
                     if (found[i] != null && Vector3.SqrMagnitude(found[i].transform.position - here) <= radiusSq)
                         _plots.Add(found[i]);
             }
 
             if (harvestPlantBoxes)
             {
-                var found = FindObjectsByType<PlantBox>(FindObjectsInactive.Exclude);
-                for (int i = 0; i < found.Length; i++)
+                var found = PlantBox.Active;
+                for (int i = 0; i < found.Count; i++)
                     if (found[i] != null && Vector3.SqrMagnitude(found[i].transform.position - here) <= radiusSq)
                         _boxes.Add(found[i]);
             }
 
             if (harvestTreeBeds)
             {
-                var found = FindObjectsByType<TreeFarmPlot>(FindObjectsInactive.Exclude);
-                for (int i = 0; i < found.Length; i++)
+                var found = TreeFarmPlot.Active;
+                for (int i = 0; i < found.Count; i++)
                     if (found[i] != null && Vector3.SqrMagnitude(found[i].transform.position - here) <= radiusSq)
                         _trees.Add(found[i]);
             }

@@ -361,6 +361,15 @@ namespace VoxelEngine.Farming
         private static readonly Color DrySoil = new Color(0.45f, 0.35f, 0.22f);
         private static readonly Color WetSoil = new Color(0.25f, 0.18f, 0.10f);
 
+        public static readonly System.Collections.Generic.List<PlantBox> Active = new();
+
+        private void OnEnable()
+        {
+            if (!Active.Contains(this)) Active.Add(this);
+        }
+
+        private void OnDisable() => Active.Remove(this);
+
         // ── Lifecycle ───────────────────────────────────────────────────────
         private void Awake()
         {
