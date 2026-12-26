@@ -200,8 +200,7 @@ namespace VoxelEngine.Maritime
 
         private void DestroyWorldVisual()
         {
-            if (_worldRig != null && _worldRig.Root != null)
-                Destroy(_worldRig.Root);
+            _worldRig?.Dispose();
             _worldRig = null;
         }
 
@@ -298,6 +297,26 @@ namespace VoxelEngine.Maritime
             EngineConfiguration.Radial  => 2,
             _                           => 1,
         };
+
+        public static string GetLayoutNote(EngineConfiguration config, int cyl) => config switch
+        {
+            EngineConfiguration.Inline  => $"I{cyl}",
+            EngineConfiguration.V       => $"2×{Mathf.Max(1, cyl / 2)}",
+            EngineConfiguration.W       => $"3×{Mathf.Max(1, cyl / 3)}",
+            EngineConfiguration.Radial  => $"{cyl}-star",
+            EngineConfiguration.Boxer   => $"flat-{cyl}",
+            EngineConfiguration.Opposed => $"{Mathf.Max(1, cyl / 2)}×2",
+            EngineConfiguration.Turbine => $"{Mathf.Max(1, cyl)}-stg",
+            _                           => cyl.ToString(),
+        };
+
+        public static string GetAirExplanation(CombustionAir air, bool allowFallback)
+        {
+            if (air.Source != AirSource.None) return string.Empty;
+            if (!allowFallback)
+                return "Strict mode requires piped O2. Enable Room Air or connect an O2 line.";
+            return "No ambient/room air reaching intake — place in open atmosphere or ventilate the room.";
+        }
 
         public static int SnapCylinders(EngineConfiguration config, int raw) => config switch
         {

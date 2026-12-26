@@ -1,8 +1,8 @@
 # 🏭 IndustrialCrusaders — Factory-Forward Development Roadmap
 
 **Branch:** `Dev`  
-**Current Version:** `18.48.0`
-**Roadmap Version:** `18.48.0`
+**Current Version:** `18.48.1`
+**Roadmap Version:** `18.48.1`
 **Date:** 26-12-2026
 **Status:** Working dev version.
 **Release Notes:** [`Changelog.md`](Changelog.md)
@@ -30,6 +30,11 @@
 
 ## 0. Recently Done
 
+### 18.48.1 - Engine Works Studio Overhaul, Drag Fix & Diagnostics
+- EngineWorksMeshBuilder builds sculpted procedural Mesh geometry with cached seamless PBR Texture2D maps, curved swept exhaust headers, guide-rodded exploded view, pulsing emissive alerts, and Dispose() cleanup
+- EngineWorksStudioView uses a dedicated pointer-captured drag surface, smooth damped zoom, compact gunmetal pedestal, pill overlay plates, and corner diagnostic badge
+- GridBlockUI expands the scrimmed two-column workbench with non-overlapping flex layout, inline offending-row hints, utilization bars, and plain-language air explanations
+
 ### 18.48.0 - Engine Works 3D Studio & Procedural Engine Bay
 - EngineWorksMeshBuilder builds all 7 procedural 3D engine silhouettes with cached URP materials, animation, thermal/refusal tinting, and exploded separation
 - EngineWorksStudioView runs an isolated 3D RenderTexture preview inside the centered two-column Engine Works workbench with orbit/zoom/pan and full teardown
@@ -49,11 +54,6 @@
 - BaseDock uses GridDockingPort.RegisteredPorts; all 14 static registries clear on SubsystemRegistration
 - WorldStatePersistence saves/restores GridPortableReactor fuel, ice, waste containers and burn timer
 - GridPortableReactor, GridGasTank, GridAutoTreeFarm, GridBattery, GridOreDetector, GridSteamEngine and GridSingularityHarvester throttled/cached
-
-### 18.45.0 - Active GridEntity, Cockpit & Docking Registries
-- GridEntity.Active and GridCockpit.Active maintain active lists in OnEnable/OnDisable
-- GridBuilder aiming and GridPilotHud replace FindObjectsByType scans with active registries
-- BaseDock.UndockShip reuses GridDockingPort.RegisteredPorts
 
 ### Locked Decisions
 - **Networking stack:** Fish-Net (free, MIT, actively maintained, better performance headroom than Mirror, cleaner API than NGO for this scale).

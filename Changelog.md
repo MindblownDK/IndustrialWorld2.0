@@ -1,9 +1,27 @@
 # IndustrialCrusaders — Changelog
 
 **Branch:** `Dev`  
-**Current Version:** `18.48.0`
+**Current Version:** `18.48.1`
 
 All release notes are maintained here so `Roadmap.md` remains focused on planned work and execution status.
+
+### [18.48.1] Engine Works 3D Studio Overhaul, Drag Fix & Diagnostic UI Polish
+
+**Type:** PATCH - fixes hold-and-drag orbit/pan pointer capture in the Engine Works 3D studio, upgrades procedural engine geometry and cached PBR textures across all seven layouts, improves exploded-view separation and studio pedestal lighting, fixes overlapping workbench UI layout, and replaces flood-red tints with pulsing emissive alerts and plain-language inline diagnostics. No save schema changes (fresh save not required).
+
+**GitHub title:** `[18.48.1] Engine Works 3D Studio: smooth orbit/pan, sculpted PBR meshes, exploded view, UI diagnostics`
+
+#### Fixed
+
+- **Hold-and-drag orbit & pan** (`Scripts/GridSystem/UI/EngineWorksStudioView.cs`) — moved viewport input onto a dedicated transparent drag-surface element above the `RenderTexture` image (with `PickingMode.Ignore` on all corner chips, hints, and borders) using `CapturePointer`, `HasPointerCapture`, `pressedButtons`, and `PointerCaptureOutEvent`. Camera toolbar buttons update labels in place instead of rebuilding the viewport mid-interaction, and zoom uses smooth damped easing with automatic exploded-view pullback.
+- **Overlapping workbench layout & contrast** (`Scripts/GridSystem/UI/GridBlockUI.cs`) — expanded the centered two-column modal with a full-screen dimmed backdrop scrim so background inventory/armor HUD elements do not bleed through, enforced non-overlapping `flexShrink` vertical stacking for the spec card, 2x3 metric tiles, refusal banner, and footer buttons, raised font contrast/legibility, and added dark translucent pill plates behind viewport overlays.
+- **Turbine explode registration** (`Scripts/Maritime/EngineWorksMeshBuilder.cs`) — separated turbine axial intake separation from piston vertical intake separation so turbine assemblies no longer double-register explode offsets.
+
+#### Changed
+
+- **Sculpted procedural meshes & PBR textures** (`Scripts/Maritime/EngineWorksMeshBuilder.cs`) — replaced bare block/cylinder major housings with procedural `Mesh` geometry (chamfered/ribbed crankcases, finned oil sumps with drain plugs, turned cylinder barrels and beveled heads, curved swept tubular exhaust headers into collectors, lathed intake plenums with runners and pleated cone air filters, belt-driven pulleys, toothed starter flywheel rings, flared bellmouth/tapered compressor/combustor/nozzle turbines, and machined cooling hardware) using cached seamless `Texture2D` PBR maps cleared on `SubsystemRegistration`, plus clean `Dispose()` mesh teardown.
+- **Cohesive exploded view & studio pedestal** (`Scripts/Maritime/EngineWorksMeshBuilder.cs`, `Scripts/GridSystem/UI/EngineWorksStudioView.cs`) — cubic-eased axis-aligned separation with thin alignment guide rods and a compact dark matte gunmetal pedestal with a subtle thin rim ring and balanced 3-point warm-key/cool-rim/soft-fill lighting.
+- **Intuitive fault diagnostics** (`Scripts/GridSystem/UI/GridBlockUI.cs`, `Scripts/Maritime/GridEngineWorks.cs`) — replaced cryptic cylinder-step text with clean layout notes (`GetLayoutNote`, e.g., `2x4`, `3x3`, `flat-6`), clarified `Allow Room Air` with a plain-language explanation when starved (`GetAirExplanation`), highlighted offending spec rows with red accents and inline hints, added horizontal utilization bars on Compression, Intake Air, and Heat/Cooling metric tiles, replaced opaque red flood-tinting with pulsing emissive edge glow, and added a corner diagnostic chip inside the 3D viewport.
 
 ### [18.48.0] Engine Works Interactive 3D Preview Studio & Procedural Engine Bay
 
