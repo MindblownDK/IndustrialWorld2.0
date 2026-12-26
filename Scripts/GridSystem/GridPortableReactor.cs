@@ -35,18 +35,45 @@ namespace VoxelEngine.GridSystem
         public float NeighbourHeatC => Enabled && IsRunning ? VoxelEngine.Thermal.ThermalRules.PortableReactorNeighbourHeatC : 0f;
 
         private float _burnTimer;
+        private float _tickAccum;
+        private const float TickInterval = 0.2f;
+
+        public const int FUEL_SLOTS = 2;
+        public const int ICE_SLOTS = 4;
+        public const int WASTE_SLOTS = 4;
+
+        public float BurnTimer => _burnTimer;
+
+        public void RestoreBurnTimer(float seconds)
+        {
+            _burnTimer = Mathf.Clamp(seconds, 0f, Mathf.Max(0.1f, pelletBurnTime));
+            FuelRemaining01 = 1f - Mathf.Clamp01(_burnTimer / Mathf.Max(0.1f, pelletBurnTime));
+        }
+
+        public void EnsureContainers()
+        {
+            if (fuelC == null) fuelC = new ItemContainer("LEU", FUEL_SLOTS);
+            else fuelC.Resize(FUEL_SLOTS);
+            if (iceC == null) iceC = new ItemContainer("Ice", ICE_SLOTS);
+            else iceC.Resize(ICE_SLOTS);
+            if (wasteC == null) wasteC = new ItemContainer("Waste", WASTE_SLOTS);
+            else wasteC.Resize(WASTE_SLOTS);
+        }
 
         public override void OnPlaced()
         {
             base.OnPlaced();
-            if (fuelC == null) fuelC = new ItemContainer("LEU", 2);
-            if (iceC == null) iceC = new ItemContainer("Ice", 4);
-            if (wasteC == null) wasteC = new ItemContainer("Waste", 4);
+            EnsureContainers();
         }
 
-        private void Update()
+        private void FixedUpdate()
         {
-            if (fuelC == null) return;
+            _tickAccum += Time.fixedDeltaTime;
+            if (_tickAccum < TickInterval) return;
+            float dt = _tickAccum;
+            _tickAccum = 0f;
+
+            if (fuelC == null || iceC == null || wasteC == null) return;
             if (!Enabled) { IsRunning = false; return; }
             bool hasFuel = leuPelletItem != null && fuelC.CountOf(leuPelletItem) > 0;
             bool hasIce = iceItem != null && iceC.CountOf(iceItem) >= icePerPellet;
@@ -54,14 +81,15 @@ namespace VoxelEngine.GridSystem
             if (hasFuel && hasIce)
             {
                 IsRunning = true;
-                _burnTimer += Time.deltaTime;
-                FuelRemaining01 = 1f - Mathf.Clamp01(_burnTimer / pelletBurnTime);
-                if (_burnTimer >= pelletBurnTime)
+                _burnTimer += dt;
+                float burnTime = Mathf.Max(0.1f, pelletBurnTime);
+                FuelRemaining01 = 1f - Mathf.Clamp01(_burnTimer / burnTime);
+                if (_burnTimer >= burnTime)
                 {
                     fuelC.Remove(leuPelletItem, 1);
                     iceC.Remove(iceItem, icePerPellet);
                     if (wasteItem != null) wasteC.Insert(new ItemStack(wasteItem, 1));
-                    _burnTimer = 0;
+                    _burnTimer = 0f;
                 }
             }
             else

@@ -48,11 +48,19 @@ namespace VoxelEngine.GridSystem
 
         public override float PowerOutput => 0f;
 
+        private float _tickAccum;
+        private const float TickInterval = 0.2f;
+
         private void Awake() => EnsureContainers();
 
-        private void Update()
+        private void FixedUpdate()
         {
-            TickDeviceCharger(Time.deltaTime);
+            _tickAccum += Time.fixedDeltaTime;
+            if (_tickAccum < TickInterval) return;
+            float dt = _tickAccum;
+            _tickAccum = 0f;
+
+            TickDeviceCharger(dt);
         }
 
         public override void OnPlaced()

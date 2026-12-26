@@ -346,6 +346,9 @@ namespace VoxelEngine.Player
 
         public static readonly System.Collections.Generic.List<PlayerController> Active = new();
 
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetStaticRegistry() => Active.Clear();
+
         private void OnEnable()
         {
             if (!Active.Contains(this)) Active.Add(this);

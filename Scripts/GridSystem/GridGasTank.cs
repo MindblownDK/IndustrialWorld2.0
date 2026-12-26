@@ -36,12 +36,21 @@ namespace VoxelEngine.GridSystem
             blockName = $"{gasType} Tank";
         }
 
+        private float _tickAccum;
+        private const float TickInterval = 0.2f;
+
         private void Awake() => EnsureContainers();
 
-        private void Update()
+        private void FixedUpdate()
         {
-            stored = Mathf.Clamp(stored, 0f, capacity);
-            if (IsHydrogenMode) TickPortableDock(Time.deltaTime);
+            _tickAccum += Time.fixedDeltaTime;
+            if (_tickAccum < TickInterval) return;
+            float dt = _tickAccum;
+            _tickAccum = 0f;
+
+            float clamped = Mathf.Clamp(stored, 0f, capacity);
+            if (clamped != stored) stored = clamped;
+            if (IsHydrogenMode) TickPortableDock(dt);
         }
 
         public void EnsureContainers()

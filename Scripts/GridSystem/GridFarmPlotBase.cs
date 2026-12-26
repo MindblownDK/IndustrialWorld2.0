@@ -280,6 +280,9 @@ namespace VoxelEngine.GridSystem
 
         public static readonly System.Collections.Generic.List<GridFarmPlotBase> Active = new();
 
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetStaticRegistry() => Active.Clear();
+
         protected virtual void OnEnable()
         {
             if (!Active.Contains(this)) Active.Add(this);

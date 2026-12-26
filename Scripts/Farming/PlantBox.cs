@@ -363,6 +363,9 @@ namespace VoxelEngine.Farming
 
         public static readonly System.Collections.Generic.List<PlantBox> Active = new();
 
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetStaticRegistry() => Active.Clear();
+
         private void OnEnable()
         {
             if (!Active.Contains(this)) Active.Add(this);

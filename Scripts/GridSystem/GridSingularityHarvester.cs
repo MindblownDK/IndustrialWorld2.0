@@ -79,9 +79,13 @@ namespace VoxelEngine.GridSystem
 
         private float _accumulator;
         private float _pushTimer;
+        private float _scanAccum;
+        private const float ScanInterval = 0.2f;
         private Transform _disc;
         private bool _rareBlocked;
         private Renderer[] _coilRenderers;
+        private bool _visualsSearched;
+        private float _lastGlow = -1f;
         private static readonly Color CoilColor = new Color(0.20f, 0.65f, 0.90f);
 
         public override void OnPlaced()
@@ -100,13 +104,10 @@ namespace VoxelEngine.GridSystem
         {
             // ── Power-driven visual drive: the contained black hole only spins and the
             // coils only breathe while the grid actually feeds the block. ──
-            bool powered = Enabled && Grid != null && Grid.HasPower;
-            if (_disc == null) _disc = transform.Find("SingularityDisc");
-            if (_disc != null)
-                _disc.Rotate(0f, discSpinDegPerSecond * Time.deltaTime * (powered ? 1f : 0.05f), 0f, Space.Self);
-
-            if (_coilRenderers == null || _coilRenderers.Length == 0)
+            if (!_visualsSearched)
             {
+                _visualsSearched = true;
+                _disc = transform.Find("SingularityDisc");
                 var coils = new System.Collections.Generic.List<Renderer>();
                 foreach (Transform child in transform)
                     if (child.name == "CoilRing")
@@ -116,20 +117,35 @@ namespace VoxelEngine.GridSystem
                     }
                 _coilRenderers = coils.ToArray();
             }
-            float glow = powered ? 1.3f + 0.5f * Mathf.Sin(Time.unscaledTime * 3.6f) : 0.18f;
-            for (int i = 0; i < _coilRenderers.Length; i++)
-            {
-                if (_coilRenderers[i] == null || _coilRenderers[i].material == null) continue;
-                _coilRenderers[i].material.color = CoilColor * glow;
-            }
 
-            // Always try to offload the buffer, even when not actively harvesting.
-            _pushTimer += Time.deltaTime;
-            if (_pushTimer >= 0.5f) { _pushTimer = 0f; PushToCargo(); }
+            bool powered = Enabled && Grid != null && Grid.HasPower;
+            if (_disc != null)
+                _disc.Rotate(0f, discSpinDegPerSecond * Time.deltaTime * (powered ? 1f : 0.05f), 0f, Space.Self);
+
+            float glow = powered ? 1.3f + 0.5f * Mathf.Sin(Time.unscaledTime * 3.6f) : 0.18f;
+            if (Mathf.Abs(glow - _lastGlow) > 0.005f)
+            {
+                _lastGlow = glow;
+                Color c = CoilColor * glow;
+                for (int i = 0; i < _coilRenderers.Length; i++)
+                {
+                    if (_coilRenderers[i] == null || _coilRenderers[i].material == null) continue;
+                    _coilRenderers[i].material.color = c;
+                }
+            }
         }
 
         private void FixedUpdate()
         {
+            _scanAccum += Time.fixedDeltaTime;
+            if (_scanAccum < ScanInterval) return;
+            float dt = _scanAccum;
+            _scanAccum = 0f;
+
+            // Always try to offload the buffer, even when not actively harvesting.
+            _pushTimer += dt;
+            if (_pushTimer >= 0.5f) { _pushTimer = 0f; PushToCargo(); }
+
             IsHarvesting = false;
             Efficiency01 = 0f;
 
@@ -189,7 +205,7 @@ namespace VoxelEngine.GridSystem
             IsHarvesting = true;
             Status = $"Harvesting {nearest.DisplayName} ({HorizonDistanceKm:0} km to horizon)";
 
-            _accumulator += harvestRatePerSecond * Efficiency01 * multiplier * Time.fixedDeltaTime;
+            _accumulator += harvestRatePerSecond * Efficiency01 * multiplier * dt;
             if (_accumulator >= 1f)
             {
                 int units = Mathf.FloorToInt(_accumulator);

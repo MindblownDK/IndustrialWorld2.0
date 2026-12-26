@@ -1,6 +1,6 @@
 # IndustrialCrusaders — Active Systems Map
 
-**Branch:** `Dev` · **Audit version:** `18.45.0` · **Scope audited:** grid-system scene-scan elimination across `GridBuilder` (`GridEntity.Active`), `GridPilotHud` (`GridCockpit.ActivePilotSeat` / `GridCockpit.Active`), and `BaseDock` (`GridDockingPort.Registered`).
+**Branch:** `Dev` · **Audit version:** `18.45.1` · **Scope audited:** `BaseDock` → `GridDockingPort.RegisteredPorts`, `SubsystemRegistration` clears across all 14 static registries, `GridPortableReactor` buffer/burn-timer persistence (`GridGasTank` and `GridSteamEngine` confirmed persisted), and per-frame loop throttling/caching across `GridPortableReactor`, `GridGasTank`, `GridAutoTreeFarm`, `GridBattery`, `GridOreDetector`, `GridSteamEngine`, and `GridSingularityHarvester`.
 
 This file is the one-page answer to "what owns what". Keep it current: one row per system, the script that owns the state, and what it must not start doing. If a system is not in this table, it is either editor-only or it has been deleted — there is no third case.
 
@@ -41,7 +41,7 @@ This file is the one-page answer to "what owns what". Keep it current: one row p
 | **Audio preferences** | `Settings/GameSettings`, `FX/AudioManager`, `UI/SettingsUI` | persisted mute/volume and startup application to mixer/listener; Audio tab control state | wait for a settings interaction before applying saved audio |
 | **World save management** | `Menu/MainMenuController`, `Menu/WorldSession`, `Persistence/WorldStatePersistence` | saved-world listing, autosave slots, confirmed restore of a validated `.previous` snapshot with rollback copy | replace a current save without confirmation or validating its player record; delete a world directly from its row without confirmation |
 | **HUD layers** | `UI/InteractionHud`, `UI/WorldInspectionHud`, `BuildCostHud`, `VitalsHud`, `PingMarkerHud`, `TeamLocatorHud`, `CockpitAlertHud`, … | contextual prompts, cached crosshair inspection, waymark/route/cargo-pad status, and markers | allocate a ray-hit array on each probe; rebuild a string when nothing changed |
-| **Persistence** | `Persistence/WorldStatePersistence` (7,245 lines — the single save authority) | world, player, grid and machine saves (including `GridBiofarm` and `GridH2O2Generator` buffers) | be a second place that resolves item ids |
+| **Persistence** | `Persistence/WorldStatePersistence` (7,271 lines — the single save authority) | world, player, grid and machine saves (including `GridBiofarm`, `GridH2O2Generator`, and `GridPortableReactor` buffers) | be a second place that resolves item ids |
 | **Editor / authoring** | `Editor/Core/VoxelEngineSetupWindow` (17,585 lines), `Editor/**` | every prefab, item, recipe and research node | run at runtime; `#if UNITY_EDITOR` only |
 
 **Rules the map exists to enforce**

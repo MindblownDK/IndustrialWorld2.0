@@ -198,6 +198,12 @@ namespace VoxelEngine.GridSystem
 
         public static readonly System.Collections.Generic.List<GridAutoTreeFarm> Active = new();
 
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetStaticRegistry() => Active.Clear();
+
+        private float _tickAccum;
+        private const float TickInterval = 0.2f;
+
         private void OnEnable()
         {
             if (!Active.Contains(this)) Active.Add(this);
@@ -256,13 +262,17 @@ namespace VoxelEngine.GridSystem
             }
         }
 
-        private void Update()
+        private void FixedUpdate()
         {
+            _tickAccum += Time.fixedDeltaTime;
+            if (_tickAccum < TickInterval) return;
+            float dt = _tickAccum;
+            _tickAccum = 0f;
+
             if (Networking.NetworkSession.Mode == Networking.SessionMode.Client) return;
             if (!Enabled) return;
             if (Grid != null && !Grid.HasPower) return;
 
-            float dt = Time.deltaTime;
             RefillWaterFromGrid(dt);
 
             _scanTimer += dt;

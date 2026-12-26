@@ -57,11 +57,7 @@ namespace VoxelEngine.GridSystem
             bool powered = Enabled && Grid != null && Grid.HasPower;
             IsScanning = powered;
 
-            if (!powered)
-            {
-                if (_dish != null) _dish.transform.Rotate(0, 0, 0);
-                return;
-            }
+            if (!powered) return;
 
             // Rotate the dish.
             if (_dish != null)

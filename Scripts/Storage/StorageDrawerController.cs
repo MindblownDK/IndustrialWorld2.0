@@ -43,6 +43,9 @@ namespace VoxelEngine.Storage
 
         public static readonly List<StorageDrawerController> Active = new();
 
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetStaticRegistry() => Active.Clear();
+
         private void Awake() => EnsureRefs();
 
         private void OnEnable()

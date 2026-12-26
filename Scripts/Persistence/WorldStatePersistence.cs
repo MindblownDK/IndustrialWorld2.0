@@ -1936,6 +1936,13 @@ namespace VoxelEngine.Persistence
             if (gridH2O2 != null)
                 return SerializeContainer(gridH2O2.iceInput);
 
+            var gridReactor = go.GetComponentInChildren<VoxelEngine.GridSystem.GridPortableReactor>(true);
+            if (gridReactor != null)
+            {
+                gridReactor.EnsureContainers();
+                return SerializeMulti(gridReactor.fuelC, gridReactor.iceC, gridReactor.wasteC);
+            }
+
             var gridDrill = go.GetComponentInChildren<VoxelEngine.GridSystem.GridDrill>(true);
             if (gridDrill != null)
                 return SerializeContainer(gridDrill.buffer);
@@ -2840,6 +2847,12 @@ namespace VoxelEngine.Persistence
                 savedBlock.gridH2O2VoidOverflow = h2o2Block.voidOverflow;
             }
 
+            if (block is VoxelEngine.GridSystem.GridPortableReactor reactorBlock)
+            {
+                savedBlock.hasGridReactorState = true;
+                savedBlock.gridReactorBurnTimer = reactorBlock.BurnTimer;
+            }
+
             if (block is VoxelEngine.GridSystem.GridSteamEngine engineBlock)
             {
                 savedBlock.hasSteamEngineState = true;
@@ -3088,6 +3101,8 @@ namespace VoxelEngine.Persistence
                 restoredH2O2.o2Stored = Mathf.Clamp(saved.gridH2O2O2, 0f, Mathf.Max(0f, restoredH2O2.o2Capacity));
                 restoredH2O2.voidOverflow = saved.gridH2O2VoidOverflow;
             }
+            if (saved.hasGridReactorState && block is VoxelEngine.GridSystem.GridPortableReactor restoredReactor)
+                restoredReactor.RestoreBurnTimer(saved.gridReactorBurnTimer);
         }
 
         /// <summary>One grid block's live state as JSON - the same payload the save
@@ -5581,6 +5596,14 @@ namespace VoxelEngine.Persistence
                 return;
             }
 
+            var gridReactorRestore = go.GetComponentInChildren<VoxelEngine.GridSystem.GridPortableReactor>(true);
+            if (gridReactorRestore != null)
+            {
+                gridReactorRestore.EnsureContainers();
+                DeserializeMulti(sc, gridReactorRestore.fuelC, gridReactorRestore.iceC, gridReactorRestore.wasteC);
+                return;
+            }
+
             var gridDrillRestore = go.GetComponentInChildren<VoxelEngine.GridSystem.GridDrill>(true);
             if (gridDrillRestore != null)
             {
@@ -6287,6 +6310,9 @@ namespace VoxelEngine.Persistence
             public float gridH2O2H2;
             public float gridH2O2O2;
             public bool gridH2O2VoidOverflow;
+            // Additive 18.45.1: GridPortableReactor partial pellet burn timer.
+            public bool hasGridReactorState;
+            public float gridReactorBurnTimer;
             public bool hasGridDisplayState;
             public int gridDisplayKind;
             public int gridDisplaySource;

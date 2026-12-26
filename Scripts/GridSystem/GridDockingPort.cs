@@ -17,6 +17,9 @@ namespace VoxelEngine.GridSystem
     {
         private static readonly List<GridDockingPort> Registered = new();
         public static IReadOnlyList<GridDockingPort> RegisteredPorts => Registered;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetStaticRegistry() => Registered.Clear();
         public string DronePortServiceStatus { get; private set; } = "NOT DOCKED";
         private VoxelEngine.Navigation.GridRouteAutopilot _serviceAutopilot;
         private VoxelEngine.Transport.DronePort _serviceDronePort;

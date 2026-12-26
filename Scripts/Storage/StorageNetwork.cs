@@ -45,6 +45,13 @@ namespace VoxelEngine.Storage
         private static readonly List<Component> _registeredDevices = new();
         private static readonly List<Component> _registeredCables = new();
 
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetStaticRegistry()
+        {
+            _registeredDevices.Clear();
+            _registeredCables.Clear();
+        }
+
         public static void RegisterDevice(Component c)
         {
             if (c != null && !_registeredDevices.Contains(c)) _registeredDevices.Add(c);

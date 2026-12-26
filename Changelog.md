@@ -1,9 +1,33 @@
 # IndustrialCrusaders — Changelog
 
 **Branch:** `Dev`  
-**Current Version:** `18.45.0`
+**Current Version:** `18.45.1`
 
 All release notes are maintained here so `Roadmap.md` remains focused on planned work and execution status.
+
+### [18.45.1] BaseDock Fix, Domain-Reload Registry Clears, Reactor Persistence & Grid Tick Cleanup
+
+**Type:** PATCH - fixes `BaseDock.UndockShip` visibility against `GridDockingPort.RegisteredPorts`, clears all 14 static active registries on `SubsystemRegistration`, persists `GridPortableReactor` buffers and burn timer, and moves remaining per-frame grid block loops onto throttled `0.2 s` `FixedUpdate` accumulators / cached visual references. Additive save fields only (existing saves remain valid; fresh save not required).
+
+**GitHub title:** `[18.45.1] Fix BaseDock visibility, clear static registries on reload, persist GridPortableReactor, throttle grid loops`
+
+#### Fixed
+
+- **`BaseDock.UndockShip`** (`Scripts/GridSystem/BaseDock.cs`) — uses public `GridDockingPort.RegisteredPorts` instead of private `GridDockingPort.Registered`.
+- **Domain-reload safety** — added `[RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]` clears to `PlayerController.Active`, `StorageDrawerController.Active`, `WirelessTransmitter.Active`, `StorageNetwork` (`_registeredDevices` and `_registeredCables`), `CraftingStation.Active`, `FarmPlot.Active`, `CropPlanter.Active`, `PlantBox.Active`, `TreeFarmPlot.Active`, `GridFarmPlotBase.Active`, `GridAutoTreeFarm.Active`, `GridEntity.Active`, `GridCockpit.Active`, and `GridDockingPort.Registered`.
+- **`GridPortableReactor` persistence** (`Scripts/GridSystem/GridPortableReactor.cs`, `Scripts/Persistence/WorldStatePersistence.cs`) — persists `fuelC`, `iceC`, `wasteC`, and partial `_burnTimer` across save/load (additive `hasGridReactorState` fields). Audited `GridGasTank` and `GridSteamEngine`, which already persist their tanks, modes, water, fuel slot, and firing state.
+
+#### Changed
+
+- **`GridPortableReactor`, `GridGasTank`, `GridAutoTreeFarm`, and `GridBattery`** — replaced bare per-frame `Update()` loops with single `0.2 s` `FixedUpdate()` accumulators (keeps remote/moving ships active off `SimulationTickManager`'s 120 m player-radius cull).
+- **`GridOreDetector`** (`Scripts/GridSystem/GridOreDetector.cs`) — stopped calling `_dish.transform.Rotate(0, 0, 0)` every frame when unpowered.
+- **`GridSteamEngine`** (`Scripts/GridSystem/GridSteamEngine.cs`) — caches `GetComponentInParent<GridRailBogie>()` once and writes `_steam.emission.rateOverTime` only when the rate changes.
+- **`GridSingularityHarvester`** (`Scripts/GridSystem/GridSingularityHarvester.cs`) — caches `SingularityDisc` and `CoilRing` renderers once, gates coil `.material.color` writes on glow change, folds `PushToCargo()` into `FixedUpdate()`, and throttles cosmic remnant scanning onto a `0.2 s` accumulator using accumulated `dt` for harvest progress.
+
+#### Validation
+
+- `git diff --check`, C# lexical delimiter/balance checks on all 22 edited `.cs` files, checks confirming `RegisteredPorts` in `BaseDock`, `SubsystemRegistration` clears on all 14 registry owners, `GridPortableReactor` save/restore fields, zero `Update()` loops left in the 4 converted grid blocks, devlog cleanliness check, `Changelog.md` ASCII check, and `Roadmap.md` 5-round cap + speed-unit Open Scope check passed.
+- Unity compilation and runtime playtesting were not available; no build or in-game success is claimed.
 
 ### [18.45.0] Active Registries for Grid Entities, Cockpits and Base Undocking
 

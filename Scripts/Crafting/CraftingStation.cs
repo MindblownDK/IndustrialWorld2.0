@@ -17,6 +17,9 @@ namespace VoxelEngine.Crafting
 
         public static readonly System.Collections.Generic.List<CraftingStation> Active = new();
 
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetStaticRegistry() => Active.Clear();
+
         private void OnEnable()
         {
             if (!Active.Contains(this)) Active.Add(this);

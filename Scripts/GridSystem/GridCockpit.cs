@@ -155,7 +155,10 @@ namespace VoxelEngine.GridSystem
             VoxelEngine.UI.GameUIController.Instance?.RefreshCurrentPanel();
         }
 
-        public static readonly List<GridCockpit> Active = new();
+        public static readonly System.Collections.Generic.List<GridCockpit> Active = new();
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetStaticRegistry() => Active.Clear();
 
         private void OnEnable()
         {

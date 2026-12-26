@@ -425,6 +425,9 @@ namespace VoxelEngine.GridSystem
 
         public static readonly List<GridEntity> Active = new();
 
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetStaticRegistry() => Active.Clear();
+
         private void OnEnable()
         {
             if (!Active.Contains(this)) Active.Add(this);

@@ -21,7 +21,7 @@ namespace VoxelEngine.GridSystem
         /// <summary>Undock the ship currently docked here.</summary>
         public void UndockShip()
         {
-            var ports = GridDockingPort.Registered;
+            var ports = GridDockingPort.RegisteredPorts;
             for (int i = 0; i < ports.Count; i++)
             {
                 var port = ports[i];

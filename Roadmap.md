@@ -1,8 +1,8 @@
 # 🏭 IndustrialCrusaders — Factory-Forward Development Roadmap
 
 **Branch:** `Dev`  
-**Current Version:** `18.45.0`
-**Roadmap Version:** `18.45.0`
+**Current Version:** `18.45.1`
+**Roadmap Version:** `18.45.1`
 **Date:** 26-12-2026
 **Status:** Working dev version.
 **Release Notes:** [`Changelog.md`](Changelog.md)
@@ -30,10 +30,15 @@
 
 ## 0. Recently Done
 
+### 18.45.1 - Reload Safety, Reactor Persistence & Grid Loop Cleanup
+- BaseDock uses GridDockingPort.RegisteredPorts; all 14 static registries clear on SubsystemRegistration
+- WorldStatePersistence saves/restores GridPortableReactor fuel, ice, waste containers and burn timer
+- GridPortableReactor, GridGasTank, GridAutoTreeFarm, GridBattery, GridOreDetector, GridSteamEngine and GridSingularityHarvester throttled/cached
+
 ### 18.45.0 - Active GridEntity, Cockpit & Docking Registries
 - GridEntity.Active and GridCockpit.Active maintain active lists in OnEnable/OnDisable
 - GridBuilder aiming and GridPilotHud replace FindObjectsByType scans with active registries
-- BaseDock.UndockShip reuses GridDockingPort.Registered
+- BaseDock.UndockShip reuses GridDockingPort.RegisteredPorts
 
 ### 18.44.0 - Active Farm-Bed Registries
 - FarmPlot, CropPlanter, PlantBox, TreeFarmPlot, GridFarmPlotBase and GridAutoTreeFarm maintain Active lists
@@ -49,11 +54,6 @@
 - OilRefinery, DistillationPlant and Biofarm persist UserEnabled and skip offline catch-up when switched off
 - WorldStatePersistence saves/restores GridH2O2Generator water, H2, O2 buffers and voidOverflow toggle
 - Speed-unit display setting (m/s vs km/s) remains queued in Open Scope
-
-### 18.41.0 - Explicit StorageNetwork Registries & FlareStack Cache
-- StorageNetwork.Rebuild replaces 15 per-second FindObjectsByType scans with device and cable registries
-- All 14 storage-network device scripts and DataCable register in OnEnable/OnDisable
-- FlareStack.FluidTanks caches its single-element tank array
 
 ### Locked Decisions
 - **Networking stack:** Fish-Net (free, MIT, actively maintained, better performance headroom than Mirror, cleaner API than NGO for this scale).

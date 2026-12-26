@@ -31,6 +31,9 @@ namespace VoxelEngine.Storage
 
         public static readonly System.Collections.Generic.List<WirelessTransmitter> Active = new();
 
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetStaticRegistry() => Active.Clear();
+
         private void OnEnable()
         {
             if (!Active.Contains(this)) Active.Add(this);

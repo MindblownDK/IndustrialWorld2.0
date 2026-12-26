@@ -80,6 +80,9 @@ namespace VoxelEngine.GridSystem
         private ItemDefinition _coal, _wood;
 
         private Transform _flywheelSpin, _crankPin, _crosshead, _conRod;
+        private GridRailBogie _bogie;
+        private bool _bogieSearched;
+        private float _lastSteamRate = -1f;
         private static readonly List<IGridItemStore> _storeScratch = new();
 
         /// <summary>Seconds of firing one unit of fuel buys. Wood is half a coal: it
@@ -125,8 +128,12 @@ namespace VoxelEngine.GridSystem
         private void Update()
         {
             float dt = Time.deltaTime;
-            var bogie = GetComponentInParent<GridRailBogie>();
-            float work = bogie != null ? Mathf.Clamp01(bogie.Speed / 12f) : 0f;
+            if (!_bogieSearched)
+            {
+                _bogieSearched = true;
+                _bogie = GetComponentInParent<GridRailBogie>();
+            }
+            float work = _bogie != null ? Mathf.Clamp01(_bogie.Speed / 12f) : 0f;
 
             // ── Fire and pressure ──
             bool fed = firing && HasFuel() && waterStored > 0.5f;
@@ -170,8 +177,13 @@ namespace VoxelEngine.GridSystem
             // ── White smoke and the chuff under way ──
             if (_steam != null)
             {
-                var em = _steam.emission;
-                em.rateOverTime = pressure > 0.1f ? 10f + pressure * 26f + work * 40f : 0f;
+                float rate = pressure > 0.1f ? 10f + pressure * 26f + work * 40f : 0f;
+                if (Mathf.Abs(rate - _lastSteamRate) > 0.05f)
+                {
+                    _lastSteamRate = rate;
+                    var em = _steam.emission;
+                    em.rateOverTime = rate;
+                }
             }
             if (HasSteam && _rpm > 20f && Time.time >= _nextChuff)
             {
