@@ -84,6 +84,9 @@ namespace VoxelEngine.Storage
             _                               => "INSERT + EXTRACT"
         };
 
+        private void OnEnable() => StorageNetwork.RegisterDevice(this);
+        private void OnDisable() => StorageNetwork.UnregisterDevice(this);
+
         private void Update()
         {
             _timer += Time.deltaTime;

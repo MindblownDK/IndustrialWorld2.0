@@ -14,5 +14,8 @@ namespace VoxelEngine.Crafting
         public string displayName = "Crafting Bench";
         [Tooltip("When enabled, this station lists only recipes that require exactly its tier instead of every recipe up to it.")]
         public bool exclusiveRecipes = false;
+
+        private void OnEnable() => VoxelEngine.Storage.StorageNetwork.RegisterDevice(this);
+        private void OnDisable() => VoxelEngine.Storage.StorageNetwork.UnregisterDevice(this);
     }
 }

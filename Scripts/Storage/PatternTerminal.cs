@@ -16,6 +16,9 @@ namespace VoxelEngine.Storage
         // connectivity is network membership (Data Pipes / touching) now.
         [HideInInspector] public float searchRadius = 10f;
 
+        private void OnEnable() => StorageNetwork.RegisterDevice(this);
+        private void OnDisable() => StorageNetwork.UnregisterDevice(this);
+
         public ServerRack ConnectedRack
         {
             get

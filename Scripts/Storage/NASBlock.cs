@@ -38,6 +38,9 @@ namespace VoxelEngine.Storage
 
         private float _timer;
 
+        private void OnEnable() => StorageNetwork.RegisterDevice(this);
+        private void OnDisable() => StorageNetwork.UnregisterDevice(this);
+
         private void Awake()
         {
             EnsureContainers();

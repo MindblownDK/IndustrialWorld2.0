@@ -85,12 +85,14 @@ namespace VoxelEngine.Networks
         private void OnEnable()
         {
             _AllCables.Add(this);
+            VoxelEngine.Storage.StorageNetwork.RegisterCable(this);
             ScanAndLink();
             RebuildVisuals();
         }
 
         private void OnDisable()
         {
+            VoxelEngine.Storage.StorageNetwork.UnregisterCable(this);
             _AllCables.Remove(this);
             _connectionFaces.Clear();
             if (anchor != null) anchor.DisconnectAll();

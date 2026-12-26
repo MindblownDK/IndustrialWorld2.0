@@ -53,6 +53,9 @@ namespace VoxelEngine.Storage
         private AutoCrafter _crafter;
         private float _timer, _searchTimer;
 
+        private void OnEnable() => StorageNetwork.RegisterDevice(this);
+        private void OnDisable() => StorageNetwork.UnregisterDevice(this);
+
         private void Awake() => EnsureContainers();
 
         public void EnsureContainers()

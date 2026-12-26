@@ -34,9 +34,14 @@ namespace VoxelEngine.Storage
         private void OnEnable()
         {
             if (!Active.Contains(this)) Active.Add(this);
+            StorageNetwork.RegisterDevice(this);
         }
 
-        private void OnDisable() => Active.Remove(this);
+        private void OnDisable()
+        {
+            StorageNetwork.UnregisterDevice(this);
+            Active.Remove(this);
+        }
 
         private void Awake()
         {

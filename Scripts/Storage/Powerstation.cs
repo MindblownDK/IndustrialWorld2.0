@@ -43,6 +43,9 @@ namespace VoxelEngine.Storage
         private float _tickTimer;
 
         // ── Unity ──────────────────────────────────────────────────
+        private void OnEnable() => StorageNetwork.RegisterDevice(this);
+        private void OnDisable() => StorageNetwork.UnregisterDevice(this);
+
         private void Awake()
         {
             EnsureContainers();

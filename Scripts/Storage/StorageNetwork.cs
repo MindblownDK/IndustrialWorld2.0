@@ -39,6 +39,32 @@ namespace VoxelEngine.Storage
         private static readonly List<List<Component>> _members = new();
         private static readonly List<ServerRack> _controller = new();
 
+        // 18.41.0: explicit active registries replace 15 FindObjectsByType scans
+        // per second during Rebuild(). Devices are added before DataCables so a
+        // root carrying both registers as its device component.
+        private static readonly List<Component> _registeredDevices = new();
+        private static readonly List<Component> _registeredCables = new();
+
+        public static void RegisterDevice(Component c)
+        {
+            if (c != null && !_registeredDevices.Contains(c)) _registeredDevices.Add(c);
+        }
+
+        public static void UnregisterDevice(Component c)
+        {
+            if (c != null) _registeredDevices.Remove(c);
+        }
+
+        public static void RegisterCable(Component c)
+        {
+            if (c != null && !_registeredCables.Contains(c)) _registeredCables.Add(c);
+        }
+
+        public static void UnregisterCable(Component c)
+        {
+            if (c != null) _registeredCables.Remove(c);
+        }
+
         // scratch
         private static readonly List<Component> _nodes = new();
         private static readonly Dictionary<GameObject, Component> _nodeByRoot = new();
@@ -106,11 +132,15 @@ namespace VoxelEngine.Storage
             return _nodeByRoot.TryGetValue(device.transform.root.gameObject, out var n) ? n : null;
         }
 
-        private static void Collect<T>(List<Component> into) where T : Behaviour
+        private static void CollectRegistered(List<Component> source, List<Component> into)
         {
-            var found = Object.FindObjectsByType<T>();
-            foreach (var f in found)
-                if (f != null && f.isActiveAndEnabled) into.Add(f);
+            for (int i = source.Count - 1; i >= 0; i--)
+            {
+                var c = source[i];
+                if (c == null) { source.RemoveAt(i); continue; }
+                if (c is Behaviour b && !b.isActiveAndEnabled) continue;
+                into.Add(c);
+            }
         }
 
         private static void Rebuild()
@@ -119,26 +149,10 @@ namespace VoxelEngine.Storage
             _componentOf.Clear(); _members.Clear(); _controller.Clear();
             _unionParent.Clear();
 
-            // 1) Collect nodes: one per block root. Device components first so a
+            // 1) Collect registered active nodes: device components first so a
             //    root carrying both (e.g. rack + pipe child) registers as device.
-            Collect<ServerRack>(_nodes);
-            Collect<NASBlock>(_nodes);
-            Collect<Powerstation>(_nodes);
-            Collect<StorageTerminal>(_nodes);
-            Collect<CraftingTerminal>(_nodes);
-            Collect<PatternTerminal>(_nodes);
-            Collect<StorageImporter>(_nodes);
-            Collect<StorageExporter>(_nodes);
-            Collect<DiskManipulator>(_nodes);
-            Collect<StorageDrawerController>(_nodes);
-            Collect<ExternalStorageBlock>(_nodes);
-            Collect<WirelessTransmitter>(_nodes);
-            Collect<SecurityBlock>(_nodes);
-            // 14.43.0: crafting stations are network members so the auto-
-            // crafter's station gate ("needs an Assembler on the network")
-            // follows the same touch/Data-Pipe rules as every other device.
-            Collect<Crafting.CraftingStation>(_nodes);
-            Collect<Networks.DataCable>(_nodes);
+            CollectRegistered(_registeredDevices, _nodes);
+            CollectRegistered(_registeredCables, _nodes);
 
             // Deduplicate by root GameObject (deterministic keep-first).
             for (int i = 0; i < _nodes.Count; i++)

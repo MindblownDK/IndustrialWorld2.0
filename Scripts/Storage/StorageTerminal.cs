@@ -26,6 +26,9 @@ namespace VoxelEngine.Storage
         /// proxy - set by the UI, bypasses network resolution.</summary>
         public ServerRack OverrideRack { get; set; }
 
+        private void OnEnable() => StorageNetwork.RegisterDevice(this);
+        private void OnDisable() => StorageNetwork.UnregisterDevice(this);
+
         /// <summary>The connected Server Controller (network-resolved).</summary>
         public ServerRack ConnectedRack
         {

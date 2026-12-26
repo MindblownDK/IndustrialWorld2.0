@@ -82,6 +82,9 @@ namespace VoxelEngine.Storage
         public StorageAccessMode Mode =>
             (StorageAccessMode)Mathf.Clamp(accessMode, 0, 2);
 
+        private void OnEnable() => StorageNetwork.RegisterDevice(this);
+        private void OnDisable() => StorageNetwork.UnregisterDevice(this);
+
         private void Awake()
         {
             // Legacy prefabs carried a PowerConsumer (own grid draw, 14.39.0).

@@ -27,6 +27,9 @@ namespace VoxelEngine.Storage
         private int _transferred;
         private int _shownPercent = -1;
 
+        private void OnEnable() => StorageNetwork.RegisterDevice(this);
+        private void OnDisable() => StorageNetwork.UnregisterDevice(this);
+
         private void Awake()
         {
             if (sourceSlot == null) sourceSlot = new ItemContainer("Source Disk", 1);

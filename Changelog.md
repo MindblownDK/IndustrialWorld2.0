@@ -1,9 +1,37 @@
 # IndustrialCrusaders — Changelog
 
 **Branch:** `Dev`  
-**Current Version:** `18.40.0`
+**Current Version:** `18.41.0`
 
 All release notes are maintained here so `Roadmap.md` remains focused on planned work and execution status.
+
+### [18.41.0] Replace StorageNetwork Scene Scans with Explicit Registries
+
+**Type:** MINOR - removes the 15 per-second `Object.FindObjectsByType<T>()` whole-scene walks and array allocations in `StorageNetwork.Rebuild()` by having all 14 device components and `DataCable` register directly in `OnEnable()`/`OnDisable()`, caches `FlareStack.FluidTanks`, and records the requested speed-unit (`m/s` / `km/s`) display toggle on `Roadmap.md` (unimplemented). Save-compatible: no save-schema change (fresh save not required).
+
+**GitHub title:** `[18.41.0] Replace 15 StorageNetwork FindObjectsByType scans with active registries`
+
+#### Added
+
+- **`StorageNetwork.RegisterDevice/UnregisterDevice` and `RegisterCable/UnregisterCable`** (`Scripts/Storage/StorageNetwork.cs`) — explicit active lists keeping devices ordered ahead of `DataCable` (so a root carrying both still resolves to its device component), pruning null entries lazily on rebuild and filtering `isActiveAndEnabled`.
+
+#### Changed
+
+- **All 14 storage network device classes + `DataCable`** (`ServerRack`, `NASBlock`, `Powerstation`, `StorageTerminal`, `CraftingTerminal`, `PatternTerminal`, `StorageImporter`, `StorageExporter`, `DiskManipulator`, `StorageDrawerController`, `ExternalStorageBlock`, `WirelessTransmitter`, `SecurityBlock`, `CraftingStation`, `DataCable`) — register/unregister in `OnEnable()`/`OnDisable()`.
+- **`StorageNetwork.Rebuild()`** — reads registered active lists via `CollectRegistered` instead of calling `Object.FindObjectsByType<T>()` 15 times every second.
+- **`FlareStack.FluidTanks`** (`Scripts/Industrial/FlareStack.cs`) — caches its single-element `MachineFluidTank[]` and refreshes only if `fluidIn` changes, eliminating an allocation on every property read.
+- **Docs (`Roadmap.md`, `SYSTEMS.md`)** — added the unimplemented speed-unit (`m/s` vs `km/s`) display setting under `Roadmap.md` Open Scope, updated `SYSTEMS.md` section 3 row 2 and ownership rows.
+
+#### Validation
+
+- `git diff --check`, C# lexical delimiter/balance checks on all 17 edited `.cs` files, hygiene checks confirming zero `FindObjectsByType` calls left in `StorageNetwork.cs` and cached `FluidTanks` in `FlareStack.cs`, `Changelog.md` ASCII check, and `Roadmap.md` 5-round cap check passed.
+- `AutoCrafter.ResolveRecipe` (`RecipeRegistry` one-time fallback, 2 s cooldown) remains intentionally untouched.
+- Unity compilation and runtime/playtest validation were not available; no build or in-game success is claimed.
+
+#### Manual Unity steps
+
+- None. No save-schema, prefab, scene, setup-wizard, or `.meta` changes are required. Existing saves remain valid.
+- Optional runtime check: verify Data Pipe networks, Server Controller linking, crafting station discovery, and `FlareStack` fluid readouts behave normally after placing/removing blocks.
 
 ### [18.40.0] Remove Scene Searches from Lighting and Storage Hot Paths
 

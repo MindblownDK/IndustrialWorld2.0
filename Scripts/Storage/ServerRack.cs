@@ -100,6 +100,9 @@ namespace VoxelEngine.Storage
         private readonly List<StorageTarget> _targets = new();
 
         // ── Unity ──────────────────────────────────────────────────
+        private void OnEnable() => StorageNetwork.RegisterDevice(this);
+        private void OnDisable() => StorageNetwork.UnregisterDevice(this);
+
         private void Awake()
         {
             EnsureContainers();

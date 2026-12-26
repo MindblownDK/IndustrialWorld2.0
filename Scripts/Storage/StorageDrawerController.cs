@@ -48,12 +48,14 @@ namespace VoxelEngine.Storage
         private void OnEnable()
         {
             if (!Active.Contains(this)) Active.Add(this);
+            StorageNetwork.RegisterDevice(this);
             EnsureRefs();
             RefreshLinks();
         }
 
         private void OnDisable()
         {
+            StorageNetwork.UnregisterDevice(this);
             Active.Remove(this);
             if (ConnectedRack != null) ConnectedRack.UnregisterExternalStorage(this);
             ConnectedRack = null;

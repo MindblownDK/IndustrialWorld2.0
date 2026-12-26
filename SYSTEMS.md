@@ -1,6 +1,6 @@
 # IndustrialCrusaders — Active Systems Map
 
-**Branch:** `Dev` · **Audit version:** `18.40.0` · **Scope audited:** `SYSTEMS.md` section 3 row 2 scene-scan lag across motion-sensor lighting (`GridLightBlock`, `LEDStrip`) and storage (`StorageDrawerController`, `ExternalStorageBlock`, `WirelessTransmitter`, `StorageExporter`, `StorageUI`) backed by `PlayerController.Active`, storage active registries, and `WorldStatePersistence.AllItems`/`FindItemById`.
+**Branch:** `Dev` · **Audit version:** `18.41.0` · **Scope audited:** `StorageNetwork.Rebuild()` (replaced 15 per-second `FindObjectsByType` scans with explicit device/cable registration across 14 device scripts + `DataCable`) and `FlareStack.FluidTanks` cached view array.
 
 This file is the one-page answer to "what owns what". Keep it current: one row per system, the script that owns the state, and what it must not start doing. If a system is not in this table, it is either editor-only or it has been deleted — there is no third case.
 
@@ -152,7 +152,7 @@ Ranked by (cost per frame) × (how often it is replicated).
 | # | Cause | Where | State |
 | :--- | :--- | :--- | :--- |
 | 1 | One 1,925-line `Update` per player, with ~150 `GetComponentInParent` walks and 40 string builds a frame | `Player/PlayerInteractionTool.cs:168` | **fixed 18.17.5-dev** — target components cached per collider; prompts dirty-checked |
-| 2 | Per-frame scene searches: `FindObjectsByType` / `Resources.FindObjectsOfTypeAll` on timers that are far shorter than the data changes | `Storage/*`, `Farming/*`, `Simulation/GridLightBlock`, `Simulation/LEDStrip` | **mostly fixed 18.17.2 / 18.40.0** — motion sensors use `PlayerController.Active`, storage lookups/searches use `StorageDrawerController.Active`, `WirelessTransmitter.Active`, and `WorldStatePersistence` (`FindItemById`/`AllItems`); only `StorageNetwork.Rebuild` (1 s) and `AutoCrafter` (`RecipeRegistry`) remain |
+| 2 | Per-frame scene searches: `FindObjectsByType` / `Resources.FindObjectsOfTypeAll` on timers that are far shorter than the data changes | `Storage/*`, `Farming/*`, `Simulation/GridLightBlock`, `Simulation/LEDStrip` | **fixed 18.17.2 / 18.40.0 / 18.41.0** — motion sensors use `PlayerController.Active`, `StorageNetwork` uses explicit device/cable registries (zero `FindObjectsByType`), storage lookups/searches use active registries and `WorldStatePersistence` (`FindItemById`/`AllItems`); only `AutoCrafter`'s one-time 2 s-cooled `RecipeRegistry` fallback remains |
 | 3 | Every farm bed scanning the whole scene for `Sprinkler` on its own 2 s timer | `FarmPlot:463`, `CropPlanter:386`, `PlantBox:689`, `TreeFarmPlot:269` | **fixed 18.17.6-dev** — beds iterate `Sprinkler.Active` |
 | 4 | Per-frame heap allocation in `Update` (`new List` + `ToArray`, interpolated status strings) | `GridContainmentVault:97`, `DiskManipulator`, `WeatherParticles` | **fixed** |
 | 5 | Native renderer/light state rewritten every frame on every placed block | `GridLightBlock.ApplyLightSettings`, `GridContainmentVault` (`renderer.material`) | **fixed** |

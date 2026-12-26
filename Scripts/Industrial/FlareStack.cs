@@ -32,7 +32,16 @@ namespace VoxelEngine.Industrial
 
         [Header("Fluid Intake")]
         public MachineFluidTank fluidIn = new MachineFluidTank("Flare Feed", 2000f, LiquidType.HeavyFuelOil, autoType: true);
-        public IReadOnlyList<MachineFluidTank> FluidTanks => new[] { fluidIn };
+        private MachineFluidTank[] _fluidTanks;
+        public IReadOnlyList<MachineFluidTank> FluidTanks
+        {
+            get
+            {
+                if (_fluidTanks == null || _fluidTanks[0] != fluidIn)
+                    _fluidTanks = new[] { fluidIn };
+                return _fluidTanks;
+            }
+        }
 
         [Header("World Analog Gauges")]
         public Transform inputGaugeNeedle;

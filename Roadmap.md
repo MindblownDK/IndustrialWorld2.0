@@ -1,8 +1,8 @@
 # 🏭 IndustrialCrusaders — Factory-Forward Development Roadmap
 
 **Branch:** `Dev`  
-**Current Version:** `18.40.0`
-**Roadmap Version:** `18.40.0`
+**Current Version:** `18.41.0`
+**Roadmap Version:** `18.41.0`
 **Date:** 26-12-2026
 **Status:** Working dev version.
 **Release Notes:** [`Changelog.md`](Changelog.md)
@@ -30,6 +30,11 @@
 
 ## 0. Recently Done
 
+### 18.41.0 - Explicit StorageNetwork Registries & FlareStack Cache
+- StorageNetwork.Rebuild replaces 15 per-second FindObjectsByType scans with device and cable registries
+- All 14 storage-network device scripts and DataCable register in OnEnable/OnDisable
+- FlareStack.FluidTanks caches its single-element tank array
+
 ### 18.40.0 - Zero Scene Scans in Lighting & Storage Hot Paths
 - GridLightBlock and LEDStrip motion sensors iterate PlayerController.Active instead of FindObjectsByType
 - StorageDrawerController, ExternalStorageBlock and WirelessTransmitter use active registries
@@ -50,11 +55,6 @@
 - CatalyticCracker keeps only dial needle easing and gated glow writes in Update
 - ElectricFurnace maps IMachine.UserEnabled to its existing userEnabled toggle
 
-### 18.37.3 - Grid Machine Buffer Persistence
-- GridElectricFurnace input/output containers persist across save/load
-- GridH2O2Generator ice input buffer persists across save/load
-- GridDrill internal ore buffer persists across save/load
-
 ### Locked Decisions
 - **Networking stack:** Fish-Net (free, MIT, actively maintained, better performance headroom than Mirror, cleaner API than NGO for this scale).
 - **Topology:** client-server ONLY. First target is a **listen server** (one player hosts, 2-8 players total). **Dedicated headless servers** come after the listen-server milestone works. **True P2P is permanently out of scope.**
@@ -67,6 +67,7 @@
 > **Repair note (12-11-2026):** this list was truncated in the repository history after milestone 3 - milestones 4-11 and the heading below were merged into that sentence, and have NOT been re-invented here. Their shipped evidence is still recorded per round in `Changelog.md`; section 9.6 keeps pointing at the live multiplayer plan.
 
 ### Open Scope (named with the version that deferred it)
+- **Speed-unit display setting (18.41.0):** add a setting to toggle movement speed display between `m/s` and `km/s` (unimplemented; not started yet).
 - **Team locator runtime acceptance (18.17.0-dev):** confirm in Unity that in a two-player team each player sees the other's marker with their name and live distance, that the marker turns into a screen-edge arrow when the teammate leaves the frame, that it dims when they stand behind terrain or a base wall, that it disappears inside four metres and returns past it, that the health bar appears only once health drops below full and reads DOWN at zero, that a player in no team sees no markers at all, that a third player outside the team never sees one, and that Settings - Interface - World HUD - Team Locator switches the whole layer off and on without a reload.
 - **Team ping runtime acceptance (18.16.0-dev):** CONFIRMED by Thomas on 12-11-2026 ("it works perfectly") - verified in Unity: the ping key (middle mouse by default, rebindable as **Ping Location** in Settings - Keybinds) plants a marker on the point under the crosshair and 60 m out when the crosshair meets nothing, that the pinger's own marker reads cyan with a "You" tag while a teammate's reads amber with their name and live distance, that turning away from a ping turns it into a screen-edge arrow pointing at it, that a second press inside 1.5 s is ignored, that a marker fades out after 8 s, that a player in no team pings alone, that in a two-player session a non-teammate never sees the ping, that a ping claiming a position beyond 300 m of the sender's own avatar is refused in the host log, and that single-player pings apply instantly with no network traffic.
 - **Machine module runtime acceptance (18.15.0-dev):** CONFIRMED by Thomas on 12-11-2026 ("it works") - verified in Unity: setup step 127 reports the three modules and repairs the role field, that a Speed / Efficiency / Yield module fits the Crusher, Assembler, Electric Furnace, Foundry, Ore Washer, Refinery, Chemical Plant, Distillation Plant and Catalytic Cracker, that a Yield module is refused by the Automatic Tree Farm, Biomass Press and Drone Port with a named toast rather than a silent no-op, that a Quarry upgrade is refused by a machine slot and vice versa, that a fitted module survives a save and reload on the Chemical Plant, Distillation Plant and Catalytic Cracker (whose containers are appended last), that an older save of those three machines still restores its inputs and outputs, and that x-speed / x-power / bonus-yield readouts match the panel.
