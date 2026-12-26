@@ -1,13 +1,14 @@
 // Assets/Scripts/VoxelEngine/GridSystem/UI/EngineWorksStudioView.cs
 //
-// Isolated AAA 3D RenderTexture preview studio for Engine Works (18.48.3).
-// - Camera-basis RMB/MMB pan matching cursor movement identically across both
-//   live InputSystem Mouse.current (Y-up) and PointerMoveEvent fallback (Y-down).
-// - Smooth vertical target tracking + soft alpha-blended radial contact shadow quad
-//   that fades and softens cleanly as the engine lifts during Exploded view.
-// - 64-segment bevelled dark-slate dyno plinth with status ring (emerald/amber/coral).
-// - Dynamic RenderTexture sizing (<= 1920x1200, 24-bit depth, MSAA 4x).
-// - Zero Update() loops; zero per-frame allocations; complete teardown on close.
+// Isolated AAA 3D RenderTexture preview studio for Engine Works (18.48.4).
+// - Cached procedural HDR-style softbox reflection Cubemap (dark charcoal walls
+//   + warm/cool overhead rectangular softbox strips + rim strip), bound strictly
+//   around _cam.Render() and immediately restored so main-world lighting is untouched.
+// - Multi-tier brushed dark-slate/gunmetal dyno turntable with radial PBR maps,
+//   stepped concentric rings, 16 merged perimeter hex flange bolts, and status ring.
+// - Camera-basis RMB/MMB pan with Y-down fallback parity, baked MinY deck-clearance
+//   lift tracking, soft alpha-blended radial contact shadow, dynamic RT sizing,
+//   zero Update() loops, zero per-frame allocations, and complete teardown.
 
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -38,9 +39,10 @@ namespace VoxelEngine.GridSystem.UI
         private static Camera _cam;
         private static RenderTexture _rt;
         private static int _rtW, _rtH;
-        private static Material _deckMat, _collarMat, _rimMat, _shadowMat, _backdropMat;
-        private static Texture2D _shadowTex;
-        private static Mesh _plinthMesh, _collarMesh, _ringMesh;
+        private static Material _deckMat, _collarMat, _rimMat, _boltMat, _shadowMat, _backdropMat;
+        private static Texture2D _shadowTex, _deckAlb, _deckNrm, _deckMg;
+        private static Cubemap _studioCubemap;
+        private static Mesh _plinthMesh, _collarMesh, _ringMesh, _boltRingMesh;
         private static Transform _shadowQuad;
         private static Transform _modelPivot;
         private static EngineWorksRig _rig;
@@ -114,7 +116,6 @@ namespace VoxelEngine.GridSystem.UI
             drag.RegisterCallback<PointerMoveEvent>(evt =>
             {
                 if (_dragMode == 0) return;
-                // Fallback direct delta when Mouse.current is unavailable — invert Y (UI Toolkit is Y-down, Mouse is Y-up)
                 if (UnityEngine.InputSystem.Mouse.current == null)
                 {
                     Vector2 cur = evt.position;
@@ -233,7 +234,7 @@ namespace VoxelEngine.GridSystem.UI
             });
 
             ApplyCamera();
-            if (_cam != null) _cam.Render();
+            RenderIsolated();
             return frame;
         }
 
@@ -250,7 +251,6 @@ namespace VoxelEngine.GridSystem.UI
             return m != null ? m.position.ReadValue() : fallback;
         }
 
-        /// <summary>d is always in Y-up screen pixels (+X right, +Y up).</summary>
         private static void ApplyDragDelta(Vector2 d)
         {
             if (_dragMode == 1)
@@ -260,7 +260,6 @@ namespace VoxelEngine.GridSystem.UI
             }
             else if (_dragMode == 2)
             {
-                // Natural "grab the engine and move it" pan along camera right/up basis
                 Quaternion camRot = Quaternion.Euler(_pitch, _yaw, 0f);
                 Vector3 camRight = camRot * Vector3.right;
                 Vector3 camUp    = camRot * Vector3.up;
@@ -365,15 +364,21 @@ namespace VoxelEngine.GridSystem.UI
             _shadowQuad = null;
 
             ReleaseRt();
-            if (_plinthMesh != null)  { Object.Destroy(_plinthMesh); _plinthMesh = null; }
-            if (_collarMesh != null)  { Object.Destroy(_collarMesh); _collarMesh = null; }
-            if (_ringMesh != null)    { Object.Destroy(_ringMesh); _ringMesh = null; }
-            if (_shadowTex != null)   { Object.Destroy(_shadowTex); _shadowTex = null; }
-            if (_deckMat != null)     { Object.Destroy(_deckMat); _deckMat = null; }
-            if (_collarMat != null)   { Object.Destroy(_collarMat); _collarMat = null; }
-            if (_rimMat != null)      { Object.Destroy(_rimMat); _rimMat = null; }
-            if (_shadowMat != null)   { Object.Destroy(_shadowMat); _shadowMat = null; }
-            if (_backdropMat != null) { Object.Destroy(_backdropMat); _backdropMat = null; }
+            if (_plinthMesh != null)    { Object.Destroy(_plinthMesh); _plinthMesh = null; }
+            if (_collarMesh != null)    { Object.Destroy(_collarMesh); _collarMesh = null; }
+            if (_ringMesh != null)      { Object.Destroy(_ringMesh); _ringMesh = null; }
+            if (_boltRingMesh != null)  { Object.Destroy(_boltRingMesh); _boltRingMesh = null; }
+            if (_shadowTex != null)     { Object.Destroy(_shadowTex); _shadowTex = null; }
+            if (_deckAlb != null)       { Object.Destroy(_deckAlb); _deckAlb = null; }
+            if (_deckNrm != null)       { Object.Destroy(_deckNrm); _deckNrm = null; }
+            if (_deckMg != null)        { Object.Destroy(_deckMg); _deckMg = null; }
+            if (_studioCubemap != null) { Object.Destroy(_studioCubemap); _studioCubemap = null; }
+            if (_deckMat != null)       { Object.Destroy(_deckMat); _deckMat = null; }
+            if (_collarMat != null)     { Object.Destroy(_collarMat); _collarMat = null; }
+            if (_rimMat != null)        { Object.Destroy(_rimMat); _rimMat = null; }
+            if (_boltMat != null)       { Object.Destroy(_boltMat); _boltMat = null; }
+            if (_shadowMat != null)     { Object.Destroy(_shadowMat); _shadowMat = null; }
+            if (_backdropMat != null)   { Object.Destroy(_backdropMat); _backdropMat = null; }
         }
 
         private static void ReleaseRt()
@@ -414,6 +419,72 @@ namespace VoxelEngine.GridSystem.UI
             if (_activeImage != null) _activeImage.image = _rt;
         }
 
+        /// <summary>
+        /// Generates a tiny cached procedural studio softbox reflection Cubemap
+        /// (charcoal studio walls + warm/cool overhead rectangular softbox strips + rim strip).
+        /// Applied strictly inside try/finally around _cam.Render() so world lighting is untouched.
+        /// </summary>
+        private static Cubemap MakeStudioSoftboxCubemap(int size = 64)
+        {
+            var cube = new Cubemap(size, TextureFormat.RGBAHalf, true)
+            {
+                name = "EngineWorksStudioSoftboxCube",
+                hideFlags = HideFlags.HideAndDontSave,
+            };
+
+            var faces = new[]
+            {
+                CubemapFace.PositiveX, CubemapFace.NegativeX,
+                CubemapFace.PositiveY, CubemapFace.NegativeY,
+                CubemapFace.PositiveZ, CubemapFace.NegativeZ,
+            };
+
+            var cols = new Color[size * size];
+            for (int f = 0; f < 6; f++)
+            {
+                var face = faces[f];
+                for (int y = 0; y < size; y++)
+                {
+                    float v = (y + 0.5f) / size * 2f - 1f;
+                    for (int x = 0; x < size; x++)
+                    {
+                        float u = (x + 0.5f) / size * 2f - 1f;
+                        Vector3 d = face switch
+                        {
+                            CubemapFace.PositiveX => new Vector3( 1f, -v, -u),
+                            CubemapFace.NegativeX => new Vector3(-1f, -v,  u),
+                            CubemapFace.PositiveY => new Vector3( u,  1f,  v),
+                            CubemapFace.NegativeY => new Vector3( u, -1f, -v),
+                            CubemapFace.PositiveZ => new Vector3( u, -v,  1f),
+                            _                     => new Vector3(-u, -v, -1f),
+                        };
+                        d.Normalize();
+
+                        // Smooth charcoal studio dome gradient
+                        Color c = Color.Lerp(new Color(0.055f, 0.068f, 0.088f), new Color(0.14f, 0.17f, 0.22f), Mathf.Clamp01(d.y * 0.5f + 0.5f));
+
+                        // Warm-white overhead key softbox strip (+X/+Y)
+                        if (d.y > 0.58f && d.x > -0.25f && d.x < 0.75f && Mathf.Abs(d.z) < 0.55f)
+                            c += new Color(2.6f, 2.38f, 2.05f);
+                        // Cool blue-slate side fill softbox strip (-X)
+                        if (d.x < -0.58f && d.y > 0.05f && d.y < 0.65f && Mathf.Abs(d.z) < 0.68f)
+                            c += new Color(1.05f, 1.38f, 1.85f);
+                        // Crisp rim backlight strip (+Z)
+                        if (d.z > 0.64f && d.y > 0.15f && d.y < 0.78f && Mathf.Abs(d.x) < 0.62f)
+                            c += new Color(1.65f, 1.95f, 2.40f);
+                        // Subtle horizon bounce strip for underside ribs
+                        if (Mathf.Abs(d.y) < 0.09f)
+                            c += new Color(0.24f, 0.28f, 0.34f);
+
+                        cols[y * size + x] = c;
+                    }
+                }
+                cube.SetPixels(cols, face);
+            }
+            cube.Apply(true, true);
+            return cube;
+        }
+
         private static Texture2D MakeSoftShadowTexture(int size = 128)
         {
             var tex = new Texture2D(size, size, TextureFormat.RGBA32, false)
@@ -432,13 +503,56 @@ namespace VoxelEngine.GridSystem.UI
                     float dy = (y - half) / half;
                     float r = Mathf.Sqrt(dx * dx + dy * dy);
                     float t = Mathf.Clamp01(1f - r);
-                    float alpha = t * t * (3f - 2f * t) * t; // smooth radial falloff to zero at rim
+                    float alpha = t * t * (3f - 2f * t) * t;
                     px[y * size + x] = new Color32(0, 0, 0, (byte)Mathf.Clamp(Mathf.RoundToInt(alpha * 255f), 0, 255));
                 }
             }
             tex.SetPixels32(px);
             tex.Apply(false, true);
             return tex;
+        }
+
+        private static Mesh MakePerimeterBoltsMesh(float ringRadius, float yPos, int count, float boltR, float boltH)
+        {
+            var v = new System.Collections.Generic.List<Vector3>();
+            var uv = new System.Collections.Generic.List<Vector2>();
+            var t = new System.Collections.Generic.List<int>();
+
+            const int sides = 6;
+            for (int i = 0; i < count; i++)
+            {
+                float a = (i / (float)count) * Mathf.PI * 2f;
+                Vector3 c = new(Mathf.Cos(a) * ringRadius, yPos, Mathf.Sin(a) * ringRadius);
+                int bIdx = v.Count;
+                for (int s = 0; s < sides; s++)
+                {
+                    float sa = (s / (float)sides) * Mathf.PI * 2f;
+                    float cx = Mathf.Cos(sa) * boltR, cz = Mathf.Sin(sa) * boltR;
+                    v.Add(c + new Vector3(cx, 0f, cz)); uv.Add(new Vector2(s / (float)sides, 0f));
+                    v.Add(c + new Vector3(cx * 0.9f, boltH, cz * 0.9f)); uv.Add(new Vector2(s / (float)sides, 1f));
+                }
+                for (int s = 0; s < sides; s++)
+                {
+                    int n = (s + 1) % sides;
+                    int p = bIdx + s * 2, q = bIdx + n * 2;
+                    t.Add(p); t.Add(p + 1); t.Add(q + 1);
+                    t.Add(p); t.Add(q + 1); t.Add(q);
+                }
+                int topC = v.Count;
+                v.Add(c + new Vector3(0f, boltH, 0f)); uv.Add(new Vector2(0.5f, 0.5f));
+                for (int s = 0; s < sides; s++)
+                {
+                    int n = (s + 1) % sides;
+                    t.Add(topC); t.Add(bIdx + n * 2 + 1); t.Add(bIdx + s * 2 + 1);
+                }
+            }
+
+            var mesh = new Mesh { hideFlags = HideFlags.HideAndDontSave };
+            mesh.SetVertices(v);
+            mesh.SetUVs(0, uv);
+            mesh.SetTriangles(t, 0);
+            mesh.RecalculateNormals();
+            return mesh;
         }
 
         private static void EnsureStudio(int initW, int initH)
@@ -458,43 +572,63 @@ namespace VoxelEngine.GridSystem.UI
             _modelPivot.gameObject.layer = PreviewLayer;
             _modelPivot.SetParent(_studioRoot.transform, false);
 
-            var sh = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
-            _deckMat = MakeStudioMat(sh, new Color(0.085f, 0.100f, 0.125f), 0.32f, 0.28f, null);
-            _collarMat = MakeStudioMat(sh, new Color(0.145f, 0.170f, 0.205f), 0.72f, 0.50f, null);
-            _rimMat = MakeStudioMat(sh, new Color(0.18f, 0.74f, 0.56f), 0.15f, 0.5f, new Color(0.06f, 0.34f, 0.24f));
-            _backdropMat = MakeStudioMat(sh, new Color(0.050f, 0.062f, 0.085f), 0.05f, 0.12f, null);
+            _studioCubemap = MakeStudioSoftboxCubemap(64);
+            EngineWorksMeshBuilder.MakeRadialDeckMaps(192, out _deckAlb, out _deckNrm, out _deckMg);
 
-            // Smooth 64-segment bevelled dark-slate dyno plinth (top face sits at PlinthTopY = -0.408f)
+            var sh = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+            _deckMat = MakeStudioMat(sh, Color.white, 1.0f, 1.0f, null);
+            if (_deckMat.HasProperty("_BaseMap")) _deckMat.SetTexture("_BaseMap", _deckAlb);
+            if (_deckMat.HasProperty("_MainTex")) _deckMat.SetTexture("_MainTex", _deckAlb);
+            if (_deckMat.HasProperty("_BumpMap")) { _deckMat.SetTexture("_BumpMap", _deckNrm); _deckMat.SetFloat("_BumpScale", 0.85f); _deckMat.EnableKeyword("_NORMALMAP"); }
+            if (_deckMat.HasProperty("_MetallicGlossMap")) { _deckMat.SetTexture("_MetallicGlossMap", _deckMg); _deckMat.EnableKeyword("_METALLICSPECGLOSSMAP"); }
+
+            _collarMat   = MakeStudioMat(sh, new Color(0.16f, 0.19f, 0.23f), 0.82f, 0.56f, null);
+            _boltMat     = MakeStudioMat(sh, new Color(0.80f, 0.84f, 0.88f), 0.94f, 0.78f, null);
+            _rimMat      = MakeStudioMat(sh, new Color(0.18f, 0.74f, 0.56f), 0.15f, 0.50f, new Color(0.05f, 0.26f, 0.18f));
+            _backdropMat = MakeStudioMat(sh, new Color(0.042f, 0.052f, 0.072f), 0.08f, 0.18f, null);
+
+            // Multi-tier 64-segment bevelled radial-brushed dyno turntable
             _plinthMesh = EngineWorksMeshBuilder.MakeLatheZ(new[]
             {
                 new Vector2(0.95f, -0.044f),
-                new Vector2(0.95f, -0.008f),
+                new Vector2(0.95f, -0.010f),
                 new Vector2(0.92f,  0.000f),
+                new Vector2(0.76f,  0.000f),
+                new Vector2(0.75f, -0.004f),
+                new Vector2(0.74f,  0.000f),
+                new Vector2(0.46f,  0.000f),
+                new Vector2(0.45f, -0.004f),
+                new Vector2(0.44f,  0.000f),
             }, 64, true);
             MakeMeshObj("DynoPlinth", _plinthMesh, new Vector3(0f, PlinthTopY, 0f), Quaternion.Euler(-90f, 0f, 0f), _deckMat);
 
             _collarMesh = EngineWorksMeshBuilder.MakeLatheZ(new[]
             {
-                new Vector2(0.985f, -0.068f),
-                new Vector2(0.985f, -0.040f),
-                new Vector2(0.950f, -0.040f),
+                new Vector2(1.015f, -0.070f),
+                new Vector2(1.015f, -0.042f),
+                new Vector2(0.995f, -0.036f),
+                new Vector2(0.950f, -0.036f),
             }, 64, true);
             MakeMeshObj("DynoCollar", _collarMesh, new Vector3(0f, PlinthTopY, 0f), Quaternion.Euler(-90f, 0f, 0f), _collarMat);
 
+            // 16 perimeter hex flange bolts merged into one single Mesh around the dyno deck collar
+            _boltRingMesh = MakePerimeterBoltsMesh(0.972f, PlinthTopY - 0.036f, 16, 0.014f, 0.011f);
+            MakeMeshObj("DynoCollarBolts", _boltRingMesh, Vector3.zero, Quaternion.identity, _boltMat);
+
             _ringMesh = EngineWorksMeshBuilder.MakeLatheZ(new[]
             {
-                new Vector2(1.005f, -0.075f),
-                new Vector2(1.005f, -0.066f),
-                new Vector2(0.984f, -0.066f),
+                new Vector2(1.032f, -0.078f),
+                new Vector2(1.032f, -0.068f),
+                new Vector2(1.012f, -0.068f),
             }, 64, true);
             MakeMeshObj("StatusRing", _ringMesh, new Vector3(0f, PlinthTopY, 0f), Quaternion.Euler(-90f, 0f, 0f), _rimMat);
 
-            // Soft alpha-blended radial contact shadow quad slightly above deck (zero hard edges, zero z-fighting)
+            // Soft alpha-blended radial contact shadow quad
             _shadowTex = MakeSoftShadowTexture(128);
             var shadowSh = Shader.Find("Sprites/Default") ?? Shader.Find("Unlit/Transparent") ?? sh;
             _shadowMat = new Material(shadowSh) { hideFlags = HideFlags.HideAndDontSave, renderQueue = (int)RenderQueue.Transparent };
             _shadowMat.mainTexture = _shadowTex;
-            _shadowMat.color = new Color(0f, 0f, 0f, 0.62f);
+            _shadowMat.color = new Color(0f, 0f, 0f, 0.64f);
 
             var sq = GameObject.CreatePrimitive(PrimitiveType.Quad);
             sq.name = "SoftContactShadow";
@@ -510,7 +644,6 @@ namespace VoxelEngine.GridSystem.UI
             sr.shadowCastingMode = ShadowCastingMode.Off;
             sr.receiveShadows = false;
 
-            // Subtle dark cyclorama floor below pedestal
             var floorGo = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
             floorGo.name = "StudioFloor";
             floorGo.layer = PreviewLayer;
@@ -520,16 +653,17 @@ namespace VoxelEngine.GridSystem.UI
             floorGo.transform.localScale = new Vector3(14f, 0.01f, 14f);
             floorGo.GetComponent<Renderer>().sharedMaterial = _backdropMat;
 
-            AddPointLight("KeyLight", new Vector3(3.6f, 3.2f, -2.8f), new Color(1.0f, 0.93f, 0.84f), 24f, 14f);
-            AddPointLight("FillLight", new Vector3(-3.4f, 1.8f, -2.2f), new Color(0.56f, 0.72f, 0.96f), 12f, 12f);
-            AddPointLight("RimLight", new Vector3(-0.6f, 2.8f, 3.6f), new Color(0.52f, 0.82f, 1.0f), 18f, 14f);
+            // Tightened 3-point lighting: crisp warm key, cool slate fill, sharp silhouette rim
+            AddPointLight("KeyLight",  new Vector3( 3.2f, 3.0f, -2.5f), new Color(1.00f, 0.94f, 0.85f), 26f, 14f);
+            AddPointLight("FillLight", new Vector3(-3.4f, 1.6f, -2.0f), new Color(0.54f, 0.72f, 0.98f), 11f, 12f);
+            AddPointLight("RimLight",  new Vector3(-0.4f, 2.7f,  3.5f), new Color(0.62f, 0.86f, 1.00f), 22f, 14f);
 
             var camGo = new GameObject("PreviewCamera") { layer = PreviewLayer };
             camGo.transform.SetParent(_studioRoot.transform, false);
             _cam = camGo.AddComponent<Camera>();
             _cam.enabled = false;
             _cam.clearFlags = CameraClearFlags.SolidColor;
-            _cam.backgroundColor = new Color(0.045f, 0.058f, 0.082f, 1f);
+            _cam.backgroundColor = new Color(0.038f, 0.049f, 0.068f, 1f);
             _cam.fieldOfView = 34f;
             _cam.nearClipPlane = 0.08f;
             _cam.farClipPlane = 24f;
@@ -591,7 +725,7 @@ namespace VoxelEngine.GridSystem.UI
                 : new Color(0.18f, 0.80f, 0.56f);
             if (_rimMat.HasProperty("_BaseColor")) _rimMat.SetColor("_BaseColor", col);
             if (_rimMat.HasProperty("_Color")) _rimMat.SetColor("_Color", col);
-            if (_rimMat.HasProperty("_EmissionColor")) _rimMat.SetColor("_EmissionColor", col * 0.42f);
+            if (_rimMat.HasProperty("_EmissionColor")) _rimMat.SetColor("_EmissionColor", col * 0.34f);
         }
 
         private static void UpdateContactShadow()
@@ -633,6 +767,30 @@ namespace VoxelEngine.GridSystem.UI
             }
             UpdateContactShadow();
             UpdateStatusRing(in sheet);
+        }
+
+        private static void RenderIsolated()
+        {
+            if (_cam == null) return;
+            var prevMode = RenderSettings.defaultReflectionMode;
+            var prevTex  = RenderSettings.customReflectionTexture;
+            float prevInt = RenderSettings.reflectionIntensity;
+            try
+            {
+                if (_studioCubemap != null)
+                {
+                    RenderSettings.defaultReflectionMode = DefaultReflectionMode.Custom;
+                    RenderSettings.customReflectionTexture = _studioCubemap;
+                    RenderSettings.reflectionIntensity = 1.25f;
+                }
+                _cam.Render();
+            }
+            finally
+            {
+                RenderSettings.defaultReflectionMode = prevMode;
+                RenderSettings.customReflectionTexture = prevTex;
+                RenderSettings.reflectionIntensity = prevInt;
+            }
         }
 
         private static void TickPreview()
@@ -706,7 +864,7 @@ namespace VoxelEngine.GridSystem.UI
             }
 
             ApplyCamera();
-            _cam.Render();
+            RenderIsolated();
             _activeImage.MarkDirtyRepaint();
         }
 

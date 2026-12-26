@@ -1,16 +1,18 @@
 // Assets/Scripts/VoxelEngine/Maritime/EngineWorksMeshBuilder.cs
 //
-// Sculpted, winding-verified procedural 3D engine assembly builder (18.48.3).
-// - Single CrankY centerline: CrankPivot and every aux pulley spin strictly around
-//   their own local (0, 0, 0) Z axis (zero off-center/oval wobble).
-// - Dynamic exact-bounds MinY lift: smoothly raises Root during Exploded view so
-//   NO sub-assembly ever clips into the dyno plinth or block floor.
-// - Bank-local piston/rod kinematics strictly confined inside every cylinder bore.
-// - Closed continuous serpentine belt loop tangent-wrapped around all front pulleys,
-//   watertight capped tubes & rear plenum plate, bolted port flanges, and rear
-//   bellhousing collar framing the flywheel flush with the block.
-// - Outward-verified winding, forced opaque URP Lit materials, zero negative scales,
-//   zero Update() loops, zero per-frame allocations, and leak-free Dispose().
+// High-detail procedural 3D engine assembly builder (18.48.4).
+// - Rotation-Minimizing Frame (parallel transport / Bishop frame) + cubic Bezier
+//   arc-length resampling so bent pipes keep a constant circular cross-section
+//   with zero twisting, flattening, or pinching on sharp/vertical bends.
+// - Merged micro-detail batcher (DetailBatch) emitting hex bolts, washers, ribs,
+//   stepped port flanges, silicone couplers, stainless hose clamps (band + screw
+//   housing), and T-junction bosses into one combined Mesh per (group, material).
+// - Procedural PBR Texture2D sets (Albedo + Sobel Normal + Metallic/Smoothness):
+//   sand-cast aluminum, brushed steel, copper/bronze patina, matte cast iron,
+//   ribbed elastomer rubber, woven pleated filter, and analytical vertex cavity AO.
+// - Centered local spinning pivots, exact baked MinY deck-clearance lift,
+//   bank-local bore kinematics, zero Update() loops, zero per-frame allocations,
+//   strict opaque URP Lit flags, zero negative scales, and clean Dispose().
 
 using System.Collections.Generic;
 using UnityEngine;
@@ -48,7 +50,6 @@ namespace VoxelEngine.Maritime
         public readonly List<Vector3> ExplodeRest = new();
         public readonly List<Vector3> ExplodeDelta = new();
 
-        // Baked exact per-renderer vertical bounds for zero-allocation exploded MinY lift
         private readonly List<float> _boundMinY = new();
         private readonly List<int[]> _boundAncestors = new();
         private float _baseMinY;
@@ -64,7 +65,7 @@ namespace VoxelEngine.Maritime
         public float LiftY;
         public float CurrentMinLocalY;
         public float RestRootY;
-        public float DeckClearanceY = -0.398f;
+        public float DeckClearanceY = -0.394f;
         public EngineRefusalFlags LastRefusals = (EngineRefusalFlags)255;
         public bool LastAirStarved;
         public float LastHeat01 = -1f;
@@ -94,10 +95,6 @@ namespace VoxelEngine.Maritime
             ExplodeDelta.Add(delta);
         }
 
-        /// <summary>
-        /// One-time bake of exact renderer local bounding minima and their exploding
-        /// ancestor chain so SetExplode computes exact assembly MinY with zero allocations.
-        /// </summary>
         public void BakeMinYBounds()
         {
             _boundMinY.Clear();
@@ -118,14 +115,12 @@ namespace VoxelEngine.Maritime
                 if (rend == null) continue;
                 if (GuideGroup != null && rend.transform.IsChildOf(GuideGroup)) continue;
 
-                Mesh mesh = null;
                 var mf = rend.GetComponent<MeshFilter>();
-                if (mf != null) mesh = mf.sharedMesh;
+                Mesh mesh = mf != null ? mf.sharedMesh : null;
                 if (mesh == null) continue;
 
                 Bounds lb = mesh.bounds;
-                Vector3 c = lb.center;
-                Vector3 e = lb.extents;
+                Vector3 c = lb.center, e = lb.extents;
                 float minY = float.PositiveInfinity;
                 Matrix4x4 m = rootT.worldToLocalMatrix * rend.transform.localToWorldMatrix;
                 for (int sx = -1; sx <= 1; sx += 2)
@@ -188,7 +183,6 @@ namespace VoxelEngine.Maritime
                 if (t != null) t.localPosition = ExplodeRest[i] + ExplodeDelta[i] * e;
             }
 
-            // Lift Root smoothly so lowest sub-assembly NEVER touches or sinks into the deck/floor
             CurrentMinLocalY = ComputeMinLocalY(e);
             if (Root != null)
             {
@@ -233,8 +227,8 @@ namespace VoxelEngine.Maritime
                 new Color(1.0f, 0.28f, 0.12f) * (0.36f + 0.44f * pulse));
 
             Color exBase = Color.Lerp(
-                new Color(0.42f, 0.36f, 0.32f),
-                new Color(0.92f, 0.36f, 0.12f),
+                new Color(0.50f, 0.36f, 0.27f),
+                new Color(0.95f, 0.36f, 0.12f),
                 heat * 0.85f);
             Color exEmit = running
                 ? new Color(1.0f, 0.28f, 0.04f) * (Mathf.Max(0f, heat - 0.30f) * 1.25f)
@@ -279,7 +273,6 @@ namespace VoxelEngine.Maritime
             if (CrankPhase > Mathf.PI * 200f) CrankPhase -= Mathf.PI * 200f;
 
             float deg = CrankPhase * Mathf.Rad2Deg;
-            // Pure centered local Z-axis rotation — zero wobble, zero oval swing
             if (CrankPivot != null) CrankPivot.localRotation = Quaternion.AngleAxis(deg, Vector3.forward);
             if (FanPivot != null) FanPivot.localRotation = Quaternion.AngleAxis(-deg * (IsTurbine ? 1.8f : 1.0f), Vector3.forward);
 
@@ -290,7 +283,6 @@ namespace VoxelEngine.Maritime
                     pulley.localRotation = Quaternion.AngleAxis(deg * AuxPulleyRatios[i], Vector3.forward);
             }
 
-            // Strictly bank-local bore kinematics so pistons & rods never leave their cylinder barrels
             for (int i = 0; i < Pistons.Count; i++)
             {
                 var p = Pistons[i];
@@ -323,59 +315,130 @@ namespace VoxelEngine.Maritime
     {
         private const float CrankY = -0.05f;
 
-        private static Material _castAlumMat, _machSteelMat, _darkIronMat, _rubberMat;
-        private static Material _copperMat, _exhaustMat, _intakeMat, _valveMat, _filterMat, _brassMat, _guideMat;
-        private static Texture2D _texAlum, _texSteel, _texIron, _texRubber, _texFilter;
+        private static Material _castAlumMat, _castAlumDarkMat, _machSteelMat, _stainlessMat;
+        private static Material _darkIronMat, _rubberMat, _siliconeMat, _copperMat, _exhaustMat;
+        private static Material _intakeMat, _valveMat, _valveRecessMat, _filterMat, _brassMat, _guideMat;
+        private static readonly List<Texture2D> _cachedTextures = new();
         private static Shader _cachedShader;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void ResetCachedAssets()
         {
-            _castAlumMat = _machSteelMat = _darkIronMat = _rubberMat = null;
-            _copperMat = _exhaustMat = _intakeMat = _valveMat = _filterMat = _brassMat = _guideMat = null;
-            _texAlum = _texSteel = _texIron = _texRubber = _texFilter = null;
+            _castAlumMat = _castAlumDarkMat = _machSteelMat = _stainlessMat = null;
+            _darkIronMat = _rubberMat = _siliconeMat = _copperMat = _exhaustMat = null;
+            _intakeMat = _valveMat = _valveRecessMat = _filterMat = _brassMat = _guideMat = null;
+            for (int i = 0; i < _cachedTextures.Count; i++)
+                if (_cachedTextures[i] != null) Object.Destroy(_cachedTextures[i]);
+            _cachedTextures.Clear();
             _cachedShader = null;
         }
 
-        private static Texture2D MakeNoiseTex(int size, float baseVal, float contrast, bool directional, bool pleated)
+        // ── Procedural PBR Map Suite (Albedo + Sobel Normal + Metal/Smoothness) ─
+
+        private enum TexKind { SandCast, BrushedLinear, BrushedRadial, RibbedRubber, PleatedFilter }
+
+        private static void MakePbrMaps(int size, TexKind kind, Color baseTint, float metalMin, float metalMax,
+            float smoothMin, float smoothMax, float bumpStrength,
+            out Texture2D albedo, out Texture2D normal, out Texture2D metalGloss)
         {
-            var tex = new Texture2D(size, size, TextureFormat.RGBA32, true)
+            var heights = new float[size * size];
+            for (int y = 0; y < size; y++)
             {
-                wrapMode = TextureWrapMode.Repeat,
-                filterMode = FilterMode.Bilinear,
-                hideFlags = HideFlags.HideAndDontSave,
-            };
-            var px = new Color32[size * size];
+                float v = y / (float)size;
+                for (int x = 0; x < size; x++)
+                {
+                    float u = x / (float)size;
+                    float h;
+                    if (kind == TexKind.BrushedRadial)
+                    {
+                        float du = u - 0.5f, dv = v - 0.5f;
+                        float r = Mathf.Sqrt(du * du + dv * dv);
+                        float ang = Mathf.Atan2(dv, du);
+                        float rings = Mathf.Sin(r * 190f) * 0.25f + Mathf.PerlinNoise(r * 46f + 3.1f, Mathf.Cos(ang) * 0.5f + 5.2f) * 0.55f;
+                        float fine = Mathf.PerlinNoise(r * 120f + 1.7f, Mathf.Sin(ang) * 1.4f + 8.3f) * 0.20f;
+                        h = Mathf.Clamp01(0.15f + rings * 0.72f + fine);
+                    }
+                    else if (kind == TexKind.BrushedLinear)
+                    {
+                        float s1 = Mathf.PerlinNoise(u * 4f + 11.3f, v * 58f + 3.1f);
+                        float s2 = Mathf.PerlinNoise(u * 9f + 2.7f, v * 96f + 7.9f);
+                        float patina = Mathf.PerlinNoise(u * 6f + 19.1f, v * 6f + 4.3f);
+                        h = Mathf.Clamp01(s1 * 0.55f + s2 * 0.30f + patina * 0.15f);
+                    }
+                    else if (kind == TexKind.RibbedRubber)
+                    {
+                        float rib = Mathf.Sin(v * Mathf.PI * 36f) * 0.5f + 0.5f;
+                        float grain = Mathf.PerlinNoise(u * 26f + 1.3f, v * 26f + 4.7f);
+                        h = Mathf.Clamp01(rib * 0.62f + grain * 0.38f);
+                    }
+                    else if (kind == TexKind.PleatedFilter)
+                    {
+                        float pleat = Mathf.Sin(u * Mathf.PI * 24f) * 0.5f + 0.5f;
+                        float weave = Mathf.Sin(u * Mathf.PI * 96f) * Mathf.Sin(v * Mathf.PI * 64f) * 0.16f + 0.16f;
+                        h = Mathf.Clamp01(pleat * 0.70f + weave);
+                    }
+                    else // SandCast
+                    {
+                        float n1 = Mathf.PerlinNoise(u * 24f + 5.1f, v * 24f + 1.9f);
+                        float n2 = Mathf.PerlinNoise(u * 48f + 19.3f, v * 48f + 13.7f);
+                        float n3 = Mathf.PerlinNoise(u * 96f + 7.4f, v * 96f + 23.1f);
+                        h = Mathf.Clamp01(n1 * 0.45f + n2 * 0.35f + n3 * 0.20f);
+                    }
+                    heights[y * size + x] = h;
+                }
+            }
+
+            albedo = new Texture2D(size, size, TextureFormat.RGBA32, true) { wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Bilinear, hideFlags = HideFlags.HideAndDontSave };
+            normal = new Texture2D(size, size, TextureFormat.RGBA32, true, true) { wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Bilinear, hideFlags = HideFlags.HideAndDontSave };
+            metalGloss = new Texture2D(size, size, TextureFormat.RGBA32, true, true) { wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Bilinear, hideFlags = HideFlags.HideAndDontSave };
+
+            var aPx = new Color32[size * size];
+            var nPx = new Color32[size * size];
+            var mPx = new Color32[size * size];
+
+            float H(int x, int y) => heights[((y + size) % size) * size + ((x + size) % size)];
+
             for (int y = 0; y < size; y++)
             {
                 for (int x = 0; x < size; x++)
                 {
-                    float n;
-                    if (pleated)
-                    {
-                        float wave = Mathf.Sin((x / (float)size) * Mathf.PI * 28f) * 0.5f + 0.5f;
-                        float grain = Mathf.PerlinNoise(x * 0.35f, y * 0.35f) * 0.2f;
-                        n = baseVal + (wave - 0.5f) * contrast + (grain - 0.1f) * contrast * 0.5f;
-                    }
-                    else if (directional)
-                    {
-                        float s1 = Mathf.PerlinNoise(x * 0.08f + 11.3f, y * 1.4f + 3.1f);
-                        float s2 = Mathf.PerlinNoise(x * 0.16f + 2.7f, y * 0.7f + 7.9f);
-                        n = baseVal + ((s1 * 0.7f + s2 * 0.3f) - 0.5f) * contrast;
-                    }
-                    else
-                    {
-                        float s1 = Mathf.PerlinNoise(x * 0.45f + 5.1f, y * 0.45f + 1.9f);
-                        float s2 = Mathf.PerlinNoise(x * 0.9f + 19.3f, y * 0.9f + 13.7f);
-                        n = baseVal + ((s1 * 0.6f + s2 * 0.4f) - 0.5f) * contrast;
-                    }
-                    byte v = (byte)Mathf.Clamp(Mathf.RoundToInt(n * 255f), 0, 255);
-                    px[y * size + x] = new Color32(v, v, v, 255);
+                    int idx = y * size + x;
+                    float h = heights[idx];
+
+                    // Subtle tonal micro-variation + recessed grain darkening
+                    float shade = Mathf.Lerp(0.76f, 1.12f, h);
+                    byte r = (byte)Mathf.Clamp(Mathf.RoundToInt(baseTint.r * shade * 255f), 0, 255);
+                    byte g = (byte)Mathf.Clamp(Mathf.RoundToInt(baseTint.g * shade * 255f), 0, 255);
+                    byte b = (byte)Mathf.Clamp(Mathf.RoundToInt(baseTint.b * shade * 255f), 0, 255);
+                    aPx[idx] = new Color32(r, g, b, 255);
+
+                    // Sobel height-to-normal
+                    float gx = (H(x + 1, y - 1) + 2f * H(x + 1, y) + H(x + 1, y + 1))
+                             - (H(x - 1, y - 1) + 2f * H(x - 1, y) + H(x - 1, y + 1));
+                    float gy = (H(x - 1, y + 1) + 2f * H(x, y + 1) + H(x + 1, y + 1))
+                             - (H(x - 1, y - 1) + 2f * H(x, y - 1) + H(x + 1, y - 1));
+                    Vector3 n = new Vector3(-gx * bumpStrength, -gy * bumpStrength, 1f).normalized;
+                    nPx[idx] = new Color32(
+                        (byte)Mathf.Clamp(Mathf.RoundToInt((n.x * 0.5f + 0.5f) * 255f), 0, 255),
+                        (byte)Mathf.Clamp(Mathf.RoundToInt((n.y * 0.5f + 0.5f) * 255f), 0, 255),
+                        (byte)Mathf.Clamp(Mathf.RoundToInt((n.z * 0.5f + 0.5f) * 255f), 0, 255),
+                        255);
+
+                    byte met = (byte)Mathf.Clamp(Mathf.RoundToInt(Mathf.Lerp(metalMin, metalMax, h) * 255f), 0, 255);
+                    byte sm  = (byte)Mathf.Clamp(Mathf.RoundToInt(Mathf.Lerp(smoothMin, smoothMax, h) * 255f), 0, 255);
+                    mPx[idx] = new Color32(met, met, met, sm);
                 }
             }
-            tex.SetPixels32(px);
-            tex.Apply(true, true);
-            return tex;
+
+            albedo.SetPixels32(aPx); albedo.Apply(true, true);
+            normal.SetPixels32(nPx); normal.Apply(true, true);
+            metalGloss.SetPixels32(mPx); metalGloss.Apply(true, true);
+        }
+
+        public static void MakeRadialDeckMaps(int size, out Texture2D albedo, out Texture2D normal, out Texture2D metalGloss)
+        {
+            MakePbrMaps(size, TexKind.BrushedRadial, new Color(0.11f, 0.13f, 0.16f),
+                0.55f, 0.82f, 0.28f, 0.58f, 1.35f, out albedo, out normal, out metalGloss);
         }
 
         public static void ForceOpaqueUrp(Material m)
@@ -394,27 +457,38 @@ namespace VoxelEngine.Maritime
             m.renderQueue = (int)RenderQueue.Geometry;
         }
 
-        private static Material MakeMat(Color color, float metallic, float smoothness, Texture2D tex, Vector2? tiling = null, Color? emission = null)
+        private static Material MakePbrMat(int texSize, TexKind kind, Color tint,
+            float metalMin, float metalMax, float smoothMin, float smoothMax,
+            float bumpStrength, Vector2 tiling, Color? emission = null)
         {
             if (_cachedShader == null)
                 _cachedShader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+            MakePbrMaps(texSize, kind, tint, metalMin, metalMax, smoothMin, smoothMax, bumpStrength,
+                out var alb, out var nrm, out var mg);
+            _cachedTextures.Add(alb);
+            _cachedTextures.Add(nrm);
+            _cachedTextures.Add(mg);
+
             var m = new Material(_cachedShader) { hideFlags = HideFlags.HideAndDontSave };
             ForceOpaqueUrp(m);
-            color.a = 1f;
-            if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", color);
-            if (m.HasProperty("_Color")) m.SetColor("_Color", color);
-            if (m.HasProperty("_Metallic")) m.SetFloat("_Metallic", metallic);
-            if (m.HasProperty("_Smoothness")) m.SetFloat("_Smoothness", smoothness);
-            if (m.HasProperty("_Glossiness")) m.SetFloat("_Glossiness", smoothness);
-            if (tex != null)
+            if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", Color.white);
+            if (m.HasProperty("_Color")) m.SetColor("_Color", Color.white);
+            if (m.HasProperty("_BaseMap")) { m.SetTexture("_BaseMap", alb); m.SetTextureScale("_BaseMap", tiling); }
+            if (m.HasProperty("_MainTex")) { m.SetTexture("_MainTex", alb); m.SetTextureScale("_MainTex", tiling); }
+            if (m.HasProperty("_BumpMap"))
             {
-                if (m.HasProperty("_BaseMap")) m.SetTexture("_BaseMap", tex);
-                if (m.HasProperty("_MainTex")) m.SetTexture("_MainTex", tex);
-                if (tiling.HasValue)
-                {
-                    if (m.HasProperty("_BaseMap")) m.SetTextureScale("_BaseMap", tiling.Value);
-                    if (m.HasProperty("_MainTex")) m.SetTextureScale("_MainTex", tiling.Value);
-                }
+                m.SetTexture("_BumpMap", nrm);
+                m.SetTextureScale("_BumpMap", tiling);
+                m.SetFloat("_BumpScale", 0.9f);
+                m.EnableKeyword("_NORMALMAP");
+            }
+            if (m.HasProperty("_MetallicGlossMap"))
+            {
+                m.SetTexture("_MetallicGlossMap", mg);
+                m.SetTextureScale("_MetallicGlossMap", tiling);
+                m.EnableKeyword("_METALLICSPECGLOSSMAP");
+                m.SetFloat("_Smoothness", 1.0f);
+                m.SetFloat("_Metallic", 1.0f);
             }
             if (m.HasProperty("_EmissionColor"))
             {
@@ -427,23 +501,21 @@ namespace VoxelEngine.Maritime
         private static void EnsureMaterials()
         {
             if (_castAlumMat != null) return;
-            _texAlum   = MakeNoiseTex(64, 0.90f, 0.22f, false, false);
-            _texSteel  = MakeNoiseTex(64, 0.92f, 0.18f, true, false);
-            _texIron   = MakeNoiseTex(64, 0.86f, 0.26f, false, false);
-            _texRubber = MakeNoiseTex(64, 0.78f, 0.24f, true, false);
-            _texFilter = MakeNoiseTex(64, 0.84f, 0.40f, false, true);
-
-            _castAlumMat  = MakeMat(new Color(0.58f, 0.62f, 0.66f), 0.76f, 0.46f, _texAlum, new Vector2(2f, 2f));
-            _machSteelMat = MakeMat(new Color(0.80f, 0.84f, 0.88f), 0.92f, 0.76f, _texSteel, new Vector2(2f, 2f));
-            _darkIronMat  = MakeMat(new Color(0.18f, 0.21f, 0.24f), 0.56f, 0.34f, _texIron, new Vector2(2f, 2f));
-            _rubberMat    = MakeMat(new Color(0.11f, 0.12f, 0.14f), 0.08f, 0.20f, _texRubber, new Vector2(3f, 1f));
-            _copperMat    = MakeMat(new Color(0.76f, 0.46f, 0.24f), 0.88f, 0.62f, _texSteel, new Vector2(2f, 2f));
-            _brassMat     = MakeMat(new Color(0.84f, 0.68f, 0.30f), 0.88f, 0.68f, _texSteel);
-            _exhaustMat   = MakeMat(new Color(0.44f, 0.37f, 0.33f), 0.74f, 0.44f, _texSteel);
-            _intakeMat    = MakeMat(new Color(0.28f, 0.33f, 0.39f), 0.72f, 0.52f, _texAlum);
-            _valveMat     = MakeMat(new Color(0.18f, 0.28f, 0.38f), 0.62f, 0.56f, _texAlum);
-            _filterMat    = MakeMat(new Color(0.70f, 0.26f, 0.19f), 0.10f, 0.24f, _texFilter, new Vector2(2f, 1f));
-            _guideMat     = MakeMat(new Color(0.46f, 0.62f, 0.74f), 0.0f, 0.1f, null, null, new Color(0.16f, 0.28f, 0.36f));
+            _castAlumMat     = MakePbrMat(96, TexKind.SandCast,      new Color(0.56f, 0.60f, 0.64f), 0.72f, 0.86f, 0.30f, 0.54f, 1.50f, new Vector2(3f, 3f));
+            _castAlumDarkMat = MakePbrMat(96, TexKind.SandCast,      new Color(0.32f, 0.35f, 0.39f), 0.64f, 0.78f, 0.22f, 0.42f, 1.65f, new Vector2(3f, 3f));
+            _machSteelMat    = MakePbrMat(96, TexKind.BrushedLinear, new Color(0.79f, 0.83f, 0.88f), 0.90f, 0.98f, 0.64f, 0.86f, 0.70f, new Vector2(2f, 2f));
+            _stainlessMat    = MakePbrMat(96, TexKind.BrushedLinear, new Color(0.86f, 0.89f, 0.93f), 0.92f, 1.00f, 0.74f, 0.92f, 0.45f, new Vector2(3f, 1f));
+            _darkIronMat     = MakePbrMat(96, TexKind.SandCast,      new Color(0.17f, 0.19f, 0.22f), 0.52f, 0.68f, 0.20f, 0.42f, 1.85f, new Vector2(3f, 3f));
+            _rubberMat       = MakePbrMat(96, TexKind.RibbedRubber,  new Color(0.10f, 0.11f, 0.13f), 0.04f, 0.10f, 0.16f, 0.30f, 1.90f, new Vector2(3f, 1f));
+            _siliconeMat     = MakePbrMat(64, TexKind.SandCast,      new Color(0.11f, 0.16f, 0.24f), 0.02f, 0.06f, 0.36f, 0.52f, 0.40f, new Vector2(2f, 2f));
+            _copperMat       = MakePbrMat(96, TexKind.BrushedLinear, new Color(0.78f, 0.44f, 0.23f), 0.84f, 0.95f, 0.48f, 0.74f, 0.85f, new Vector2(2f, 2f));
+            _brassMat        = MakePbrMat(64, TexKind.BrushedLinear, new Color(0.86f, 0.68f, 0.28f), 0.86f, 0.96f, 0.56f, 0.80f, 0.65f, new Vector2(2f, 2f));
+            _exhaustMat      = MakePbrMat(96, TexKind.BrushedLinear, new Color(0.52f, 0.36f, 0.26f), 0.72f, 0.88f, 0.34f, 0.58f, 1.15f, new Vector2(2f, 2f));
+            _intakeMat       = MakePbrMat(96, TexKind.SandCast,      new Color(0.42f, 0.46f, 0.51f), 0.72f, 0.86f, 0.34f, 0.58f, 1.55f, new Vector2(3f, 3f));
+            _valveMat        = MakePbrMat(96, TexKind.SandCast,      new Color(0.16f, 0.26f, 0.36f), 0.56f, 0.72f, 0.38f, 0.62f, 1.35f, new Vector2(3f, 3f));
+            _valveRecessMat  = MakePbrMat(64, TexKind.SandCast,      new Color(0.09f, 0.13f, 0.18f), 0.42f, 0.56f, 0.22f, 0.38f, 1.25f, new Vector2(2f, 2f));
+            _filterMat       = MakePbrMat(96, TexKind.PleatedFilter, new Color(0.68f, 0.22f, 0.16f), 0.02f, 0.06f, 0.12f, 0.26f, 2.20f, new Vector2(2f, 1f));
+            _guideMat        = MakePbrMat(32, TexKind.SandCast,      new Color(0.46f, 0.62f, 0.74f), 0.0f, 0.1f, 0.1f, 0.2f, 0.1f, Vector2.one, new Color(0.16f, 0.28f, 0.36f));
         }
 
         // ── Winding Verification Helpers ─────────────────────────────────────
@@ -471,20 +543,184 @@ namespace VoxelEngine.Maritime
             if (vol < 0.0) FlipTriangles(tris);
         }
 
-        private static void EnsureOutwardRadial(Vector3[] verts, List<int> tris, Vector3[] centers)
+        // ── Merged Micro-Detail Batcher (zero per-bolt GameObjects!) ─────────
+
+        private sealed class DetailBatch
         {
-            double align = 0.0;
-            int step = Mathf.Max(3, (tris.Count / 3 / 24) * 3);
-            for (int i = 0; i < tris.Count; i += step)
+            private sealed class Bucket
             {
-                int i0 = tris[i], i1 = tris[i + 1], i2 = tris[i + 2];
-                Vector3 v0 = verts[i0], v1 = verts[i1], v2 = verts[i2];
-                Vector3 n = Vector3.Cross(v1 - v0, v2 - v0);
-                Vector3 mid = (v0 + v1 + v2) / 3f;
-                Vector3 c = (centers[i0] + centers[i1] + centers[i2]) / 3f;
-                align += Vector3.Dot(n, mid - c);
+                public Transform Parent;
+                public Material Mat;
+                public readonly List<Vector3> V = new();
+                public readonly List<Vector2> Uv = new();
+                public readonly List<Color> Col = new();
+                public readonly List<int> T = new();
             }
-            if (align < 0.0) FlipTriangles(tris);
+
+            private readonly List<Bucket> _buckets = new();
+
+            private Bucket Get(Transform parent, Material mat)
+            {
+                for (int i = 0; i < _buckets.Count; i++)
+                    if (_buckets[i].Parent == parent && _buckets[i].Mat == mat) return _buckets[i];
+                var b = new Bucket { Parent = parent, Mat = mat };
+                _buckets.Add(b);
+                return b;
+            }
+
+            private static void AppendPrism(Bucket b, Vector3 pos, Quaternion rot, int sides,
+                float r0, float r1, float z0, float z1, float ao = 1f)
+            {
+                int baseIdx = b.V.Count;
+                Color c = new Color(ao, ao, ao, 1f);
+                Color cDark = new Color(ao * 0.72f, ao * 0.72f, ao * 0.72f, 1f);
+
+                for (int i = 0; i < sides; i++)
+                {
+                    float a = (i / (float)sides) * Mathf.PI * 2f;
+                    float ca = Mathf.Cos(a), sa = Mathf.Sin(a);
+                    b.V.Add(pos + rot * new Vector3(ca * r0, sa * r0, z0));
+                    b.Uv.Add(new Vector2(i / (float)sides, 0f));
+                    b.Col.Add(cDark);
+
+                    b.V.Add(pos + rot * new Vector3(ca * r1, sa * r1, z1));
+                    b.Uv.Add(new Vector2(i / (float)sides, 1f));
+                    b.Col.Add(c);
+                }
+                for (int i = 0; i < sides; i++)
+                {
+                    int n = (i + 1) % sides;
+                    int a = baseIdx + i * 2;
+                    int d = baseIdx + n * 2;
+                    b.T.Add(a); b.T.Add(d); b.T.Add(d + 1);
+                    b.T.Add(a); b.T.Add(d + 1); b.T.Add(a + 1);
+                }
+                // Caps
+                int c0 = b.V.Count;
+                b.V.Add(pos + rot * new Vector3(0f, 0f, z0)); b.Uv.Add(new Vector2(0.5f, 0.5f)); b.Col.Add(cDark);
+                for (int i = 0; i < sides; i++)
+                {
+                    int n = (i + 1) % sides;
+                    b.T.Add(c0); b.T.Add(baseIdx + n * 2); b.T.Add(baseIdx + i * 2);
+                }
+                int c1 = b.V.Count;
+                b.V.Add(pos + rot * new Vector3(0f, 0f, z1)); b.Uv.Add(new Vector2(0.5f, 0.5f)); b.Col.Add(c);
+                for (int i = 0; i < sides; i++)
+                {
+                    int n = (i + 1) % sides;
+                    b.T.Add(c1); b.T.Add(baseIdx + i * 2 + 1); b.T.Add(baseIdx + n * 2 + 1);
+                }
+            }
+
+            public void AddHexBolt(Transform parent, Material mat, Vector3 pos, Vector3 normal, float radius, float height, float ao = 0.92f)
+            {
+                var q = Quaternion.FromToRotation(Vector3.forward, normal.normalized);
+                var b = Get(parent, mat);
+                // Washer ring + crisp 6-sided hex head
+                AppendPrism(b, pos, q, 10, radius * 1.32f, radius * 1.32f, -0.001f, height * 0.24f, ao * 0.85f);
+                AppendPrism(b, pos, q, 6,  radius,         radius * 0.94f, height * 0.22f, height, ao);
+            }
+
+            public void AddDisc(Transform parent, Material mat, Vector3 pos, Vector3 axis, float r, float height, int segs = 16, float ao = 0.95f)
+            {
+                var q = Quaternion.FromToRotation(Vector3.forward, axis.normalized);
+                AppendPrism(Get(parent, mat), pos, q, segs, r, r, -height * 0.5f, height * 0.5f, ao);
+            }
+
+            public void AddBox(Transform parent, Material mat, Vector3 pos, Quaternion rot, Vector3 size, float ao = 0.88f)
+            {
+                var b = Get(parent, mat);
+                Vector3 h = size * 0.5f;
+                int baseIdx = b.V.Count;
+                Color cTop = new Color(ao, ao, ao, 1f);
+                Color cBot = new Color(ao * 0.72f, ao * 0.72f, ao * 0.72f, 1f);
+
+                Vector3[] corners =
+                {
+                    new(-h.x, -h.y, -h.z), new( h.x, -h.y, -h.z),
+                    new( h.x,  h.y, -h.z), new(-h.x,  h.y, -h.z),
+                    new(-h.x, -h.y,  h.z), new( h.x, -h.y,  h.z),
+                    new( h.x,  h.y,  h.z), new(-h.x,  h.y,  h.z),
+                };
+                int[] f =
+                {
+                    0, 2, 1, 0, 3, 2, // -Z
+                    4, 5, 6, 4, 6, 7, // +Z
+                    0, 1, 5, 0, 5, 4, // -Y
+                    2, 3, 7, 2, 7, 6, // +Y
+                    0, 4, 7, 0, 7, 3, // -X
+                    1, 2, 6, 1, 6, 5, // +X
+                };
+                for (int i = 0; i < 8; i++)
+                {
+                    b.V.Add(pos + rot * corners[i]);
+                    b.Uv.Add(new Vector2(corners[i].x + corners[i].z + 0.5f, corners[i].y + 0.5f));
+                    b.Col.Add(corners[i].y > 0f ? cTop : cBot);
+                }
+                for (int i = 0; i < f.Length; i++) b.T.Add(baseIdx + f[i]);
+            }
+
+            public void AddRing(Transform parent, Material mat, Vector3 pos, Vector3 axis,
+                float outerR, float innerR, float width, int segs = 18, float ao = 0.90f)
+            {
+                var q = Quaternion.FromToRotation(Vector3.forward, axis.normalized);
+                var b = Get(parent, mat);
+                float hw = width * 0.5f;
+                int baseIdx = b.V.Count;
+                Color c = new Color(ao, ao, ao, 1f);
+                Color cIn = new Color(ao * 0.68f, ao * 0.68f, ao * 0.68f, 1f);
+
+                for (int i = 0; i < segs; i++)
+                {
+                    float a = (i / (float)segs) * Mathf.PI * 2f;
+                    float ca = Mathf.Cos(a), sa = Mathf.Sin(a);
+                    float u = i / (float)segs;
+                    b.V.Add(pos + q * new Vector3(ca * outerR, sa * outerR, -hw)); b.Uv.Add(new Vector2(u, 0f)); b.Col.Add(c);
+                    b.V.Add(pos + q * new Vector3(ca * outerR, sa * outerR,  hw)); b.Uv.Add(new Vector2(u, 1f)); b.Col.Add(c);
+                    b.V.Add(pos + q * new Vector3(ca * innerR, sa * innerR,  hw)); b.Uv.Add(new Vector2(u, 1f)); b.Col.Add(cIn);
+                    b.V.Add(pos + q * new Vector3(ca * innerR, sa * innerR, -hw)); b.Uv.Add(new Vector2(u, 0f)); b.Col.Add(cIn);
+                }
+                for (int i = 0; i < segs; i++)
+                {
+                    int n = (i + 1) % segs;
+                    int a = baseIdx + i * 4;
+                    int d = baseIdx + n * 4;
+                    for (int k = 0; k < 4; k++)
+                    {
+                        int k1 = (k + 1) % 4;
+                        b.T.Add(a + k); b.T.Add(d + k); b.T.Add(d + k1);
+                        b.T.Add(a + k); b.T.Add(d + k1); b.T.Add(a + k1);
+                    }
+                }
+            }
+
+            public void AddHoseClamp(Transform parent, Vector3 pos, Vector3 axis, float pipeRadius, float width = 0.014f)
+            {
+                // Stainless steel band + worm-gear screw housing + tiny hex adjuster screw
+                AddRing(parent, _stainlessMat, pos, axis, pipeRadius + 0.0055f, pipeRadius + 0.001f, width, 18, 0.96f);
+                var q = Quaternion.FromToRotation(Vector3.forward, axis.normalized);
+                Vector3 housingOff = q * new Vector3(0f, pipeRadius + 0.010f, 0f);
+                AddBox(parent, _stainlessMat, pos + housingOff, q, new Vector3(0.016f, 0.011f, width * 1.15f), 0.95f);
+                AddHexBolt(parent, _brassMat, pos + housingOff + q * new Vector3(0.008f, 0f, 0f), q * Vector3.right, 0.005f, 0.008f, 0.95f);
+            }
+
+            public void Flush(EngineWorksRig rig, int layer)
+            {
+                for (int i = 0; i < _buckets.Count; i++)
+                {
+                    var b = _buckets[i];
+                    if (b.T.Count == 0 || b.Parent == null) continue;
+                    var mesh = new Mesh { hideFlags = HideFlags.HideAndDontSave };
+                    if (b.V.Count > 65000) mesh.indexFormat = IndexFormat.UInt32;
+                    mesh.SetVertices(b.V);
+                    mesh.SetUVs(0, b.Uv);
+                    mesh.SetColors(b.Col);
+                    mesh.SetTriangles(b.T, 0);
+                    mesh.RecalculateNormals();
+                    MeshPart(rig, $"Detail_{b.Mat.name}", b.Parent, mesh, Vector3.zero, Quaternion.identity, b.Mat, layer);
+                }
+                _buckets.Clear();
+            }
         }
 
         // ── Procedural Mesh Helpers ──────────────────────────────────────────
@@ -498,6 +734,7 @@ namespace VoxelEngine.Maritime
             t.SetParent(parent, false);
             t.localPosition = pos;
             t.localRotation = rot;
+            t.localScale = Vector3.one;
             go.AddComponent<MeshFilter>().sharedMesh = mesh;
             var r = go.AddComponent<MeshRenderer>();
             r.sharedMaterial = mat;
@@ -525,6 +762,18 @@ namespace VoxelEngine.Maritime
             return go;
         }
 
+        private static void EmitHexRing(DetailBatch batch, Transform parent, Material mat,
+            Vector3 center, Vector3 axis, float ringRadius, int count, float boltR, float boltH)
+        {
+            var q = Quaternion.FromToRotation(Vector3.forward, axis.normalized);
+            for (int i = 0; i < count; i++)
+            {
+                float a = (i / (float)count) * Mathf.PI * 2f;
+                Vector3 p = center + q * new Vector3(Mathf.Cos(a) * ringRadius, Mathf.Sin(a) * ringRadius, 0f);
+                batch.AddHexBolt(parent, mat, p, axis, boltR, boltH);
+            }
+        }
+
         private static Mesh MakeChamferBox(float w, float h, float d, float bevel)
         {
             float hw = w * 0.5f, hh = h * 0.5f, hd = d * 0.5f;
@@ -544,6 +793,7 @@ namespace VoxelEngine.Maritime
             int n = poly.Length;
             var verts = new List<Vector3>();
             var uvs = new List<Vector2>();
+            var cols = new List<Color>();
             var tris = new List<int>();
 
             for (int i = 0; i < n; i++)
@@ -551,22 +801,23 @@ namespace VoxelEngine.Maritime
                 var a = poly[i];
                 var b = poly[(i + 1) % n];
                 int idx = verts.Count;
-                verts.Add(new Vector3(a.x, a.y, z0));
-                verts.Add(new Vector3(b.x, b.y, z0));
-                verts.Add(new Vector3(b.x, b.y, z1));
-                verts.Add(new Vector3(a.x, a.y, z1));
-                uvs.Add(new Vector2(0, 0)); uvs.Add(new Vector2(1, 0));
-                uvs.Add(new Vector2(1, 1)); uvs.Add(new Vector2(0, 1));
+                float aoA = a.y < 0f ? 0.72f : 0.98f;
+                float aoB = b.y < 0f ? 0.72f : 0.98f;
+                verts.Add(new Vector3(a.x, a.y, z0)); uvs.Add(new Vector2(0, 0)); cols.Add(new Color(aoA, aoA, aoA, 1f));
+                verts.Add(new Vector3(b.x, b.y, z0)); uvs.Add(new Vector2(1, 0)); cols.Add(new Color(aoB, aoB, aoB, 1f));
+                verts.Add(new Vector3(b.x, b.y, z1)); uvs.Add(new Vector2(1, 1)); cols.Add(new Color(aoB, aoB, aoB, 1f));
+                verts.Add(new Vector3(a.x, a.y, z1)); uvs.Add(new Vector2(0, 1)); cols.Add(new Color(aoA, aoA, aoA, 1f));
                 tris.Add(idx); tris.Add(idx + 1); tris.Add(idx + 2);
                 tris.Add(idx); tris.Add(idx + 2); tris.Add(idx + 3);
             }
 
             int c0 = verts.Count;
-            verts.Add(new Vector3(0, 0, z0)); uvs.Add(new Vector2(0.5f, 0.5f));
+            verts.Add(new Vector3(0, 0, z0)); uvs.Add(new Vector2(0.5f, 0.5f)); cols.Add(new Color(0.88f, 0.88f, 0.88f, 1f));
             for (int i = 0; i < n; i++)
             {
                 verts.Add(new Vector3(poly[i].x, poly[i].y, z0));
                 uvs.Add(new Vector2(0.5f + poly[i].x, 0.5f + poly[i].y));
+                cols.Add(new Color(0.92f, 0.92f, 0.92f, 1f));
             }
             for (int i = 0; i < n; i++)
             {
@@ -576,11 +827,12 @@ namespace VoxelEngine.Maritime
             }
 
             int c1 = verts.Count;
-            verts.Add(new Vector3(0, 0, z1)); uvs.Add(new Vector2(0.5f, 0.5f));
+            verts.Add(new Vector3(0, 0, z1)); uvs.Add(new Vector2(0.5f, 0.5f)); cols.Add(new Color(0.88f, 0.88f, 0.88f, 1f));
             for (int i = 0; i < n; i++)
             {
                 verts.Add(new Vector3(poly[i].x, poly[i].y, z1));
                 uvs.Add(new Vector2(0.5f + poly[i].x, 0.5f + poly[i].y));
+                cols.Add(new Color(0.92f, 0.92f, 0.92f, 1f));
             }
             for (int i = 0; i < n; i++)
             {
@@ -593,6 +845,7 @@ namespace VoxelEngine.Maritime
             var mesh = new Mesh { hideFlags = HideFlags.HideAndDontSave };
             mesh.SetVertices(verts);
             mesh.SetUVs(0, uvs);
+            mesh.SetColors(cols);
             mesh.SetTriangles(tris, 0);
             mesh.RecalculateNormals();
             return mesh;
@@ -602,8 +855,8 @@ namespace VoxelEngine.Maritime
         {
             int rings = rzProfile.Length;
             var verts = new List<Vector3>(rings * (segs + 1) + 2);
-            var centers = new List<Vector3>(rings * (segs + 1) + 2);
             var uvs = new List<Vector2>(rings * (segs + 1) + 2);
+            var cols = new List<Color>(rings * (segs + 1) + 2);
             var tris = new List<int>();
 
             for (int i = 0; i < rings; i++)
@@ -614,9 +867,11 @@ namespace VoxelEngine.Maritime
                 for (int s = 0; s <= segs; s++)
                 {
                     float a = (s / (float)segs) * Mathf.PI * 2f;
-                    verts.Add(new Vector3(Mathf.Cos(a) * r, Mathf.Sin(a) * r, z));
-                    centers.Add(new Vector3(0f, 0f, z));
+                    float sy = Mathf.Sin(a);
+                    float ao = Mathf.Lerp(0.72f, 1.0f, sy * 0.5f + 0.5f);
+                    verts.Add(new Vector3(Mathf.Cos(a) * r, sy * r, z));
                     uvs.Add(new Vector2(s / (float)segs, v));
+                    cols.Add(new Color(ao, ao, ao, 1f));
                 }
             }
             for (int i = 0; i < rings - 1; i++)
@@ -635,72 +890,163 @@ namespace VoxelEngine.Maritime
             if (capEnds)
             {
                 int c0 = verts.Count;
-                float z0 = rzProfile[0].y;
-                verts.Add(new Vector3(0f, 0f, z0));
-                centers.Add(new Vector3(0f, 0f, z0));
-                uvs.Add(new Vector2(0.5f, 0.5f));
-                for (int s = 0; s < segs; s++)
-                {
-                    tris.Add(c0);
-                    tris.Add(s + 1);
-                    tris.Add(s);
-                }
+                verts.Add(new Vector3(0f, 0f, rzProfile[0].y)); uvs.Add(new Vector2(0.5f, 0.5f)); cols.Add(Color.white);
+                for (int s = 0; s < segs; s++) { tris.Add(c0); tris.Add(s + 1); tris.Add(s); }
 
                 int lastStart = (rings - 1) * (segs + 1);
                 int c1 = verts.Count;
-                float z1 = rzProfile[rings - 1].y;
-                verts.Add(new Vector3(0f, 0f, z1));
-                centers.Add(new Vector3(0f, 0f, z1));
-                uvs.Add(new Vector2(0.5f, 0.5f));
-                for (int s = 0; s < segs; s++)
-                {
-                    tris.Add(c1);
-                    tris.Add(lastStart + s);
-                    tris.Add(lastStart + s + 1);
-                }
+                verts.Add(new Vector3(0f, 0f, rzProfile[rings - 1].y)); uvs.Add(new Vector2(0.5f, 0.5f)); cols.Add(Color.white);
+                for (int s = 0; s < segs; s++) { tris.Add(c1); tris.Add(lastStart + s); tris.Add(lastStart + s + 1); }
                 EnsureOutwardClosed(verts, tris);
-            }
-            else
-            {
-                EnsureOutwardRadial(verts.ToArray(), tris, centers.ToArray());
             }
 
             var mesh = new Mesh { hideFlags = HideFlags.HideAndDontSave };
             mesh.SetVertices(verts);
             mesh.SetUVs(0, uvs);
+            mesh.SetColors(cols);
             mesh.SetTriangles(tris, 0);
             mesh.RecalculateNormals();
             return mesh;
         }
 
-        /// <summary>Watertight swept quadratic Bezier tube with end caps and verified outward winding.</summary>
-        private static Mesh MakeSweptTube(Vector3 p0, Vector3 p1, Vector3 p2, float radius,
-            int steps = 16, int sides = 14, bool capEnds = true)
+        /// <summary>3D alternating-ridge pleated conical air filter mesh (real radial folds, not a smooth cone).</summary>
+        private static Mesh MakePleatedCone(float rBase, float rTip, float length, int pleats = 36)
         {
+            int rings = 2;
+            int segs = pleats * 2;
+            var verts = new List<Vector3>(rings * (segs + 1) + 2);
+            var uvs = new List<Vector2>(rings * (segs + 1) + 2);
+            var cols = new List<Color>(rings * (segs + 1) + 2);
+            var tris = new List<int>();
+
+            for (int i = 0; i < rings; i++)
+            {
+                float t = i / (float)(rings - 1);
+                float z = -t * length;
+                float rOuter = Mathf.Lerp(rBase, rTip, t);
+                float rInner = rOuter * 0.80f;
+                for (int s = 0; s <= segs; s++)
+                {
+                    bool peak = (s % 2 == 0);
+                    float r = peak ? rOuter : rInner;
+                    float ao = peak ? 1.0f : 0.62f;
+                    float a = (s / (float)segs) * Mathf.PI * 2f;
+                    verts.Add(new Vector3(Mathf.Cos(a) * r, Mathf.Sin(a) * r, z));
+                    uvs.Add(new Vector2(s / (float)segs, t));
+                    cols.Add(new Color(ao, ao, ao, 1f));
+                }
+            }
+            for (int s = 0; s < segs; s++)
+            {
+                int a = s;
+                int b = a + 1;
+                int c = a + segs + 1;
+                int d = c + 1;
+                tris.Add(a); tris.Add(b); tris.Add(c);
+                tris.Add(b); tris.Add(d); tris.Add(c);
+            }
+
+            int c0 = verts.Count;
+            verts.Add(new Vector3(0f, 0f, 0f)); uvs.Add(new Vector2(0.5f, 0.5f)); cols.Add(Color.white);
+            for (int s = 0; s < segs; s++) { tris.Add(c0); tris.Add(s + 1); tris.Add(s); }
+            int c1 = verts.Count;
+            int ls = segs + 1;
+            verts.Add(new Vector3(0f, 0f, -length)); uvs.Add(new Vector2(0.5f, 0.5f)); cols.Add(Color.white);
+            for (int s = 0; s < segs; s++) { tris.Add(c1); tris.Add(ls + s); tris.Add(ls + s + 1); }
+
+            EnsureOutwardClosed(verts, tris);
+            var mesh = new Mesh { hideFlags = HideFlags.HideAndDontSave };
+            mesh.SetVertices(verts);
+            mesh.SetUVs(0, uvs);
+            mesh.SetColors(cols);
+            mesh.SetTriangles(tris, 0);
+            mesh.RecalculateNormals();
+            return mesh;
+        }
+
+        private static Vector3 EvalCubic(Vector3 p0, Vector3 p1, Vector3 p2, Vector3 p3, float t)
+        {
+            float it = 1f - t;
+            return it * it * it * p0 + 3f * it * it * t * p1 + 3f * it * t * t * p2 + t * t * t * p3;
+        }
+
+        private static Vector3 EvalCubicTan(Vector3 p0, Vector3 p1, Vector3 p2, Vector3 p3, float t)
+        {
+            float it = 1f - t;
+            return 3f * it * it * (p1 - p0) + 6f * it * t * (p2 - p1) + 3f * t * t * (p3 - p2);
+        }
+
+        /// <summary>
+        /// Rotation-Minimizing Frame (parallel transport / Bishop frame) cubic-Bezier tube
+        /// with arc-length uniform resampling — guarantees constant circular cross-section
+        /// with ZERO twist, compression, or pinching on sharp or vertical bends.
+        /// </summary>
+        private static Mesh MakeSweptCubic(Vector3 p0, Vector3 p1, Vector3 p2, Vector3 p3,
+            float radius, int steps = 18, int sides = 14, bool capEnds = true)
+        {
+            // Oversample curve to build cumulative arc-length table for even spacing
+            const int lutN = 48;
+            var lutPos = new Vector3[lutN + 1];
+            var lutLen = new float[lutN + 1];
+            lutPos[0] = p0;
+            float totalLen = 0f;
+            for (int i = 1; i <= lutN; i++)
+            {
+                lutPos[i] = EvalCubic(p0, p1, p2, p3, i / (float)lutN);
+                totalLen += Vector3.Distance(lutPos[i - 1], lutPos[i]);
+                lutLen[i] = totalLen;
+            }
+
+            var centers = new Vector3[steps + 1];
+            var tans = new Vector3[steps + 1];
+            for (int i = 0; i <= steps; i++)
+            {
+                float target = (i / (float)steps) * totalLen;
+                int k = 0;
+                while (k < lutN - 1 && lutLen[k + 1] < target) k++;
+                float seg = Mathf.Max(1e-5f, lutLen[k + 1] - lutLen[k]);
+                float t = (k + Mathf.Clamp01((target - lutLen[k]) / seg)) / lutN;
+                centers[i] = EvalCubic(p0, p1, p2, p3, t);
+                Vector3 tn = EvalCubicTan(p0, p1, p2, p3, t);
+                tans[i] = tn.sqrMagnitude > 1e-6f ? tn.normalized : (i > 0 ? tans[i - 1] : Vector3.forward);
+            }
+
+            // Initialize first orthonormal frame perpendicular to tans[0]
+            Vector3 refUp = Mathf.Abs(Vector3.Dot(tans[0], Vector3.up)) > 0.9f ? Vector3.right : Vector3.up;
+            Vector3 right = Vector3.Cross(refUp, tans[0]).normalized;
+            Vector3 binorm = Vector3.Cross(tans[0], right).normalized;
+
             var verts = new List<Vector3>((steps + 1) * (sides + 1) + 2);
-            var centers = new List<Vector3>((steps + 1) * (sides + 1) + 2);
             var uvs = new List<Vector2>((steps + 1) * (sides + 1) + 2);
+            var cols = new List<Color>((steps + 1) * (sides + 1) + 2);
             var tris = new List<int>();
 
             for (int i = 0; i <= steps; i++)
             {
-                float t = i / (float)steps;
-                float it = 1f - t;
-                Vector3 pos = it * it * p0 + 2f * it * t * p1 + t * t * p2;
-                Vector3 tan = (2f * it * (p1 - p0) + 2f * t * (p2 - p1)).normalized;
-                if (tan.sqrMagnitude < 1e-4f) tan = Vector3.forward;
-                Vector3 up = Mathf.Abs(Vector3.Dot(tan, Vector3.up)) > 0.9f ? Vector3.right : Vector3.up;
-                Vector3 right = Vector3.Cross(up, tan).normalized;
-                Vector3 binorm = Vector3.Cross(tan, right).normalized;
+                if (i > 0)
+                {
+                    // Parallel transport (Bishop frame): minimal rotation carrying tans[i-1] -> tans[i]
+                    Quaternion q = Quaternion.FromToRotation(tans[i - 1], tans[i]);
+                    right = (q * right);
+                    right -= tans[i] * Vector3.Dot(right, tans[i]);
+                    if (right.sqrMagnitude < 1e-6f)
+                        right = Vector3.Cross(Mathf.Abs(tans[i].y) > 0.9f ? Vector3.right : Vector3.up, tans[i]);
+                    right.Normalize();
+                    binorm = Vector3.Cross(tans[i], right).normalized;
+                }
 
+                float v = i / (float)steps;
                 for (int s = 0; s <= sides; s++)
                 {
                     float a = (s / (float)sides) * Mathf.PI * 2f;
-                    verts.Add(pos + (right * Mathf.Cos(a) + binorm * Mathf.Sin(a)) * radius);
-                    centers.Add(pos);
-                    uvs.Add(new Vector2(s / (float)sides, t));
+                    Vector3 radial = right * Mathf.Cos(a) + binorm * Mathf.Sin(a);
+                    float ao = Mathf.Lerp(0.76f, 1.0f, radial.y * 0.5f + 0.5f);
+                    verts.Add(centers[i] + radial * radius);
+                    uvs.Add(new Vector2(s / (float)sides, v * 2.5f));
+                    cols.Add(new Color(ao, ao, ao, 1f));
                 }
             }
+
             for (int i = 0; i < steps; i++)
             {
                 for (int s = 0; s < sides; s++)
@@ -717,42 +1063,34 @@ namespace VoxelEngine.Maritime
             if (capEnds)
             {
                 int c0 = verts.Count;
-                verts.Add(p0); centers.Add(p0); uvs.Add(new Vector2(0.5f, 0.5f));
-                for (int s = 0; s < sides; s++)
-                {
-                    tris.Add(c0);
-                    tris.Add(s + 1);
-                    tris.Add(s);
-                }
+                verts.Add(centers[0]); uvs.Add(new Vector2(0.5f, 0.5f)); cols.Add(new Color(0.78f, 0.78f, 0.78f, 1f));
+                for (int s = 0; s < sides; s++) { tris.Add(c0); tris.Add(s + 1); tris.Add(s); }
 
                 int lastStart = steps * (sides + 1);
                 int c1 = verts.Count;
-                verts.Add(p2); centers.Add(p2); uvs.Add(new Vector2(0.5f, 0.5f));
-                for (int s = 0; s < sides; s++)
-                {
-                    tris.Add(c1);
-                    tris.Add(lastStart + s);
-                    tris.Add(lastStart + s + 1);
-                }
+                verts.Add(centers[steps]); uvs.Add(new Vector2(0.5f, 0.5f)); cols.Add(new Color(0.78f, 0.78f, 0.78f, 1f));
+                for (int s = 0; s < sides; s++) { tris.Add(c1); tris.Add(lastStart + s); tris.Add(lastStart + s + 1); }
                 EnsureOutwardClosed(verts, tris);
-            }
-            else
-            {
-                EnsureOutwardRadial(verts.ToArray(), tris, centers.ToArray());
             }
 
             var mesh = new Mesh { hideFlags = HideFlags.HideAndDontSave };
             mesh.SetVertices(verts);
             mesh.SetUVs(0, uvs);
+            mesh.SetColors(cols);
             mesh.SetTriangles(tris, 0);
             mesh.RecalculateNormals();
             return mesh;
         }
 
-        /// <summary>
-        /// Builds a single closed, tangent-continuous serpentine belt mesh wrapping tightly
-        /// around a CCW convex sequence of pulley centers & radii in the XY plane at z.
-        /// </summary>
+        private static Mesh MakeSweptTube(Vector3 p0, Vector3 p1, Vector3 p2, float radius,
+            int steps = 18, int sides = 14, bool capEnds = true)
+        {
+            // Exact degree elevation quadratic -> cubic so every caller gets Bishop-frame perfection
+            Vector3 c1 = p0 + (p1 - p0) * (2f / 3f);
+            Vector3 c2 = p2 + (p1 - p2) * (2f / 3f);
+            return MakeSweptCubic(p0, c1, c2, p2, radius, steps, sides, capEnds);
+        }
+
         private static Mesh MakeClosedBeltLoop(Vector2[] centers, float[] radii, float z, float width, float thickness)
         {
             int n = centers.Length;
@@ -763,13 +1101,12 @@ namespace VoxelEngine.Maritime
                 Vector2 d = centers[j] - centers[i];
                 float dist = Mathf.Max(0.001f, d.magnitude);
                 float baseAng = Mathf.Atan2(d.y, d.x);
-                // Outer CCW right-hand normal offset
                 float sinAlpha = Mathf.Clamp((radii[i] - radii[j]) / dist, -0.95f, 0.95f);
                 tangents[i] = baseAng - Mathf.PI * 0.5f + Mathf.Asin(sinAlpha);
             }
 
-            var path = new List<Vector2>(64);
-            var normals = new List<Vector2>(64);
+            var path = new List<Vector2>(80);
+            var normals = new List<Vector2>(80);
             for (int i = 0; i < n; i++)
             {
                 int prev = (i - 1 + n) % n;
@@ -778,7 +1115,7 @@ namespace VoxelEngine.Maritime
                 float sweep = aEnd - aStart;
                 while (sweep < 0f) sweep += Mathf.PI * 2f;
                 while (sweep >= Mathf.PI * 2f) sweep -= Mathf.PI * 2f;
-                int segs = Mathf.Max(4, Mathf.CeilToInt(sweep / 0.24f));
+                int segs = Mathf.Max(5, Mathf.CeilToInt(sweep / 0.18f));
                 for (int s = 0; s <= segs; s++)
                 {
                     float a = aStart + sweep * (s / (float)segs);
@@ -790,23 +1127,21 @@ namespace VoxelEngine.Maritime
 
             int m = path.Count;
             float hz = width * 0.5f;
-            float ht = thickness;
             var verts = new List<Vector3>(m * 4);
             var uvs = new List<Vector2>(m * 4);
+            var cols = new List<Color>(m * 4);
             var tris = new List<int>(m * 24);
 
             for (int i = 0; i < m; i++)
             {
                 Vector2 p = path[i];
                 Vector2 nr = normals[i];
-                Vector2 pOut = p + nr * ht;
-                float u = i / (float)m;
-                verts.Add(new Vector3(p.x, p.y, z - hz));      // 0: inner front
-                verts.Add(new Vector3(pOut.x, pOut.y, z - hz)); // 1: outer front
-                verts.Add(new Vector3(pOut.x, pOut.y, z + hz)); // 2: outer back
-                verts.Add(new Vector3(p.x, p.y, z + hz));      // 3: inner back
-                uvs.Add(new Vector2(u, 0f)); uvs.Add(new Vector2(u, 0.33f));
-                uvs.Add(new Vector2(u, 0.66f)); uvs.Add(new Vector2(u, 1f));
+                Vector2 pOut = p + nr * thickness;
+                float u = (i / (float)m) * 4f;
+                verts.Add(new Vector3(p.x, p.y, z - hz));      uvs.Add(new Vector2(u, 0f));    cols.Add(new Color(0.68f, 0.68f, 0.68f, 1f));
+                verts.Add(new Vector3(pOut.x, pOut.y, z - hz)); uvs.Add(new Vector2(u, 0.33f)); cols.Add(new Color(0.95f, 0.95f, 0.95f, 1f));
+                verts.Add(new Vector3(pOut.x, pOut.y, z + hz)); uvs.Add(new Vector2(u, 0.66f)); cols.Add(new Color(0.95f, 0.95f, 0.95f, 1f));
+                verts.Add(new Vector3(p.x, p.y, z + hz));      uvs.Add(new Vector2(u, 1f));    cols.Add(new Color(0.68f, 0.68f, 0.68f, 1f));
             }
             for (int i = 0; i < m; i++)
             {
@@ -823,6 +1158,7 @@ namespace VoxelEngine.Maritime
             var mesh = new Mesh { hideFlags = HideFlags.HideAndDontSave };
             mesh.SetVertices(verts);
             mesh.SetUVs(0, uvs);
+            mesh.SetColors(cols);
             mesh.SetTriangles(tris, 0);
             mesh.RecalculateNormals();
             return mesh;
@@ -845,7 +1181,7 @@ namespace VoxelEngine.Maritime
 
         public static EngineWorksRig Build(in EngineWorksSpec spec, in EngineBalanceSheet sheet,
             bool running, float explode01, Transform parent, int layer,
-            float uniformScale = 1f, float restRootY = 0f, float deckClearanceY = -0.398f)
+            float uniformScale = 1f, float restRootY = 0f, float deckClearanceY = -0.394f)
         {
             EnsureMaterials();
             var root = new GameObject("EngineWorksModel") { layer = layer };
@@ -871,6 +1207,8 @@ namespace VoxelEngine.Maritime
             rig.GuideGroup   = NewGroup("GuideGroup", root.transform, layer);
             rig.GuideGroup.gameObject.SetActive(false);
 
+            var batch = new DetailBatch();
+
             int cyl = Mathf.Clamp(spec.cylinders, 1, 16);
             float boreScale = spec.boreStroke == EngineBoreStroke.Overbore ? 1.12f
                 : (spec.boreStroke == EngineBoreStroke.Oversquare ? 0.90f : 1.0f);
@@ -881,19 +1219,20 @@ namespace VoxelEngine.Maritime
             if (rig.IsTurbine)
             {
                 rig.CrankPivot.localPosition = Vector3.zero;
-                BuildTurbine(rig, cyl, boreScale, strokeScale, intakeScale, layer);
+                BuildTurbine(rig, batch, cyl, boreScale, strokeScale, intakeScale, layer);
                 rig.BoundsRadius = Mathf.Clamp(0.95f + cyl * 0.03f, 1.02f, 1.55f);
             }
             else
             {
-                // Exact centered crankshaft pivot! Zero baked Y offset inside CrankPivot!
                 rig.CrankPivot.localPosition = new Vector3(0f, CrankY, 0f);
-                float length = BuildPistonEngine(rig, spec.config, cyl, boreScale, strokeScale, spec.cooling, intakeScale, layer);
-                BuildCooling(rig, spec.cooling, spec.config, length, layer);
+                float length = BuildPistonEngine(rig, batch, spec.config, cyl, boreScale, strokeScale, spec.cooling, intakeScale, layer);
+                BuildCooling(rig, batch, spec.cooling, spec.config, length, layer);
                 rig.BoundsRadius = Mathf.Clamp(0.88f + length * 0.36f, 0.98f, 1.65f);
             }
 
-            // Concentric exploded-view deltas (Root lifts smoothly via BakeMinYBounds!)
+            // Flush ALL merged micro-details (hex bolts, washers, ribs, flanges, couplers, clamps)
+            batch.Flush(rig, layer);
+
             rig.RegisterExplode(rig.OilSumpGroup, new Vector3(0f, -0.24f, 0f));
             rig.RegisterExplode(rig.CoolingGroup, new Vector3(0f, 0f, -0.34f));
             if (!rig.IsTurbine)
@@ -906,7 +1245,6 @@ namespace VoxelEngine.Maritime
                 rig.RegisterExplode(rig.ShroudGroup, new Vector3(0f, 0.24f, 0f));
             }
 
-            // Muted leader lines kept strictly within the exploded envelope (never poke below sump)
             AddGuideRod(rig, new Vector3(0f, CrankY - 0.05f, 0f), new Vector3(0f, CrankY - 0.36f, 0f), layer);
             AddGuideRod(rig, new Vector3(0f, 0.14f, 0f), new Vector3(0f, 0.66f, 0f), layer);
             AddGuideRod(rig, new Vector3(0f, 0.02f, -0.24f), new Vector3(0f, 0.02f, -0.82f), layer);
@@ -936,34 +1274,41 @@ namespace VoxelEngine.Maritime
                 Quaternion.FromToRotation(Vector3.up, d.normalized), _guideMat, layer);
         }
 
-        private static Transform AddAuxPulley(EngineWorksRig rig, string name, Transform parent,
+        private static Transform AddAuxPulley(EngineWorksRig rig, DetailBatch batch, string name, Transform parent,
             Vector2 posXY, float z, float radius, float thickness, float ratio, Material mat, int layer)
         {
             var pivot = NewGroup(name, parent, layer);
             pivot.localPosition = new Vector3(posXY.x, posXY.y, z);
-            Prim("Rim", pivot, PrimitiveType.Cylinder, Vector3.zero,
-                new Vector3(radius * 2f, thickness * 0.5f, radius * 2f),
-                Quaternion.Euler(90f, 0f, 0f), mat, layer);
-            Prim("Hub", pivot, PrimitiveType.Cylinder, new Vector3(0f, 0f, -thickness * 0.42f),
-                new Vector3(radius * 0.62f, thickness * 0.25f, radius * 0.62f),
-                Quaternion.Euler(90f, 0f, 0f), _brassMat, layer);
-            // Small asymmetric marker bolt so concentric spinning reads clearly
-            Prim("KeyPin", pivot, PrimitiveType.Cylinder, new Vector3(radius * 0.52f, 0f, -thickness * 0.48f),
-                new Vector3(0.014f, 0.010f, 0.014f), Quaternion.Euler(90f, 0f, 0f), _darkIronMat, layer);
-            // Mounting stand-off boss flush against timing cover behind the pulley
-            Prim("MountBoss", parent, PrimitiveType.Cylinder, new Vector3(posXY.x, posXY.y, z + thickness * 0.62f),
-                new Vector3(radius * 0.85f, thickness * 0.55f, radius * 0.85f),
-                Quaternion.Euler(90f, 0f, 0f), _darkIronMat, layer);
+
+            float ht = thickness * 0.5f;
+            // Flanged multi-step pulley lathe centered strictly on local (0, 0, 0)
+            MeshPart(rig, "GroovedPulley", pivot,
+                MakeLatheZ(new[]
+                {
+                    new Vector2(radius * 1.06f, -ht),
+                    new Vector2(radius * 0.94f, -ht * 0.65f),
+                    new Vector2(radius * 0.94f,  ht * 0.65f),
+                    new Vector2(radius * 1.06f,  ht),
+                }, 32, true), Vector3.zero, Quaternion.identity, mat, layer);
+
+            // Recessed center face + hex nut + marker bolts for clear concentric rotation
+            batch.AddDisc(pivot, _darkIronMat, new Vector3(0f, 0f, -ht * 0.85f), Vector3.forward, radius * 0.52f, 0.008f, 18, 0.72f);
+            batch.AddHexBolt(pivot, _stainlessMat, new Vector3(0f, 0f, -ht), -Vector3.forward, radius * 0.24f, 0.011f);
+            EmitHexRing(batch, pivot, _brassMat, new Vector3(0f, 0f, -ht * 0.95f), -Vector3.forward, radius * 0.42f, 3, 0.006f, 0.006f);
+
+            // Stationary mount boss flush into timing cover
+            batch.AddDisc(parent, _darkIronMat, new Vector3(posXY.x, posXY.y, z + thickness * 0.58f),
+                Vector3.forward, radius * 0.55f, thickness * 0.65f, 16, 0.74f);
 
             rig.AuxPulleys.Add(pivot);
             rig.AuxPulleyRatios.Add(ratio);
             return pivot;
         }
 
-        // ── Sculpted Axial Turbine ───────────────────────────────────────────
+        // ── High-Detail Axial Turbine ────────────────────────────────────────
 
-        private static void BuildTurbine(EngineWorksRig rig, int stages, float boreScale, float strokeScale,
-            float intakeScale, int layer)
+        private static void BuildTurbine(EngineWorksRig rig, DetailBatch batch, int stages,
+            float boreScale, float strokeScale, float intakeScale, int layer)
         {
             float len = Mathf.Clamp(1.05f + stages * 0.06f, 1.10f, 1.85f);
             float rad = Mathf.Clamp(0.28f * boreScale + stages * 0.005f, 0.28f, 0.44f);
@@ -971,6 +1316,10 @@ namespace VoxelEngine.Maritime
             MeshPart(rig, "Cradle", rig.OilSumpGroup,
                 MakeChamferBox(rad * 1.62f, 0.09f, len * 0.72f, 0.018f),
                 new Vector3(0f, -rad - 0.11f, 0f), Quaternion.identity, _darkIronMat, layer);
+            for (int r = -1; r <= 1; r++)
+                batch.AddBox(rig.OilSumpGroup, _castAlumDarkMat,
+                    new Vector3(0f, -rad - 0.105f, r * len * 0.22f), Quaternion.identity,
+                    new Vector3(rad * 1.66f, 0.055f, 0.032f), 0.78f);
 
             float inR = rad * Mathf.Lerp(1.02f, 1.18f, intakeScale * 0.5f);
             MeshPart(rig, "IntakeBell", rig.IntakeGroup,
@@ -981,6 +1330,7 @@ namespace VoxelEngine.Maritime
                     new Vector2(rad * 0.94f, -len * 0.32f),
                     new Vector2(rad * 0.88f, -len * 0.22f),
                 }, 40, true), Vector3.zero, Quaternion.identity, _machSteelMat, layer, rig.IntakeRenderers);
+            EmitHexRing(batch, rig.IntakeGroup, _stainlessMat, new Vector3(0f, 0f, -len * 0.26f), -Vector3.forward, rad * 0.98f, 12, 0.010f, 0.011f);
             rig.RegisterExplode(rig.IntakeGroup, new Vector3(0f, 0f, -0.28f));
 
             MeshPart(rig, "CompressorCasing", rig.Root.transform,
@@ -991,6 +1341,15 @@ namespace VoxelEngine.Maritime
                     new Vector2(rad * 0.84f,  len * 0.04f),
                 }, 40, true), Vector3.zero, Quaternion.identity, _castAlumMat, layer, rig.KnockRenderers);
 
+            // Stiffening flange rings + bolts on compressor case
+            for (int f = 0; f < 3; f++)
+            {
+                float z = Mathf.Lerp(-len * 0.24f, -len * 0.02f, f / 2f);
+                float rr = Mathf.Lerp(rad * 0.95f, rad * 0.87f, f / 2f);
+                batch.AddRing(rig.Root.transform, _castAlumDarkMat, new Vector3(0f, 0f, z), Vector3.forward, rr + 0.032f, rr - 0.008f, 0.024f, 32, 0.84f);
+                EmitHexRing(batch, rig.Root.transform, _stainlessMat, new Vector3(0f, 0f, z - 0.012f), -Vector3.forward, rr + 0.018f, 12, 0.008f, 0.009f);
+            }
+
             MeshPart(rig, "Combustor", rig.ShroudGroup,
                 MakeLatheZ(new[]
                 {
@@ -1000,13 +1359,22 @@ namespace VoxelEngine.Maritime
                     new Vector2(rad * 0.86f, len * 0.28f),
                 }, 40, true), Vector3.zero, Quaternion.identity, _valveMat, layer, rig.KnockRenderers);
 
+            // Copper fuel manifold + clamp brackets
             MeshPart(rig, "FuelManifold", rig.ShroudGroup,
                 MakeLatheZ(new[]
                 {
-                    new Vector2(rad * 1.10f, len * 0.13f),
-                    new Vector2(rad * 1.14f, len * 0.15f),
-                    new Vector2(rad * 1.10f, len * 0.17f),
+                    new Vector2(rad * 1.11f, len * 0.13f),
+                    new Vector2(rad * 1.15f, len * 0.15f),
+                    new Vector2(rad * 1.11f, len * 0.17f),
                 }, 36, true), Vector3.zero, Quaternion.identity, _copperMat, layer, rig.CoolingRenderers);
+            for (int c = 0; c < 6; c++)
+            {
+                float a = c * (Mathf.PI * 2f / 6f);
+                Vector3 dir = new(Mathf.Cos(a), Mathf.Sin(a), 0f);
+                batch.AddBox(rig.ShroudGroup, _stainlessMat,
+                    dir * (rad * 1.12f) + new Vector3(0f, 0f, len * 0.15f),
+                    Quaternion.AngleAxis(a * Mathf.Rad2Deg, Vector3.forward), new Vector3(0.036f, 0.020f, 0.046f), 0.90f);
+            }
 
             MeshPart(rig, "ExhaustNozzle", rig.ExhaustGroup,
                 MakeLatheZ(new[]
@@ -1016,6 +1384,8 @@ namespace VoxelEngine.Maritime
                     new Vector2(rad * 0.54f, len * 0.56f),
                     new Vector2(rad * 0.46f, len * 0.62f),
                 }, 40, true), Vector3.zero, Quaternion.identity, _exhaustMat, layer, rig.ExhaustRenderers);
+            batch.AddRing(rig.ExhaustGroup, _machSteelMat, new Vector3(0f, 0f, len * 0.28f), Vector3.forward, rad * 0.91f, rad * 0.83f, 0.026f, 36, 0.90f);
+            EmitHexRing(batch, rig.ExhaustGroup, _brassMat, new Vector3(0f, 0f, len * 0.268f), -Vector3.forward, rad * 0.88f, 12, 0.008f, 0.009f);
             rig.RegisterExplode(rig.ExhaustGroup, new Vector3(0f, 0f, 0.30f));
 
             var fan = NewGroup("FanPivot", rig.Root.transform, layer);
@@ -1027,8 +1397,8 @@ namespace VoxelEngine.Maritime
                 {
                     new Vector2(0.008f, -0.14f),
                     new Vector2(rad * 0.22f, -0.05f),
-                    new Vector2(rad * 0.28f, 0.04f),
-                }, 28, true), Vector3.zero, Quaternion.identity, _machSteelMat, layer);
+                    new Vector2(rad * 0.28f,  0.04f),
+                }, 32, true), Vector3.zero, Quaternion.identity, _machSteelMat, layer);
 
             int blades = Mathf.Clamp(10 + stages / 2, 10, 18);
             for (int i = 0; i < blades; i++)
@@ -1043,19 +1413,22 @@ namespace VoxelEngine.Maritime
             Prim("RotorShaft", rig.CrankPivot, PrimitiveType.Cylinder, Vector3.zero,
                 new Vector3(0.085f, len * 0.46f, 0.085f), Quaternion.Euler(90f, 0f, 0f), _machSteelMat, layer);
             MeshPart(rig, "OutputGear", rig.CrankPivot,
-                MakeToothedDisc(rad * 0.40f, rad * 0.46f, 0.052f, 24),
+                MakeToothedDisc(rad * 0.40f, rad * 0.46f, 0.052f, 28),
                 new Vector3(0f, 0f, len * 0.65f), Quaternion.identity, _darkIronMat, layer);
 
+            // Braided-style copper feed pipe with Bishop-frame smoothness + hose clamps
+            Vector3 fp0 = new(rad * 0.90f, 0.14f, -len * 0.20f);
+            Vector3 fp3 = new(rad * 0.84f, 0.10f,  len * 0.20f);
             MeshPart(rig, "CoolingBypass", rig.CoolingGroup,
-                MakeSweptTube(new Vector3(rad * 0.88f, 0.14f, -len * 0.20f),
-                    new Vector3(rad * 1.22f, 0.22f, 0.02f),
-                    new Vector3(rad * 0.82f, 0.10f, len * 0.22f), 0.032f, 16, 12, true),
+                MakeSweptCubic(fp0, fp0 + new Vector3(0.20f, 0.08f, 0.08f), fp3 + new Vector3(0.22f, 0.08f, -0.08f), fp3, 0.028f, 20, 14, true),
                 Vector3.zero, Quaternion.identity, _copperMat, layer, rig.CoolingRenderers);
+            batch.AddHoseClamp(rig.CoolingGroup, fp0 + new Vector3(0.06f, 0.02f, 0.02f), Vector3.forward, 0.028f);
+            batch.AddHoseClamp(rig.CoolingGroup, fp3 + new Vector3(0.06f, 0.02f, -0.02f), Vector3.forward, 0.028f);
         }
 
-        // ── Sculpted Compact Piston Engine Layouts ───────────────────────────
+        // ── High-Detail Compact Piston Engine Layouts ────────────────────────
 
-        private static float BuildPistonEngine(EngineWorksRig rig, EngineConfiguration config,
+        private static float BuildPistonEngine(EngineWorksRig rig, DetailBatch batch, EngineConfiguration config,
             int cyl, float boreScale, float strokeScale, EngineCooling cooling, float intakeScale, int layer)
         {
             int perBank = config switch
@@ -1085,92 +1458,145 @@ namespace VoxelEngine.Maritime
                 _                         => 0.30f,
             };
 
-            // Cast-aluminum crankcase centered on CrankY
+            // Cast-aluminum crankcase with horizontal & vertical stiffening ribs
             MeshPart(rig, "Crankcase", rig.Root.transform,
                 MakeChamferBox(caseW, 0.22f, length, 0.032f),
                 new Vector3(0f, CrankY, 0f), Quaternion.identity, _castAlumMat, layer);
 
-            // Finned dark-iron oil sump pan + brass drain plug
-            MeshPart(rig, "OilSump", rig.OilSumpGroup,
-                MakeChamferBox(caseW * 0.94f, 0.12f, length * 0.92f, 0.022f),
-                new Vector3(0f, CrankY - 0.16f, 0f), Quaternion.identity, _darkIronMat, layer);
-            for (int r = -1; r <= 1; r++)
-                Prim("SumpRib", rig.OilSumpGroup, PrimitiveType.Cube,
-                    new Vector3(r * caseW * 0.26f, CrankY - 0.228f, 0f),
-                    new Vector3(0.016f, 0.020f, length * 0.82f), Quaternion.identity, _castAlumMat, layer);
-            Prim("DrainPlug", rig.OilSumpGroup, PrimitiveType.Cylinder,
-                new Vector3(0f, CrankY - 0.18f, length * 0.47f), new Vector3(0.042f, 0.014f, 0.042f),
-                Quaternion.Euler(90f, 0f, 0f), _brassMat, layer);
+            int ribCount = Mathf.Clamp(Mathf.RoundToInt(length / 0.18f), 2, 6);
+            for (int sx = -1; sx <= 1; sx += 2)
+            {
+                float wallX = sx * (caseW * 0.50f + 0.004f);
+                // Horizontal casting belt rib
+                batch.AddBox(rig.Root.transform, _castAlumDarkMat,
+                    new Vector3(wallX, CrankY + 0.01f, 0f), Quaternion.identity, new Vector3(0.014f, 0.022f, length * 0.92f), 0.80f);
+                for (int r = 0; r < ribCount; r++)
+                {
+                    float z = Mathf.Lerp(-length * 0.38f, length * 0.38f, ribCount == 1 ? 0.5f : r / (float)(ribCount - 1));
+                    batch.AddBox(rig.Root.transform, _castAlumDarkMat,
+                        new Vector3(wallX, CrankY, z), Quaternion.identity, new Vector3(0.016f, 0.17f, 0.018f), 0.78f);
+                }
+            }
 
-            // Rear bellhousing / main-seal collar flush against crankcase centerline (CrankY)
+            // Finned aluminum oil pan sump with bolted flange lip & perimeter hex bolts
+            float sumpY = CrankY - 0.16f;
+            float sumpW = caseW * 0.96f;
+            float sumpL = length * 0.94f;
+            MeshPart(rig, "OilSump", rig.OilSumpGroup,
+                MakeChamferBox(sumpW, 0.115f, sumpL, 0.022f),
+                new Vector3(0f, sumpY, 0f), Quaternion.identity, _castAlumDarkMat, layer);
+
+            // Sump top mounting flange + perimeter hex bolts
+            batch.AddBox(rig.OilSumpGroup, _machSteelMat,
+                new Vector3(0f, sumpY + 0.056f, 0f), Quaternion.identity, new Vector3(sumpW + 0.036f, 0.014f, sumpL + 0.036f), 0.86f);
+            int sumpBoltsZ = Mathf.Clamp(Mathf.RoundToInt(sumpL / 0.14f), 3, 7);
+            for (int sx = -1; sx <= 1; sx += 2)
+            for (int i = 0; i < sumpBoltsZ; i++)
+            {
+                float bz = Mathf.Lerp(-sumpL * 0.44f, sumpL * 0.44f, i / (float)(sumpBoltsZ - 1));
+                batch.AddHexBolt(rig.OilSumpGroup, _stainlessMat,
+                    new Vector3(sx * (sumpW * 0.50f + 0.008f), sumpY + 0.049f, bz), -Vector3.up, 0.007f, 0.009f);
+            }
+            // Deep cast cooling fins along bottom of sump
+            for (int r = -2; r <= 2; r++)
+                batch.AddBox(rig.OilSumpGroup, _darkIronMat,
+                    new Vector3(r * sumpW * 0.17f, sumpY - 0.064f, 0f), Quaternion.identity,
+                    new Vector3(0.012f, 0.020f, sumpL * 0.84f), 0.72f);
+            batch.AddHexBolt(rig.OilSumpGroup, _brassMat,
+                new Vector3(0f, sumpY - 0.02f, sumpL * 0.50f), Vector3.forward, 0.016f, 0.014f);
+
+            // Secondary lower oil/coolant transfer pipe clamped along +X crankcase flank (clear of belt!)
+            float oilZ0 = -length * 0.34f, oilZ1 = length * 0.32f;
+            float oilX = caseW * 0.50f + 0.044f;
+            MeshPart(rig, "OilTransferPipe", rig.Root.transform,
+                MakeSweptCubic(
+                    new Vector3(oilX - 0.04f, CrankY - 0.055f, oilZ0),
+                    new Vector3(oilX + 0.02f, CrankY - 0.055f, oilZ0 + 0.04f),
+                    new Vector3(oilX + 0.02f, CrankY - 0.055f, oilZ1 - 0.04f),
+                    new Vector3(oilX - 0.04f, CrankY - 0.055f, oilZ1),
+                    0.014f, 16, 12, true),
+                Vector3.zero, Quaternion.identity, _copperMat, layer);
+            batch.AddHoseClamp(rig.Root.transform, new Vector3(oilX + 0.008f, CrankY - 0.055f, oilZ0 + 0.09f), Vector3.forward, 0.014f, 0.012f);
+            batch.AddHoseClamp(rig.Root.transform, new Vector3(oilX + 0.008f, CrankY - 0.055f, oilZ1 - 0.09f), Vector3.forward, 0.014f, 0.012f);
+
+            // Rear stepped bolted bellhousing collar flush against crankcase centerline
             float rearZ = length * 0.50f;
             MeshPart(rig, "BellhousingCollar", rig.Root.transform,
                 MakeLatheZ(new[]
                 {
                     new Vector2(0.145f, rearZ - 0.015f),
                     new Vector2(0.245f, rearZ + 0.004f),
-                    new Vector2(0.248f, rearZ + 0.026f),
-                    new Vector2(0.215f, rearZ + 0.026f),
-                }, 40, true),
+                    new Vector2(0.258f, rearZ + 0.012f),
+                    new Vector2(0.258f, rearZ + 0.028f),
+                    new Vector2(0.215f, rearZ + 0.028f),
+                }, 44, true),
                 new Vector3(0f, CrankY, 0f), Quaternion.identity, _castAlumMat, layer);
+            EmitHexRing(batch, rig.Root.transform, _stainlessMat,
+                new Vector3(0f, CrankY, rearZ + 0.028f), Vector3.forward, 0.238f, 10, 0.009f, 0.010f);
 
-            // ALL crank children strictly centered at local (0, 0, z) under CrankPivot (which sits at y = CrankY)
+            // ALL crank children strictly centered at local (0, 0, z) under CrankPivot (y = CrankY)
             Prim("Crankshaft", rig.CrankPivot, PrimitiveType.Cylinder,
                 Vector3.zero, new Vector3(0.060f, length * 0.54f, 0.060f),
                 Quaternion.Euler(90f, 0f, 0f), _machSteelMat, layer);
 
-            float flyZ = length * 0.545f;
+            float flyZ = length * 0.548f;
             MeshPart(rig, "FlywheelRing", rig.CrankPivot,
-                MakeToothedDisc(0.200f, 0.225f, 0.036f, 32),
+                MakeToothedDisc(0.200f, 0.228f, 0.036f, 36),
                 new Vector3(0f, 0f, flyZ), Quaternion.identity, _darkIronMat, layer);
-            Prim("FlywheelHub", rig.CrankPivot, PrimitiveType.Cylinder,
-                new Vector3(0f, 0f, flyZ + 0.012f), new Vector3(0.178f, 0.022f, 0.178f),
-                Quaternion.Euler(90f, 0f, 0f), _machSteelMat, layer);
-            for (int b = 0; b < 6; b++)
-            {
-                float ba = b * (Mathf.PI * 2f / 6f);
-                Prim("FlywheelBolt", rig.CrankPivot, PrimitiveType.Cylinder,
-                    new Vector3(Mathf.Cos(ba) * 0.115f, Mathf.Sin(ba) * 0.115f, flyZ + 0.024f),
-                    new Vector3(0.020f, 0.010f, 0.020f), Quaternion.Euler(90f, 0f, 0f), _brassMat, layer);
-            }
+            // Machined recessed flywheel face + lightening ring + hub bolts
+            MeshPart(rig, "FlywheelFace", rig.CrankPivot,
+                MakeLatheZ(new[]
+                {
+                    new Vector2(0.055f, flyZ + 0.006f),
+                    new Vector2(0.125f, flyZ + 0.006f),
+                    new Vector2(0.145f, flyZ + 0.020f),
+                    new Vector2(0.194f, flyZ + 0.020f),
+                    new Vector2(0.194f, flyZ - 0.006f),
+                }, 40, true), Vector3.zero, Quaternion.identity, _machSteelMat, layer);
+            EmitHexRing(batch, rig.CrankPivot, _brassMat, new Vector3(0f, 0f, flyZ + 0.014f), Vector3.forward, 0.090f, 6, 0.010f, 0.010f);
 
-            // Front timing cover plate + centered CrankPulley + mounted Idler/Alt/Tensioner + closed serpentine belt!
+            // Front timing cover + perimeter bolts + V-ribbed crank pulley + aux pulleys + closed ribbed serpentine belt
             float frontZ = -length * 0.545f;
             MeshPart(rig, "TimingCover", rig.Root.transform,
                 MakeChamferBox(caseW * 1.06f, 0.28f, 0.034f, 0.026f),
                 new Vector3(0f, CrankY + 0.065f, frontZ + 0.034f), Quaternion.identity, _castAlumMat, layer);
-
-            const float crankPulleyR = 0.095f;
-            Prim("CrankPulley", rig.CrankPivot, PrimitiveType.Cylinder,
-                new Vector3(0f, 0f, frontZ), new Vector3(crankPulleyR * 2f, 0.022f, crankPulleyR * 2f),
-                Quaternion.Euler(90f, 0f, 0f), _darkIronMat, layer);
-            Prim("CrankPulleyFace", rig.CrankPivot, PrimitiveType.Cylinder,
-                new Vector3(0f, 0f, frontZ - 0.014f), new Vector3(0.105f, 0.012f, 0.105f),
-                Quaternion.Euler(90f, 0f, 0f), _machSteelMat, layer);
-            for (int b = 0; b < 4; b++)
+            for (int i = 0; i < 6; i++)
             {
-                float ba = b * (Mathf.PI * 0.5f);
-                Prim("PulleyBolt", rig.CrankPivot, PrimitiveType.Cylinder,
-                    new Vector3(Mathf.Cos(ba) * 0.045f, Mathf.Sin(ba) * 0.045f, frontZ - 0.022f),
-                    new Vector3(0.016f, 0.008f, 0.016f), Quaternion.Euler(90f, 0f, 0f), _brassMat, layer);
+                float bx = (i % 2 == 0 ? -1f : 1f) * (caseW * 0.44f);
+                float by = CrankY + Mathf.Lerp(-0.04f, 0.17f, (i / 2) / 2f);
+                batch.AddHexBolt(rig.Root.transform, _stainlessMat, new Vector3(bx, by, frontZ + 0.017f), -Vector3.forward, 0.007f, 0.009f);
             }
 
-            // Convex CCW pulley loop so one continuous serpentine belt wraps flush around every single pulley
+            const float crankPulleyR = 0.095f;
+            // Multi-groove V-ribbed crank pulley centered on (0, 0, frontZ)
+            MeshPart(rig, "CrankPulley", rig.CrankPivot,
+                MakeLatheZ(new[]
+                {
+                    new Vector2(crankPulleyR * 1.06f, frontZ - 0.020f),
+                    new Vector2(crankPulleyR * 0.96f, frontZ - 0.012f),
+                    new Vector2(crankPulleyR * 1.02f, frontZ - 0.004f),
+                    new Vector2(crankPulleyR * 0.96f, frontZ + 0.004f),
+                    new Vector2(crankPulleyR * 1.02f, frontZ + 0.012f),
+                    new Vector2(crankPulleyR * 1.06f, frontZ + 0.020f),
+                }, 40, true), Vector3.zero, Quaternion.identity, _darkIronMat, layer);
+            batch.AddDisc(rig.CrankPivot, _machSteelMat, new Vector3(0f, 0f, frontZ - 0.016f), Vector3.forward, 0.056f, 0.010f, 24, 0.92f);
+            batch.AddHexBolt(rig.CrankPivot, _stainlessMat, new Vector3(0f, 0f, frontZ - 0.022f), -Vector3.forward, 0.016f, 0.012f);
+            EmitHexRing(batch, rig.CrankPivot, _brassMat, new Vector3(0f, 0f, frontZ - 0.021f), -Vector3.forward, 0.040f, 4, 0.007f, 0.008f);
+
             Vector2 pCrank = new(0f, CrankY);
             Vector2 pRight = new(0.150f, CrankY + 0.115f);
             Vector2 pTop   = new(0f, CrankY + 0.185f);
             Vector2 pLeft  = new(-0.150f, CrankY + 0.115f);
-
             const float rRight = 0.044f, rTop = 0.035f, rLeft = 0.048f;
-            AddAuxPulley(rig, "AltPulley", rig.Root.transform, pRight, frontZ, rRight, 0.032f, -crankPulleyR / rRight, _machSteelMat, layer);
-            AddAuxPulley(rig, "Tensioner", rig.Root.transform, pTop,   frontZ, rTop,   0.030f, -crankPulleyR / rTop,   _darkIronMat, layer);
-            AddAuxPulley(rig, "CamPulley", rig.Root.transform, pLeft,  frontZ, rLeft,  0.032f, -crankPulleyR / rLeft,  _machSteelMat, layer);
+            AddAuxPulley(rig, batch, "AltPulley", rig.Root.transform, pRight, frontZ, rRight, 0.032f, -crankPulleyR / rRight, _machSteelMat, layer);
+            AddAuxPulley(rig, batch, "Tensioner", rig.Root.transform, pTop,   frontZ, rTop,   0.030f, -crankPulleyR / rTop,   _darkIronMat, layer);
+            AddAuxPulley(rig, batch, "CamPulley", rig.Root.transform, pLeft,  frontZ, rLeft,  0.032f, -crankPulleyR / rLeft,  _machSteelMat, layer);
 
             MeshPart(rig, "SerpentineBelt", rig.Root.transform,
                 MakeClosedBeltLoop(
                     new[] { pCrank, pRight, pTop, pLeft },
                     new[] { crankPulleyR, rRight, rTop, rLeft },
-                    frontZ, 0.026f, 0.012f),
+                    frontZ, 0.028f, 0.013f),
                 Vector3.zero, Quaternion.identity, _rubberMat, layer);
 
             if (config == EngineConfiguration.Radial)
@@ -1181,23 +1607,22 @@ namespace VoxelEngine.Maritime
                     var rot = Quaternion.AngleAxis(angDeg, Vector3.forward);
                     Vector3 axis = rot * Vector3.up;
                     Vector3 side = rot * Vector3.right;
-                    AddSculptedCylinder(rig, new Vector3(0f, CrankY, 0f), axis, side, rot, cylRad, cylLen,
+                    AddSculptedCylinder(rig, batch, new Vector3(0f, CrankY, 0f), axis, side, rot, cylRad, cylLen,
                         i * (Mathf.PI * 2f / cyl), airFins, layer);
                     Vector3 port = new Vector3(0f, CrankY, 0.02f) + axis * (cylLen + 0.04f);
-                    MeshPart(rig, "PortFlange", rig.ExhaustGroup,
-                        MakeChamferBox(0.056f, 0.018f, 0.056f, 0.004f), port, rot, _machSteelMat, layer);
+                    Vector3 dst = new Vector3(0f, CrankY, 0.22f) + axis * 0.24f;
+                    batch.AddBox(rig.ExhaustGroup, _machSteelMat, port, rot, new Vector3(0.056f, 0.016f, 0.056f), 0.90f);
                     MeshPart(rig, "RadialPipe", rig.ExhaustGroup,
-                        MakeSweptTube(port, port + new Vector3(0f, 0f, 0.14f),
-                            new Vector3(0f, CrankY, 0.22f) + axis * 0.24f, 0.022f, 12, 12, true),
+                        MakeSweptCubic(port, port + axis * 0.06f + Vector3.forward * 0.06f, dst - Vector3.forward * 0.08f, dst, 0.022f, 16, 12, true),
                         Vector3.zero, Quaternion.identity, _exhaustMat, layer, rig.ExhaustRenderers);
                 }
                 MeshPart(rig, "RadialCollector", rig.ExhaustGroup,
                     MakeLatheZ(new[]
                     {
                         new Vector2(0.24f, 0.20f), new Vector2(0.28f, 0.23f), new Vector2(0.24f, 0.26f)
-                    }, 36, true), new Vector3(0f, CrankY, 0f), Quaternion.identity, _exhaustMat, layer, rig.ExhaustRenderers);
+                    }, 40, true), new Vector3(0f, CrankY, 0f), Quaternion.identity, _exhaustMat, layer, rig.ExhaustRenderers);
                 rig.RegisterExplode(rig.ExhaustGroup, new Vector3(0f, 0f, 0.30f));
-                BuildSplitIntake(rig, config, length, intakeScale, layer);
+                BuildSplitIntake(rig, batch, config, length, intakeScale, layer);
                 return length;
             }
 
@@ -1225,64 +1650,86 @@ namespace VoxelEngine.Maritime
                 var bankExhaust = NewGroup($"ExhaustBank_{b}", rig.ExhaustGroup, layer);
                 float outSign = ang < -5f ? -1f : 1f;
                 Vector3 bankOrigin = new Vector3(0f, CrankY, 0f);
-                Vector3 colEnd = bankOrigin + axis * (cylLen * 0.56f) + sideDir * (outSign * 0.24f) + new Vector3(0f, -0.02f, length * 0.42f);
+                Vector3 colStart = bankOrigin + axis * (cylLen * 0.55f) + sideDir * (outSign * 0.24f) + new Vector3(0f, -0.02f, zStart);
+                Vector3 colEnd   = bankOrigin + axis * (cylLen * 0.55f) + sideDir * (outSign * 0.24f) + new Vector3(0f, -0.02f, length * 0.44f);
 
                 for (int i = 0; i < count; i++)
                 {
                     float z = zStart + i * spacing;
                     Vector3 origin = bankOrigin + new Vector3(0f, 0f, z);
-                    AddSculptedCylinder(rig, origin, axis, sideDir, rot, cylRad, cylLen,
+                    AddSculptedCylinder(rig, batch, origin, axis, sideDir, rot, cylRad, cylLen,
                         (placed + i) * 1.37f, airFins, layer);
 
+                    // Stepped bolted exhaust flange + Bishop-frame mandrel-bent header tube
                     Vector3 port = origin + axis * (cylLen + 0.04f) + sideDir * (outSign * cylRad * 0.85f);
-                    MeshPart(rig, "ExhaustFlange", bankExhaust,
-                        MakeChamferBox(0.022f, 0.056f, 0.058f, 0.004f), port, rot, _machSteelMat, layer);
-                    Vector3 mid = port + sideDir * (outSign * 0.12f) + new Vector3(0f, -0.02f, 0.04f);
-                    Vector3 join = bankOrigin + axis * (cylLen * 0.55f) + sideDir * (outSign * 0.24f) + new Vector3(0f, -0.03f, z + 0.04f);
+                    Vector3 outDir = sideDir * outSign;
+                    batch.AddBox(bankExhaust, _machSteelMat, port, rot, new Vector3(0.020f, 0.056f, 0.062f), 0.88f);
+                    batch.AddHexBolt(bankExhaust, _stainlessMat, port + axis * 0.020f + outDir * 0.012f, outDir, 0.005f, 0.007f);
+                    batch.AddHexBolt(bankExhaust, _stainlessMat, port - axis * 0.020f + outDir * 0.012f, outDir, 0.005f, 0.007f);
+
+                    Vector3 join = bankOrigin + axis * (cylLen * 0.55f) + outDir * 0.24f + new Vector3(0f, -0.02f, z + 0.04f);
+                    Vector3 c1 = port + outDir * 0.085f;
+                    Vector3 c2 = join + Vector3.up * 0.065f - Vector3.forward * 0.03f;
                     MeshPart(rig, "HeaderTube", bankExhaust,
-                        MakeSweptTube(port, mid, join, 0.022f, 12, 12, true),
+                        MakeSweptCubic(port, c1, c2, join, 0.021f, 16, 12, true),
                         Vector3.zero, Quaternion.identity, _exhaustMat, layer, rig.ExhaustRenderers);
+                    // Collector collar ring
+                    batch.AddRing(bankExhaust, _darkIronMat, join, Vector3.forward, 0.044f, 0.034f, 0.016f, 16, 0.78f);
                 }
 
                 MeshPart(rig, $"Collector_{b}", bankExhaust,
-                    MakeSweptTube(bankOrigin + axis * (cylLen * 0.55f) + sideDir * (outSign * 0.24f) + new Vector3(0f, -0.03f, zStart),
-                        bankOrigin + axis * (cylLen * 0.54f) + sideDir * (outSign * 0.24f),
-                        colEnd, 0.038f, 14, 14, true),
+                    MakeSweptCubic(colStart, colStart + Vector3.forward * 0.14f, colEnd - Vector3.forward * 0.14f, colEnd,
+                        0.036f, 16, 14, true),
                     Vector3.zero, Quaternion.identity, _exhaustMat, layer, rig.ExhaustRenderers);
                 rig.RegisterExplode(bankExhaust, sideDir * (outSign * 0.20f) + axis * 0.08f);
 
-                // Sculpted valve cover + brass filler cap + capped copper fuel rail
+                // Multi-stepped ribbed valve cover + recessed dark trough + perimeter bolts + coil bosses + knurled brass cap
                 Vector3 coverPos = bankOrigin + axis * (cylLen + 0.145f);
                 float coverLen = count * spacing + 0.06f;
+                float coverW = cylRad * 2.25f;
                 MeshPart(rig, $"ValveCover_{b}", bankCover,
-                    MakeChamferBox(cylRad * 2.25f, 0.078f, coverLen, 0.016f),
+                    MakeChamferBox(coverW, 0.072f, coverLen, 0.016f),
                     coverPos, rot, _valveMat, layer);
-                Prim("OilFillerCap", bankCover, PrimitiveType.Cylinder,
-                    coverPos + axis * 0.045f + new Vector3(0f, 0f, -coverLen * 0.26f),
-                    new Vector3(0.052f, 0.016f, 0.052f), rot, _brassMat, layer);
+                // Recessed dark trough along valve cover center
+                batch.AddBox(bankCover, _valveRecessMat, coverPos + axis * 0.035f, rot,
+                    new Vector3(coverW * 0.42f, 0.012f, coverLen * 0.88f), 0.70f);
+                // Perimeter hex bolts + raised coil/injector bosses
+                for (int i = 0; i < count; i++)
+                {
+                    float z = zStart + i * spacing;
+                    Vector3 cz = coverPos + new Vector3(0f, 0f, z);
+                    batch.AddDisc(bankCover, _darkIronMat, cz + axis * 0.044f, axis, 0.022f, 0.018f, 12, 0.82f);
+                    batch.AddHexBolt(bankCover, _stainlessMat, cz + axis * 0.036f + sideDir * (coverW * 0.41f), axis, 0.0055f, 0.008f);
+                    batch.AddHexBolt(bankCover, _stainlessMat, cz + axis * 0.036f - sideDir * (coverW * 0.41f), axis, 0.0055f, 0.008f);
+                }
+                // Knurled stepped brass oil filler cap
+                Vector3 capPos = coverPos + axis * 0.046f + new Vector3(0f, 0f, -coverLen * 0.28f);
+                batch.AddDisc(bankCover, _brassMat, capPos, axis, 0.026f, 0.022f, 18, 0.96f);
+                batch.AddDisc(bankCover, _brassMat, capPos + axis * 0.013f, axis, 0.021f, 0.010f, 10, 1.0f);
 
+                // Capped copper fuel rail with T-junction injector bosses
                 Vector3 railPos = coverPos - sideDir * (outSign * cylRad * 1.15f);
                 float railHalfLen = count * spacing * 0.44f;
                 Prim("FuelRail", bankCover, PrimitiveType.Cylinder,
                     railPos, new Vector3(0.020f, railHalfLen, 0.020f),
                     rot * Quaternion.Euler(90f, 0f, 0f), _copperMat, layer);
-                // Solid brass end-caps closing both ends of every copper fuel rail
-                Prim("FuelRailCapF", bankCover, PrimitiveType.Cylinder,
-                    railPos + new Vector3(0f, 0f, -railHalfLen), new Vector3(0.028f, 0.012f, 0.028f),
-                    rot * Quaternion.Euler(90f, 0f, 0f), _brassMat, layer);
-                Prim("FuelRailCapR", bankCover, PrimitiveType.Cylinder,
-                    railPos + new Vector3(0f, 0f, railHalfLen), new Vector3(0.028f, 0.012f, 0.028f),
-                    rot * Quaternion.Euler(90f, 0f, 0f), _brassMat, layer);
-                rig.RegisterExplode(bankCover, axis * 0.18f);
+                batch.AddDisc(bankCover, _brassMat, railPos + new Vector3(0f, 0f, -railHalfLen), Vector3.forward, 0.015f, 0.016f, 12, 0.96f);
+                batch.AddDisc(bankCover, _brassMat, railPos + new Vector3(0f, 0f,  railHalfLen), Vector3.forward, 0.015f, 0.016f, 12, 0.96f);
+                for (int i = 0; i < count; i++)
+                {
+                    float z = zStart + i * spacing;
+                    batch.AddRing(bankCover, _brassMat, railPos + new Vector3(0f, 0f, z - railPos.z), Vector3.forward, 0.017f, 0.009f, 0.020f, 12, 0.92f);
+                }
 
+                rig.RegisterExplode(bankCover, axis * 0.18f);
                 placed += count;
             }
 
-            BuildSplitIntake(rig, config, length, intakeScale, layer);
+            BuildSplitIntake(rig, batch, config, length, intakeScale, layer);
             return length;
         }
 
-        private static void AddSculptedCylinder(EngineWorksRig rig, Vector3 origin, Vector3 axis,
+        private static void AddSculptedCylinder(EngineWorksRig rig, DetailBatch batch, Vector3 origin, Vector3 axis,
             Vector3 side, Quaternion rot, float rad, float len, float phase, bool airFins, int layer)
         {
             Vector3 mid = origin + axis * (len * 0.5f + 0.04f);
@@ -1299,8 +1746,7 @@ namespace VoxelEngine.Maritime
                 for (int f = 0; f < 5; f++)
                 {
                     Vector3 fp = origin + axis * (len * (0.18f + f * 0.16f) + 0.04f);
-                    Prim("Fin", rig.CoolingGroup, PrimitiveType.Cylinder, fp,
-                        new Vector3(rad * 2.48f, 0.008f, rad * 2.48f), rot, _darkIronMat, layer, rig.CoolingRenderers);
+                    batch.AddDisc(rig.CoolingGroup, _darkIronMat, fp, axis, rad * 1.24f, 0.012f, 24, 0.78f);
                 }
             }
 
@@ -1322,115 +1768,150 @@ namespace VoxelEngine.Maritime
             rig.PistonStroke.Add(Mathf.Min(0.024f, len * 0.11f));
         }
 
-        /// <summary>Closed sculpted aluminum intake plenum with rear bolted end-cap, bolted port flanges, throttle body & pleated filter.</summary>
-        private static void BuildSplitIntake(EngineWorksRig rig, EngineConfiguration config,
+        private static void BuildSplitIntake(EngineWorksRig rig, DetailBatch batch, EngineConfiguration config,
             float length, float intakeScale, int layer)
         {
             float y = config == EngineConfiguration.Boxer ? 0.25f
                 : config == EngineConfiguration.Radial ? 0.50f
                 : 0.40f;
             float baseX = config == EngineConfiguration.Inline ? -0.18f : 0f;
-            float plW = 0.16f * Mathf.Clamp(intakeScale, 0.85f, 1.25f);
+            float plW = 0.17f * Mathf.Clamp(intakeScale, 0.85f, 1.25f);
             float plLen = Mathf.Clamp(length * 0.68f, 0.34f, 0.96f);
 
+            // Ribbed cast-aluminum plenum
             MeshPart(rig, "IntakePlenum", rig.IntakeGroup,
-                MakeChamferBox(plW, 0.11f, plLen, 0.024f),
+                MakeChamferBox(plW, 0.112f, plLen, 0.024f),
                 new Vector3(baseX, y, 0f), Quaternion.identity, _intakeMat, layer, rig.IntakeRenderers);
 
-            // Machined bolted rear end-cap closing the rear of the intake plenum cleanly
+            // Transverse cast reinforcement ribs + longitudinal split seam flange with hex bolts
+            int ribs = Mathf.Clamp(Mathf.RoundToInt(plLen / 0.14f), 3, 7);
+            for (int r = 0; r < ribs; r++)
+            {
+                float rz = Mathf.Lerp(-plLen * 0.40f, plLen * 0.40f, r / (float)(ribs - 1));
+                batch.AddBox(rig.IntakeGroup, _castAlumDarkMat,
+                    new Vector3(baseX, y + 0.056f, rz), Quaternion.identity, new Vector3(plW * 0.94f, 0.014f, 0.016f), 0.88f);
+            }
+            for (int sx = -1; sx <= 1; sx += 2)
+            {
+                batch.AddBox(rig.IntakeGroup, _castAlumDarkMat,
+                    new Vector3(baseX + sx * (plW * 0.51f), y, 0f), Quaternion.identity, new Vector3(0.016f, 0.018f, plLen * 0.96f), 0.82f);
+                for (int r = 0; r < ribs; r++)
+                {
+                    float rz = Mathf.Lerp(-plLen * 0.40f, plLen * 0.40f, r / (float)(ribs - 1));
+                    batch.AddHexBolt(rig.IntakeGroup, _stainlessMat,
+                        new Vector3(baseX + sx * (plW * 0.515f), y + 0.009f, rz), Vector3.up, 0.0055f, 0.007f);
+                }
+            }
+            // MAP/temp sensor boss on plenum top rear
+            batch.AddDisc(rig.IntakeGroup, _brassMat, new Vector3(baseX + plW * 0.25f, y + 0.064f, plLen * 0.30f), Vector3.up, 0.016f, 0.024f, 12, 0.94f);
+
+            // Machined bolted rear end-cap
             float rearCapZ = plLen * 0.50f + 0.010f;
             MeshPart(rig, "PlenumRearCap", rig.IntakeGroup,
-                MakeChamferBox(plW * 1.04f, 0.116f, 0.022f, 0.020f),
+                MakeChamferBox(plW * 1.05f, 0.118f, 0.022f, 0.020f),
                 new Vector3(baseX, y, rearCapZ), Quaternion.identity, _machSteelMat, layer, rig.IntakeRenderers);
             for (int sx = -1; sx <= 1; sx += 2)
             for (int sy = -1; sy <= 1; sy += 2)
-            {
-                Prim("CapBolt", rig.IntakeGroup, PrimitiveType.Cylinder,
-                    new Vector3(baseX + sx * plW * 0.34f, y + sy * 0.032f, rearCapZ + 0.012f),
-                    new Vector3(0.014f, 0.008f, 0.014f), Quaternion.Euler(90f, 0f, 0f), _brassMat, layer);
-            }
+                batch.AddHexBolt(rig.IntakeGroup, _stainlessMat,
+                    new Vector3(baseX + sx * plW * 0.34f, y + sy * 0.032f, rearCapZ + 0.011f), Vector3.forward, 0.007f, 0.009f);
 
-            // Bolted cross-runners with port flanges where they meet the cylinder heads
+            // Bishop-frame mandrel-bent cross-runners with silicone couplers, hose clamps & bolted port flanges
             bool twin = config == EngineConfiguration.V || config == EngineConfiguration.Boxer || config == EngineConfiguration.W;
             for (int r = -1; r <= 1; r++)
             {
                 float z = r * plLen * 0.32f;
                 if (twin)
                 {
-                    Vector3 dstL = new(-0.20f, y - 0.18f, z);
-                    Vector3 dstR = new( 0.20f, y - 0.18f, z);
-                    MeshPart(rig, "RunnerL", rig.IntakeGroup,
-                        MakeSweptTube(new Vector3(baseX - plW * 0.35f, y - 0.03f, z),
-                            new Vector3(baseX - plW * 0.85f, y - 0.09f, z), dstL, 0.024f, 10, 10, true),
-                        Vector3.zero, Quaternion.identity, _castAlumMat, layer, rig.IntakeRenderers);
-                    MeshPart(rig, "RunnerR", rig.IntakeGroup,
-                        MakeSweptTube(new Vector3(baseX + plW * 0.35f, y - 0.03f, z),
-                            new Vector3(baseX + plW * 0.85f, y - 0.09f, z), dstR, 0.024f, 10, 10, true),
-                        Vector3.zero, Quaternion.identity, _castAlumMat, layer, rig.IntakeRenderers);
-                    MeshPart(rig, "IntakeFlangeL", rig.IntakeGroup,
-                        MakeChamferBox(0.064f, 0.018f, 0.064f, 0.004f), dstL, Quaternion.identity, _machSteelMat, layer);
-                    MeshPart(rig, "IntakeFlangeR", rig.IntakeGroup,
-                        MakeChamferBox(0.064f, 0.018f, 0.064f, 0.004f), dstR, Quaternion.identity, _machSteelMat, layer);
+                    for (int side = -1; side <= 1; side += 2)
+                    {
+                        Vector3 src = new(baseX + side * plW * 0.42f, y - 0.02f, z);
+                        Vector3 dst = new(side * 0.20f, y - 0.18f, z);
+                        MeshPart(rig, "Runner", rig.IntakeGroup,
+                            MakeSweptCubic(src, src + new Vector3(side * 0.08f, -0.02f, 0f), dst + Vector3.up * 0.09f, dst, 0.023f, 14, 12, true),
+                            Vector3.zero, Quaternion.identity, _copperMat, layer, rig.IntakeRenderers);
+                        // Silicone coupler sleeve + stainless clamps + bolted head port flange
+                        Vector3 mid = (src + dst) * 0.5f + new Vector3(side * 0.025f, 0.01f, 0f);
+                        Vector3 tan = (dst - src).normalized;
+                        batch.AddRing(rig.IntakeGroup, _siliconeMat, mid, tan, 0.027f, 0.022f, 0.042f, 14, 0.85f);
+                        batch.AddHoseClamp(rig.IntakeGroup, mid - tan * 0.015f, tan, 0.027f, 0.009f);
+                        batch.AddHoseClamp(rig.IntakeGroup, mid + tan * 0.015f, tan, 0.027f, 0.009f);
+                        batch.AddBox(rig.IntakeGroup, _machSteelMat, dst, Quaternion.identity, new Vector3(0.064f, 0.016f, 0.064f), 0.90f);
+                        batch.AddHexBolt(rig.IntakeGroup, _stainlessMat, dst + new Vector3(0.021f, 0.008f, 0.021f), Vector3.up, 0.005f, 0.007f);
+                        batch.AddHexBolt(rig.IntakeGroup, _stainlessMat, dst + new Vector3(-0.021f, 0.008f, -0.021f), Vector3.up, 0.005f, 0.007f);
+                    }
                 }
                 else
                 {
+                    Vector3 src = new(baseX, y - 0.04f, z);
                     Vector3 dst = new(0f, y - 0.20f, z);
                     MeshPart(rig, "Runner", rig.IntakeGroup,
-                        MakeSweptTube(new Vector3(baseX, y - 0.04f, z),
-                            new Vector3(baseX * 0.5f, y - 0.12f, z), dst, 0.026f, 10, 10, true),
-                        Vector3.zero, Quaternion.identity, _castAlumMat, layer, rig.IntakeRenderers);
-                    MeshPart(rig, "IntakeFlange", rig.IntakeGroup,
-                        MakeChamferBox(0.068f, 0.018f, 0.068f, 0.004f), dst, Quaternion.identity, _machSteelMat, layer);
+                        MakeSweptCubic(src, src + Vector3.down * 0.07f, dst + Vector3.up * 0.08f, dst, 0.025f, 14, 12, true),
+                        Vector3.zero, Quaternion.identity, _copperMat, layer, rig.IntakeRenderers);
+                    Vector3 mid = (src + dst) * 0.5f;
+                    Vector3 tan = (dst - src).normalized;
+                    batch.AddRing(rig.IntakeGroup, _siliconeMat, mid, tan, 0.029f, 0.024f, 0.040f, 14, 0.85f);
+                    batch.AddHoseClamp(rig.IntakeGroup, mid, tan, 0.029f, 0.010f);
+                    batch.AddBox(rig.IntakeGroup, _machSteelMat, dst, Quaternion.identity, new Vector3(0.068f, 0.016f, 0.068f), 0.90f);
                 }
             }
 
-            // Cleanly aligned front throttle body + brass clamp collar + pleated cone filter (clear of belt!)
-            Vector3 neck = new(baseX, y, -plLen * 0.56f);
+            // Bolted throttle body collar + matte silicone coupler + dual stainless worm-gear clamps + 36-pleat conical air filter!
+            Vector3 neck = new(baseX, y, -plLen * 0.54f);
             Prim("ThrottleBody", rig.IntakeGroup, PrimitiveType.Cylinder, neck,
-                new Vector3(0.105f, 0.045f, 0.105f), Quaternion.Euler(90f, 0f, 0f), _machSteelMat, layer, rig.IntakeRenderers);
-            Prim("ClampCollar", rig.IntakeGroup, PrimitiveType.Cylinder, neck + new Vector3(0f, 0f, -0.045f),
-                new Vector3(0.118f, 0.012f, 0.118f), Quaternion.Euler(90f, 0f, 0f), _brassMat, layer);
+                new Vector3(0.106f, 0.040f, 0.106f), Quaternion.Euler(90f, 0f, 0f), _machSteelMat, layer, rig.IntakeRenderers);
+            EmitHexRing(batch, rig.IntakeGroup, _stainlessMat, neck + new Vector3(0f, 0f, 0.036f), Vector3.forward, 0.056f, 6, 0.006f, 0.008f);
+
+            // Silicone coupler sleeve connecting throttle body to filter collar
+            Vector3 coup = neck + new Vector3(0f, 0f, -0.052f);
+            batch.AddRing(rig.IntakeGroup, _siliconeMat, coup, Vector3.forward, 0.061f, 0.050f, 0.046f, 24, 0.80f);
+            batch.AddHoseClamp(rig.IntakeGroup, coup + new Vector3(0f, 0f,  0.015f), Vector3.forward, 0.061f, 0.012f);
+            batch.AddHoseClamp(rig.IntakeGroup, coup + new Vector3(0f, 0f, -0.015f), Vector3.forward, 0.061f, 0.012f);
+
+            // True 3D radially pleated conical air filter + spun-metal end cap
+            Vector3 fStart = neck + new Vector3(0f, 0f, -0.072f);
             MeshPart(rig, "AirFilterCone", rig.IntakeGroup,
-                MakeLatheZ(new[]
-                {
-                    new Vector2(0.062f, -0.01f),
-                    new Vector2(0.074f, -0.10f),
-                    new Vector2(0.052f, -0.19f),
-                    new Vector2(0.008f, -0.20f),
-                }, 32, true),
-                neck + new Vector3(0f, 0f, -0.045f), Quaternion.identity, _filterMat, layer, rig.IntakeRenderers);
+                MakePleatedCone(0.074f, 0.054f, 0.175f, 32),
+                fStart, Quaternion.identity, _filterMat, layer, rig.IntakeRenderers);
+            batch.AddDisc(rig.IntakeGroup, _stainlessMat, fStart + new Vector3(0f, 0f, -0.178f), Vector3.forward, 0.056f, 0.012f, 28, 0.96f);
+            batch.AddHexBolt(rig.IntakeGroup, _darkIronMat, fStart + new Vector3(0f, 0f, -0.184f), -Vector3.forward, 0.011f, 0.008f);
         }
 
-        private static void BuildCooling(EngineWorksRig rig, EngineCooling cooling,
+        private static void BuildCooling(EngineWorksRig rig, DetailBatch batch, EngineCooling cooling,
             EngineConfiguration config, float length, int layer)
         {
             if (cooling == EngineCooling.Air) return;
 
             if (cooling == EngineCooling.RawWater)
             {
-                // Side-mounted heat exchanger + pipes cleanly routed along +X side (NEVER across front pulleys!)
+                Vector3 hxPos = new(0.32f, CrankY + 0.02f, 0f);
                 MeshPart(rig, "HeatExchanger", rig.CoolingGroup,
                     MakeLatheZ(new[]
                     {
                         new Vector2(0.088f, -length * 0.30f),
                         new Vector2(0.095f,  0f),
                         new Vector2(0.088f,  length * 0.30f),
-                    }, 32, true),
-                    new Vector3(0.32f, CrankY + 0.02f, 0f), Quaternion.identity, _copperMat, layer, rig.CoolingRenderers);
+                    }, 36, true), hxPos, Quaternion.identity, _copperMat, layer, rig.CoolingRenderers);
+                // Dual mounting clamp straps around heat exchanger
+                batch.AddRing(rig.CoolingGroup, _stainlessMat, hxPos + new Vector3(0f, 0f, -length * 0.16f), Vector3.forward, 0.099f, 0.091f, 0.020f, 28, 0.90f);
+                batch.AddRing(rig.CoolingGroup, _stainlessMat, hxPos + new Vector3(0f, 0f,  length * 0.16f), Vector3.forward, 0.099f, 0.091f, 0.020f, 28, 0.90f);
+
+                Vector3 wi0 = new(0.32f, CrankY + 0.09f, -length * 0.24f);
+                Vector3 wi3 = new(0.18f, CrankY + 0.06f, -length * 0.14f);
                 MeshPart(rig, "WaterPipeIn", rig.CoolingGroup,
-                    MakeSweptTube(new Vector3(0.32f, CrankY + 0.09f, -length * 0.24f),
-                        new Vector3(0.28f, CrankY + 0.12f, -length * 0.18f),
-                        new Vector3(0.18f, CrankY + 0.06f, -length * 0.14f), 0.022f, 12, 10, true),
+                    MakeSweptCubic(wi0, wi0 + Vector3.up * 0.06f, wi3 + new Vector3(0.06f, 0.06f, 0f), wi3, 0.022f, 16, 12, true),
                     Vector3.zero, Quaternion.identity, _copperMat, layer, rig.CoolingRenderers);
+                batch.AddHoseClamp(rig.CoolingGroup, wi0 + Vector3.up * 0.02f, Vector3.up, 0.022f, 0.011f);
+
+                Vector3 wo0 = new(0.32f, CrankY - 0.06f, length * 0.20f);
+                Vector3 wo3 = new(0.18f, CrankY - 0.04f, length * 0.32f);
                 MeshPart(rig, "WaterPipeOut", rig.CoolingGroup,
-                    MakeSweptTube(new Vector3(0.32f, CrankY - 0.06f, length * 0.20f),
-                        new Vector3(0.28f, CrankY - 0.10f, length * 0.28f),
-                        new Vector3(0.18f, CrankY - 0.04f, length * 0.32f), 0.022f, 12, 10, true),
+                    MakeSweptCubic(wo0, wo0 + new Vector3(0f, -0.05f, 0.05f), wo3 + new Vector3(0.06f, -0.05f, 0f), wo3, 0.022f, 16, 12, true),
                     Vector3.zero, Quaternion.identity, _rubberMat, layer, rig.CoolingRenderers);
+                batch.AddHoseClamp(rig.CoolingGroup, wo0 + new Vector3(0f, -0.018f, 0.01f), Vector3.forward, 0.022f, 0.011f);
                 return;
             }
 
-            // Closed-loop radiator + expansion tank + side-routed hoses (zero crossings over front belt)
+            // Closed-loop radiator + expansion tank + side-routed Bishop-frame hoses + stainless clamps
             float radZ = -length * 0.72f;
             float radW = config == EngineConfiguration.Boxer ? 0.74f : 0.58f;
             MeshPart(rig, "RadiatorFrame", rig.CoolingGroup,
@@ -1439,19 +1920,24 @@ namespace VoxelEngine.Maritime
             Prim("RadiatorCore", rig.CoolingGroup, PrimitiveType.Cube,
                 new Vector3(0f, CrankY + 0.08f, radZ - 0.004f), new Vector3(radW - 0.085f, 0.35f, 0.055f),
                 Quaternion.identity, _copperMat, layer, rig.CoolingRenderers);
-            Prim("ExpansionTank", rig.CoolingGroup, PrimitiveType.Cylinder,
-                new Vector3(radW * 0.40f, CrankY + 0.27f, radZ + 0.07f), new Vector3(0.095f, 0.070f, 0.095f),
-                Quaternion.identity, _brassMat, layer, rig.CoolingRenderers);
+            batch.AddDisc(rig.CoolingGroup, _brassMat, new Vector3(radW * 0.40f, CrankY + 0.27f, radZ + 0.07f), Vector3.up, 0.048f, 0.14f, 20, 0.94f);
+            batch.AddDisc(rig.CoolingGroup, _darkIronMat, new Vector3(radW * 0.40f, CrankY + 0.345f, radZ + 0.07f), Vector3.up, 0.030f, 0.018f, 12, 0.85f);
+
+            Vector3 uh0 = new(radW * 0.34f, CrankY + 0.22f, radZ + 0.04f);
+            Vector3 uh3 = new(0.20f, CrankY + 0.14f, -length * 0.36f);
             MeshPart(rig, "UpperHose", rig.CoolingGroup,
-                MakeSweptTube(new Vector3(radW * 0.34f, CrankY + 0.22f, radZ + 0.04f),
-                    new Vector3(radW * 0.40f, CrankY + 0.22f, radZ * 0.65f),
-                    new Vector3(0.20f, CrankY + 0.14f, -length * 0.36f), 0.024f, 12, 10, true),
+                MakeSweptCubic(uh0, uh0 + Vector3.forward * 0.10f, uh3 - Vector3.forward * 0.10f, uh3, 0.024f, 16, 12, true),
                 Vector3.zero, Quaternion.identity, _rubberMat, layer, rig.CoolingRenderers);
+            batch.AddHoseClamp(rig.CoolingGroup, uh0 + Vector3.forward * 0.025f, Vector3.forward, 0.024f);
+            batch.AddHoseClamp(rig.CoolingGroup, uh3 - Vector3.forward * 0.025f, Vector3.forward, 0.024f);
+
+            Vector3 lh0 = new(-radW * 0.34f, CrankY - 0.08f, radZ + 0.04f);
+            Vector3 lh3 = new(-0.20f, CrankY - 0.06f, -length * 0.36f);
             MeshPart(rig, "LowerHose", rig.CoolingGroup,
-                MakeSweptTube(new Vector3(-radW * 0.34f, CrankY - 0.08f, radZ + 0.04f),
-                    new Vector3(-radW * 0.40f, CrankY - 0.10f, radZ * 0.65f),
-                    new Vector3(-0.20f, CrankY - 0.06f, -length * 0.36f), 0.024f, 12, 10, true),
+                MakeSweptCubic(lh0, lh0 + Vector3.forward * 0.10f, lh3 - Vector3.forward * 0.10f, lh3, 0.024f, 16, 12, true),
                 Vector3.zero, Quaternion.identity, _rubberMat, layer, rig.CoolingRenderers);
+            batch.AddHoseClamp(rig.CoolingGroup, lh0 + Vector3.forward * 0.025f, Vector3.forward, 0.024f);
+            batch.AddHoseClamp(rig.CoolingGroup, lh3 - Vector3.forward * 0.025f, Vector3.forward, 0.024f);
         }
     }
 }

@@ -1,8 +1,8 @@
 # 🏭 IndustrialCrusaders — Factory-Forward Development Roadmap
 
 **Branch:** `Dev`  
-**Current Version:** `18.48.3`
-**Roadmap Version:** `18.48.3`
+**Current Version:** `18.48.4`
+**Roadmap Version:** `18.48.4`
 **Date:** 26-12-2026
 **Status:** Working dev version.
 **Release Notes:** [`Changelog.md`](Changelog.md)
@@ -30,6 +30,11 @@
 
 ## 0. Recently Done
 
+### 18.48.4 - Engine Works Bishop-Frame Pipes, PBR Normals & Softbox Studio
+- Replaced naive pipe framing with Rotation-Minimizing (Bishop) cubic-Bezier tubes resampled by arc length to eliminate pinched bends
+- Added DetailBatch merging hex bolts, washers, ribs, flanges, silicone couplers, stainless hose clamps, and T-junction bosses across all 7 layouts with 3D pleated filter and multi-groove pulleys
+- Generated cached procedural PBR suites (Albedo, Sobel Normal, Metallic/Smoothness), isolated softbox reflection Cubemap around _cam.Render(), and upgraded the radial-brushed dyno deck with 16 perimeter flange bolts
+
 ### 18.48.3 - Engine Works Pan Direction, Exploded Clearance & Concentric Mechanics
 - Fixed camera-basis RMB/MMB pan sign and Y-down PointerMoveEvent fallback parity in EngineWorksStudioView
 - Baked exact per-renderer MinY bounds to lift exploded sub-assemblies clear of the plinth and block floor with camera tracking and soft fading contact shadow
@@ -49,11 +54,6 @@
 - EngineWorksMeshBuilder builds all 7 procedural 3D engine silhouettes with cached URP materials, animation, thermal/refusal tinting, and exploded separation
 - EngineWorksStudioView runs an isolated 3D RenderTexture preview inside the centered two-column Engine Works workbench with orbit/zoom/pan and full teardown
 - GridEngineWorks mounts matching built visuals, snaps cylinder counts per layout, and formats numbers with InvariantCulture
-
-### 18.47.0 - Engine Works (Vertical Slice 1)
-- GridEngineWorks ties config, displacement, intake, LiquidType fuels, compression knock limits, and cooling to CombustionAirRules, ContentMass, and IHeatSourceBlock/ThermalService
-- GridBlockUI adds the Engine Works configurator panel with live balance sheet, named refusals, Build Spec, and Run/Stop controls
-- WorldInspectionHud surfaces cached Engine Works status; WorldStatePersistence persists spec, build, and run state additively
 
 ### Locked Decisions
 - **Networking stack:** Fish-Net (free, MIT, actively maintained, better performance headroom than Mirror, cleaner API than NGO for this scale).

@@ -1,9 +1,24 @@
 # IndustrialCrusaders — Changelog
 
 **Branch:** `Dev`  
-**Current Version:** `18.48.3`
+**Current Version:** `18.48.4`
 
 All release notes are maintained here so `Roadmap.md` remains focused on planned work and execution status.
+
+### [18.48.4] Engine Works Bishop-Frame Pipes, Merged Micro-Detail, PBR Maps & Studio Softboxes
+
+**Type:** PATCH - replaces naive pipe framing with Rotation-Minimizing (Bishop/parallel-transport) cubic-Bezier tubes to eliminate pinched bends, adds a merged micro-detail batcher (hex bolts, washers, ribs, stepped flanges, silicone couplers, stainless worm-gear clamps, T-junction bosses), upgrades all procedural PBR materials with Sobel normal maps and metallic/smoothness masks plus vertex cavity AO, adds a cached HDR-style softbox reflection cubemap strictly isolated around preview rendering, and upgrades the dyno turntable to multi-tier radial-brushed gunmetal with perimeter flange bolts. No save schema changes (fresh save not required).
+
+**GitHub title:** `[18.48.4] Engine Works: Bishop-frame pipes, PBR normals, softbox reflections & micro-detail`
+
+#### Fixed
+
+- **Pinched / compressed curved pipes** (`Scripts/Maritime/EngineWorksMeshBuilder.cs`) — replaced naive `cross(tangent, up)` framing in `MakeSweptTube` with a parallel-transport Rotation-Minimizing Frame (Bishop frame) over arc-length-resampled cubic Bezier curves (`MakeSweptCubic`), keeping constant circular cross-sections across tight/vertical bends with uniform `(1, 1, 1)` scale.
+
+#### Changed
+
+- **Merged procedural micro-detail across all 7 layouts** (`Scripts/Maritime/EngineWorksMeshBuilder.cs`) — added `DetailBatch` emitting hex bolts/washers, ribs, stepped port flanges, silicone coupler sleeves, stainless worm-gear hose clamps (band + screw housing), and fuel-rail T-junction bosses into one combined `Mesh` per `(group, material)`. Upgraded the ribbed cast-aluminum intake plenum with split seam flange/sensor boss/bolted throttle body, 32-pleat 3D folded conical air filter with spun-metal end cap, multi-stepped valve covers with recessed dark trough/coil bosses/knurled brass cap, ribbed crankcase/finned oil sump with perimeter bolts, lower clamped oil transfer pipe, multi-groove V-ribbed crank pulley + flanged aux pulleys with hex nuts, recessed spoked flywheel with bolted bellhousing collar, and turbine flange bolts/manifold clamps.
+- **Procedural PBR surface detail & isolated studio softboxes** (`Scripts/Maritime/EngineWorksMeshBuilder.cs`, `Scripts/GridSystem/UI/EngineWorksStudioView.cs`) — generated cached seamless Albedo + Sobel height-to-Normal + URP Metallic/Smoothness mask suites (sand-cast aluminum, brushed steel, stainless, copper/bronze patina, cast iron, ribbed rubber, pleated filter) plus analytical vertex cavity AO colors. Added a cached `64x64` HDR-style softbox reflection `Cubemap` bound strictly inside `try/finally` around `_cam.Render()` (zero main-world side effects), upgraded the dyno turntable with concentric stepped rings, radial brushed normal/roughness maps, and 16 merged perimeter hex flange bolts, and tightened 3-point lighting balance.
 
 ### [18.48.3] Engine Works Pan Direction, Exploded Clearance, Concentric Spinning & Mechanical Polish
 
