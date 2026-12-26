@@ -1,9 +1,42 @@
 # IndustrialCrusaders — Changelog
 
 **Branch:** `Dev`  
-**Current Version:** `18.48.1`
+**Current Version:** `18.48.3`
 
 All release notes are maintained here so `Roadmap.md` remains focused on planned work and execution status.
+
+### [18.48.3] Engine Works Pan Direction, Exploded Clearance, Concentric Spinning & Mechanical Polish
+
+**Type:** PATCH - fixes camera-basis RMB/MMB pan sign and Y-down fallback parity, prevents exploded sub-assemblies from clipping into the plinth or block floor via dynamic exact-bounds vertical lifting, centers all spinning shafts/pulleys/flywheel strictly on their own local pivots with bank-local piston/rod kinematics, closes open tube/rail/plenum seams with a continuous serpentine belt loop and rear bellhousing collar, and replaces the hard-edged shadow polygon with a soft alpha-blended radial contact shadow. No save schema changes (fresh save not required).
+
+**GitHub title:** `[18.48.3] Engine Works: fix pan drag, exploded clipping, concentric spin, belt & seams`
+
+#### Fixed
+
+- **Inverted RMB/MMB pan drag** (`Scripts/GridSystem/UI/EngineWorksStudioView.cs`) — replaced world-XY pan with camera-basis pan (`-camRight * dx - camUp * dy`) so dragging right/up moves the engine right/up at any orbit angle; negated `PointerMoveEvent` fallback Y delta so UI Toolkit Y-down coordinates match `Mouse.current` Y-up deltas identically.
+- **Exploded clipping into dyno plinth & block floor** (`Scripts/Maritime/EngineWorksMeshBuilder.cs`, `Scripts/GridSystem/UI/EngineWorksStudioView.cs`, `Scripts/Maritime/GridEngineWorks.cs`) — baked exact per-renderer local bounding minima and ancestor chains once at build time (`BakeMinYBounds()`), smoothly lifted `Root` upward so no sub-assembly drops below `DeckClearanceY` (zero per-frame allocations), tracked the lifted center subtly with the orbit camera, and applied the same base-clearance check to placed in-world blocks.
+- **Off-center / oval spinning & wild rod sway** (`Scripts/Maritime/EngineWorksMeshBuilder.cs`) — moved `CrankPivot` to the exact `CrankY` centerline with every shaft, flywheel, bolt ring, and crank pulley centered at local `(0, 0, z)`; added centered `AuxPulleys` rotating purely with `Quaternion.AngleAxis(angle, Vector3.forward)`; switched piston/rod motion strictly to bank-local bore axes and side vectors so parts stay cleanly inside cylinder barrels across all 7 layouts.
+
+#### Changed
+
+- **Mechanical seams & soft contact shadow** (`Scripts/Maritime/EngineWorksMeshBuilder.cs`, `Scripts/GridSystem/UI/EngineWorksStudioView.cs`) — capped all swept tubes (`MakeSweptTube(..., capEnds: true)`), closed copper fuel rails with brass end-caps, added a machined bolted rear plenum end-cap and intake/exhaust port flanges, framed the centered flywheel with a rear bellhousing collar, wrapped one continuous tangent-arc serpentine belt (`MakeClosedBeltLoop`) around mounted timing-cover pulleys (routing cooling pipes clear of the front belt), upgraded the dyno plinth to 64-segment bevelled lathe geometry, and replaced the hard shadow disc with a smooth radial-gradient alpha quad that softens and fades as the engine lifts.
+
+### [18.48.2] Engine Works Studio Root-Cause Fixes, Outward Meshes & Full-Screen Obsidian UI
+
+**Type:** PATCH - eliminates the 4 Hz panel rebuild that killed Engine Works drag/orbit, replaces capture-only dragging with live `InputSystem` pointer polling @ ~60 Hz, fixes inverted triangle winding across procedural engine meshes with explicit opaque URP Lit flags and higher segment counts, fixes standalone `Grid == null` air resolution, decouples `BUILD SPEC` from live air supply while always showing rated kW/Nm, and upgrades the panel to a responsive full-screen obsidian studio with dynamic `RenderTexture` sizing. No save schema changes (fresh save not required).
+
+**GitHub title:** `[18.48.2] Engine Works Studio: fix drag rebuild, inverted meshes, air/build gating, full-screen UI`
+
+#### Fixed
+
+- **Root cause of broken hold-and-drag** (`Scripts/UI/GameUIController.cs`, `Scripts/GridSystem/UI/EngineWorksStudioView.cs`) — excluded `GridEngineWorks` from `GameUIController`'s 4 Hz destructive panel refresh (which was rebuilding the entire DOM and killing pointer capture every 250 ms) and latched `_dragMode` on `PointerDownEvent` with live `UnityEngine.InputSystem.Mouse.current` screen-delta polling @ ~60 Hz (with `PointerMoveEvent` fallback).
+- **Inverted / see-through procedural meshes** (`Scripts/Maritime/EngineWorksMeshBuilder.cs`) — corrected triangle winding across `MakeLatheZ`, `MakeSweptTube`, and `ExtrudePolygonZ`; added `EnsureOutwardClosed` (signed volume) and `EnsureOutwardRadial` winding checks before `RecalculateNormals()`; forced all procedural and studio materials strictly opaque in URP Lit (`_Surface = 0`, `_ZWrite = 1`, `_Cull = Back`, Geometry queue) with positive scales only.
+- **Unbuildable standalone `NO AIR (0%)` bug** (`Scripts/Maritime/GridEngineWorks.cs`) — falls back to `PressureRules.SampleAmbient` when `block.Grid == null` (while keeping `CombustionAirRules.Resolve` as the single rule for mounted grid blocks), adds exact `AirDiagnostics` text and a `PreviewEnv` (`Site` / `1 atm` / `Vacuum`) simulator switch, decouples `BUILD SPEC` (`IsMechanicallyValid`) from runtime air supply (`CanRun`), and always displays `ratedPowerKw` / `ratedTorqueNm` separately from starved `actualPowerKw`.
+
+#### Changed
+
+- **Compact high-resolution engine geometry** (`Scripts/Maritime/EngineWorksMeshBuilder.cs`) — increased curved geometry segments (32-40 lathe, 12-16 swept tubes), tightened spacing on high-cylinder layouts (`Boxer-16`, `V16`, `W15`), replaced the single tapered top intake bar with a chamfered aluminum plenum + twin bolted runners + throttle body + pleated cone filter, and refined concentric exploded-view separation with muted leader lines.
+- **Responsive full-screen obsidian studio & dynamic RT** (`Scripts/GridSystem/UI/GridBlockUI.cs`, `Scripts/GridSystem/UI/EngineWorksStudioView.cs`) — removed orange 4-dot panel chrome and tight `maxWidth`/`maxHeight` caps in favor of a `94% x 92%` matte dark-slate workbench with a `408 px` right rail, hero rated kW/Nm card, crisp top-right close button, dynamic `RenderTexture` sizing (up to `1920x1200`, 24-bit depth, MSAA 4x), brushed dyno plinth with emerald/amber/coral status ring, and soft contact shadow disc.
 
 ### [18.48.1] Engine Works 3D Studio Overhaul, Drag Fix & Diagnostic UI Polish
 

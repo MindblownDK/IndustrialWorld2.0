@@ -1,8 +1,8 @@
 # 🏭 IndustrialCrusaders — Factory-Forward Development Roadmap
 
 **Branch:** `Dev`  
-**Current Version:** `18.48.1`
-**Roadmap Version:** `18.48.1`
+**Current Version:** `18.48.3`
+**Roadmap Version:** `18.48.3`
 **Date:** 26-12-2026
 **Status:** Working dev version.
 **Release Notes:** [`Changelog.md`](Changelog.md)
@@ -30,6 +30,16 @@
 
 ## 0. Recently Done
 
+### 18.48.3 - Engine Works Pan Direction, Exploded Clearance & Concentric Mechanics
+- Fixed camera-basis RMB/MMB pan sign and Y-down PointerMoveEvent fallback parity in EngineWorksStudioView
+- Baked exact per-renderer MinY bounds to lift exploded sub-assemblies clear of the plinth and block floor with camera tracking and soft fading contact shadow
+- Centered CrankPivot and AuxPulleys on local Z axes, constrained piston/rod kinematics to bank-local bores, capped tubes/fuel rails/plenum, added rear bellhousing collar, and built a closed tangent-arc serpentine belt loop
+
+### 18.48.2 - Engine Works Root-Cause Fixes & Obsidian Studio UI
+- Excluded GridEngineWorks from GameUIController 4 Hz rebuilds and added ~60 Hz Mouse.current drag latch with dynamic RenderTexture sizing
+- Fixed procedural mesh winding (EnsureOutwardClosed/EnsureOutwardRadial), forced opaque URP Lit materials, and tightened high-cylinder proportions
+- Fixed unmounted Grid == null air check via PressureRules.SampleAmbient, decoupled BUILD SPEC from live air, added rated vs actual output, and upgraded to responsive 94%x92% obsidian studio UI
+
 ### 18.48.1 - Engine Works Studio Overhaul, Drag Fix & Diagnostics
 - EngineWorksMeshBuilder builds sculpted procedural Mesh geometry with cached seamless PBR Texture2D maps, curved swept exhaust headers, guide-rodded exploded view, pulsing emissive alerts, and Dispose() cleanup
 - EngineWorksStudioView uses a dedicated pointer-captured drag surface, smooth damped zoom, compact gunmetal pedestal, pill overlay plates, and corner diagnostic badge
@@ -44,16 +54,6 @@
 - GridEngineWorks ties config, displacement, intake, LiquidType fuels, compression knock limits, and cooling to CombustionAirRules, ContentMass, and IHeatSourceBlock/ThermalService
 - GridBlockUI adds the Engine Works configurator panel with live balance sheet, named refusals, Build Spec, and Run/Stop controls
 - WorldInspectionHud surfaces cached Engine Works status; WorldStatePersistence persists spec, build, and run state additively
-
-### 18.46.0 - Base Defense Turret Network (Vertical Slice 1)
-- DefenseStatus.Active tracks all 7 defense types with SubsystemRegistration clear
-- IDefenseFirePolicy.MinStock persists via WorldStatePersistence; LogisticsNetwork tops up defenses from nearby Providers every 1 s
-- Defense panel shows Min Stock stepper and Logistics request status; top-left 1 Hz alert chip flags empty/starved/low turrets
-
-### 18.45.1 - Reload Safety, Reactor Persistence & Grid Loop Cleanup
-- BaseDock uses GridDockingPort.RegisteredPorts; all 14 static registries clear on SubsystemRegistration
-- WorldStatePersistence saves/restores GridPortableReactor fuel, ice, waste containers and burn timer
-- GridPortableReactor, GridGasTank, GridAutoTreeFarm, GridBattery, GridOreDetector, GridSteamEngine and GridSingularityHarvester throttled/cached
 
 ### Locked Decisions
 - **Networking stack:** Fish-Net (free, MIT, actively maintained, better performance headroom than Mirror, cleaner API than NGO for this scale).

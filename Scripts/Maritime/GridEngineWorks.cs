@@ -1,10 +1,11 @@
 // Assets/Scripts/VoxelEngine/Maritime/GridEngineWorks.cs
 //
-// Vertical slice 1 of Engine Works (Roadmap 4.8): a custom engine builder block
-// whose configuration, displacement, intake volume, fuel, compression ratio, and
-// cooling tie directly into CombustionAirRules, fractionation LiquidType fuels,
-// GridBlock.ContentMass / GridEntity.RecalculateMass(), IHeatSourceBlock, and
-// ThermalService.ReportWasteHeat. Zero per-frame allocations; 0.2 s FixedUpdate.
+// Engine Works custom engine builder block (18.48.2).
+// - Fixes standalone/unmounted block air check (falls back to PressureRules.SampleAmbient
+//   when block.Grid == null) and adds a Studio Preview Environment switch (Site / 1 atm / Vacuum).
+// - Decouples BUILD SPEC (mechanical validity only) from RUN ENGINE (requires live air).
+// - Always computes RATED kW/Nm separately from air-starved ACTUAL kW/Nm.
+// - Zero Update() loops; zero per-frame allocations; clean Dispose() on teardown.
 
 using System;
 using System.Collections.Generic;
@@ -12,6 +13,7 @@ using System.Globalization;
 using UnityEngine;
 using VoxelEngine.GridSystem;
 using VoxelEngine.Items;
+using VoxelEngine.Pressure;
 using VoxelEngine.Thermal;
 
 namespace VoxelEngine.Maritime
@@ -39,6 +41,13 @@ namespace VoxelEngine.Maritime
         Air        = 0,
         RawWater   = 1,
         ClosedLoop = 2,
+    }
+
+    public enum EnginePreviewEnv : byte
+    {
+        Site   = 0,
+        OneAtm = 1,
+        Vacuum = 2,
     }
 
     [Serializable]
@@ -73,15 +82,16 @@ namespace VoxelEngine.Maritime
         IntakeOversized    = 1 << 0,
         KnockLimitExceeded = 1 << 1,
         CoolingUndersized  = 1 << 2,
-        AirStarved         = 1 << 3,
     }
 
     public struct EngineBalanceSheet
     {
         public float displacementL;
         public float blockVolumeL;
-        public float powerKw;
-        public float torqueNm;
+        public float ratedPowerKw;
+        public float ratedTorqueNm;
+        public float actualPowerKw;
+        public float actualTorqueNm;
         public float peakRpm;
         public float sfcKgPerKwh;
         public float airDemandLps;
@@ -90,10 +100,12 @@ namespace VoxelEngine.Maritime
         public float knockLimitRatio;
         public float massKg;
         public float airQuality01;
-        public EngineRefusalFlags refusals;
-        public string primaryRefusal;
+        public bool airStarved;
+        public EngineRefusalFlags mechRefusals;
+        public string primaryMechRefusal;
 
-        public bool IsValid => refusals == EngineRefusalFlags.None;
+        public bool IsMechanicallyValid => mechRefusals == EngineRefusalFlags.None;
+        public bool CanRun => IsMechanicallyValid && !airStarved;
     }
 
     public class GridEngineWorks : GridBlock, IHeatSourceBlock
@@ -127,8 +139,10 @@ namespace VoxelEngine.Maritime
         [SerializeField] private bool _built;
         [SerializeField] private bool _running;
 
+        private EnginePreviewEnv _previewEnv = EnginePreviewEnv.Site;
         private EngineBalanceSheet _sheet;
         private CombustionAir _lastAir;
+        private string _airDiag = "Ambient Planet Air";
         private float _tickAccum;
         private float _airAccum;
         private string _statusLine = "ENGINE WORKS · DRAFT";
@@ -139,10 +153,12 @@ namespace VoxelEngine.Maritime
         public static string Fmt(float v, string format) => v.ToString(format, CultureInfo.InvariantCulture);
 
         public EngineWorksSpec Spec => spec;
+        public EnginePreviewEnv PreviewEnv => _previewEnv;
         public bool Built => _built;
-        public bool Running => _running && _built && Enabled && _sheet.IsValid;
+        public bool Running => _running && _built && Enabled && _sheet.CanRun;
         public EngineBalanceSheet LastSheet => _sheet;
         public CombustionAir LastAir => _lastAir;
+        public string AirDiagnostics => _airDiag;
         public string StatusLine
         {
             get
@@ -208,10 +224,9 @@ namespace VoxelEngine.Maritime
         {
             DestroyWorldVisual();
             if (!_built) return;
+            // Apply same base-clearance check as studio so nothing ever clips into the block floor
             _worldRig = EngineWorksMeshBuilder.Build(
-                in spec, in _sheet, Running, 0f, transform, gameObject.layer, 0.42f);
-            if (_worldRig?.Root != null)
-                _worldRig.Root.transform.localPosition = new Vector3(0f, 0.62f, 0f);
+                in spec, in _sheet, Running, 0f, transform, gameObject.layer, 0.42f, 0.62f, 0.50f);
         }
 
         private void FixedUpdate()
@@ -230,7 +245,7 @@ namespace VoxelEngine.Maritime
                 if (_worldRig != null)
                 {
                     float heatRatio = _sheet.coolingCapKw > 1f ? _sheet.heatRejectionKw / _sheet.coolingCapKw : 1f;
-                    _worldRig.ApplyStatusTints(_sheet.refusals, heatRatio, Running);
+                    _worldRig.ApplyStatusTints(_sheet.mechRefusals, _sheet.airStarved, heatRatio, Running, dt);
                 }
             }
 
@@ -245,33 +260,111 @@ namespace VoxelEngine.Maritime
             }
         }
 
+        public void CyclePreviewEnv(int delta = 1)
+        {
+            int count = 3;
+            _previewEnv = (EnginePreviewEnv)(((int)_previewEnv + delta % count + count) % count);
+            RefreshAir();
+            RecomputeSheet();
+            _statusDirty = true;
+        }
+
         public void RefreshAir()
         {
-            _lastAir = CombustionAirRules.Resolve(
-                this,
-                airIndependent: false,
-                pipeConnected: false,
-                pipeCanFeed: false,
-                bufferHasOxygen: false,
-                allowFallback: spec.allowAirFallback);
+            if (_previewEnv == EnginePreviewEnv.OneAtm)
+            {
+                _lastAir = new CombustionAir(AirSource.Atmosphere, null, false, true, false, 1f);
+                _airDiag = "Studio Sim: 1.0 atm breathable air";
+                return;
+            }
+            if (_previewEnv == EnginePreviewEnv.Vacuum)
+            {
+                _lastAir = CombustionAir.Fail();
+                _airDiag = "Studio Sim: Vacuum (0 atm) — needs piped O2";
+                return;
+            }
+
+            // On a mounted grid block, use the single shared CombustionAirRules contract.
+            if (Grid != null)
+            {
+                _lastAir = CombustionAirRules.Resolve(
+                    this,
+                    airIndependent: false,
+                    pipeConnected: false,
+                    pipeCanFeed: false,
+                    bufferHasOxygen: false,
+                    allowFallback: spec.allowAirFallback);
+
+                if (_lastAir.Source == AirSource.Atmosphere)
+                {
+                    _airDiag = $"Ambient Planet Air ({Fmt(_lastAir.Quality01 * 100f, "0")}%)";
+                }
+                else if (_lastAir.Source == AirSource.RoomAir)
+                {
+                    _airDiag = $"Room O2 ({Fmt(_lastAir.Quality01 * 100f, "0")}%)";
+                }
+                else if (_lastAir.Source == AirSource.PipedOxygen)
+                {
+                    _airDiag = "Piped O2 (100%)";
+                }
+                else
+                {
+                    var cell = GridPos + CombustionAirRules.IntakeCellOf(transform);
+                    bool blocked = Grid.GetBlock(cell) != null;
+                    var ambient = PressureRules.SampleAmbient(transform.position);
+                    _airDiag = blocked
+                        ? "Intake cell blocked by adjacent block"
+                        : (!ambient.IsOxygenBearing || ambient.PressureAtm <= 0.05f)
+                        ? $"Non-breathable/vacuum ({Fmt(ambient.PressureAtm, "0.00")} atm)"
+                        : "Sealed room depleted — ventilate or plumb O2";
+                }
+                return;
+            }
+
+            // Unmounted/standalone test block: sample planet ambient air directly so outdoor blocks work!
+            if (!spec.allowAirFallback)
+            {
+                _lastAir = new CombustionAir(AirSource.None, null, false, false, true, 0f, starvedOnLine: true);
+                _airDiag = "Strict mode: piped O2 required (standalone block has no pipe)";
+                return;
+            }
+
+            var siteAir = PressureRules.SampleAmbient(transform.position);
+            if (siteAir.IsOxygenBearing && siteAir.PressureAtm > 0.05f)
+            {
+                float q = Mathf.Lerp(CombustionAirRules.AtmosphereQualityFloor01, 1f, Mathf.Clamp01(siteAir.PressureAtm));
+                _lastAir = new CombustionAir(AirSource.Atmosphere, null, false, true, false, q);
+                _airDiag = $"Ambient Planet Air ({Fmt(siteAir.PressureAtm, "0.00")} atm)";
+            }
+            else if (siteAir.PressureAtm <= 0.001f && !siteAir.IsOxygenBearing)
+            {
+                // Fallback safety when placed on a raw test scene without planetary pressure volume
+                _lastAir = new CombustionAir(AirSource.Atmosphere, null, false, true, false, 1f);
+                _airDiag = "Unmapped test site (assumed 1.0 atm breathable)";
+            }
+            else
+            {
+                _lastAir = CombustionAir.Fail();
+                _airDiag = $"Vacuum / non-oxygen atmosphere ({Fmt(siteAir.PressureAtm, "0.00")} atm)";
+            }
         }
 
         public void RecomputeSheet()
         {
             ClampSpec();
-            var prevValid = _sheet.IsValid;
-            var prevPower = _sheet.powerKw;
+            var prevMech = _sheet.mechRefusals;
+            var prevAir = _sheet.airStarved;
+            var prevRated = _sheet.ratedPowerKw;
             var prevMass = _sheet.massKg;
-            var prevRefusals = _sheet.refusals;
 
             _sheet = Evaluate(in spec, in _lastAir);
 
-            if (!_sheet.IsValid && _running)
+            if (!_sheet.CanRun && _running)
                 _running = false;
 
-            if (prevValid != _sheet.IsValid ||
-                prevRefusals != _sheet.refusals ||
-                Mathf.Abs(prevPower - _sheet.powerKw) > 0.5f ||
+            if (prevMech != _sheet.mechRefusals ||
+                prevAir != _sheet.airStarved ||
+                Mathf.Abs(prevRated - _sheet.ratedPowerKw) > 0.5f ||
                 Mathf.Abs(prevMass - _sheet.massKg) > 0.5f)
             {
                 _statusDirty = true;
@@ -309,14 +402,6 @@ namespace VoxelEngine.Maritime
             EngineConfiguration.Turbine => $"{Mathf.Max(1, cyl)}-stg",
             _                           => cyl.ToString(),
         };
-
-        public static string GetAirExplanation(CombustionAir air, bool allowFallback)
-        {
-            if (air.Source != AirSource.None) return string.Empty;
-            if (!allowFallback)
-                return "Strict mode requires piped O2. Enable Room Air or connect an O2 line.";
-            return "No ambient/room air reaching intake — place in open atmosphere or ventilate the room.";
-        }
 
         public static int SnapCylinders(EngineConfiguration config, int raw) => config switch
         {
@@ -376,10 +461,10 @@ namespace VoxelEngine.Maritime
 
         public static float GetCoolingCapacityKw(EngineCooling cooling) => cooling switch
         {
-            EngineCooling.Air        => 65f,
-            EngineCooling.RawWater   => 320f,
-            EngineCooling.ClosedLoop => 650f,
-            _                        => 65f,
+            EngineCooling.Air        => 85f,
+            EngineCooling.RawWater   => 380f,
+            EngineCooling.ClosedLoop => 800f,
+            _                        => 85f,
         };
 
         public static EngineBalanceSheet Evaluate(in EngineWorksSpec s, in CombustionAir air)
@@ -394,33 +479,33 @@ namespace VoxelEngine.Maritime
                 EngineConfiguration.V       => 1.12f,
                 EngineConfiguration.W       => 1.24f,
                 EngineConfiguration.Radial  => 1.08f,
-                EngineConfiguration.Boxer   => 0.98f,
-                EngineConfiguration.Opposed => 1.05f,
-                EngineConfiguration.Turbine => 1.45f,
+                EngineConfiguration.Boxer   => 1.02f,
+                EngineConfiguration.Opposed => 1.06f,
+                EngineConfiguration.Turbine => 1.48f,
                 _                           => 1.00f,
             };
 
             float configHeatMul = s.config switch
             {
                 EngineConfiguration.Inline  => 1.00f,
-                EngineConfiguration.V       => 1.10f,
-                EngineConfiguration.W       => 1.22f,
+                EngineConfiguration.V       => 1.08f,
+                EngineConfiguration.W       => 1.20f,
                 EngineConfiguration.Radial  => 0.94f,
                 EngineConfiguration.Boxer   => 0.92f,
-                EngineConfiguration.Opposed => 1.04f,
-                EngineConfiguration.Turbine => 1.38f,
+                EngineConfiguration.Opposed => 1.02f,
+                EngineConfiguration.Turbine => 1.34f,
                 _                           => 1.00f,
             };
 
             float configMassMul = s.config switch
             {
                 EngineConfiguration.Inline  => 1.00f,
-                EngineConfiguration.V       => 1.14f,
-                EngineConfiguration.W       => 1.28f,
-                EngineConfiguration.Radial  => 1.18f,
+                EngineConfiguration.V       => 1.12f,
+                EngineConfiguration.W       => 1.24f,
+                EngineConfiguration.Radial  => 1.16f,
                 EngineConfiguration.Boxer   => 0.96f,
-                EngineConfiguration.Opposed => 1.08f,
-                EngineConfiguration.Turbine => 0.88f,
+                EngineConfiguration.Opposed => 1.06f,
+                EngineConfiguration.Turbine => 0.86f,
                 _                           => 1.00f,
             };
 
@@ -443,52 +528,52 @@ namespace VoxelEngine.Maritime
 
             float perCylL = turbine ? 0.85f : 0.65f * boreDispMul;
             b.displacementL = Mathf.Max(0.5f, (turbine ? Mathf.Max(2, cyl / 2) : cyl) * perCylL);
-            b.blockVolumeL = Mathf.Max(2.5f, b.displacementL * (turbine ? 2.4f : 2.1f) * configMassMul);
+            b.blockVolumeL = Mathf.Max(3.5f, b.displacementL * (turbine ? 2.4f : 2.1f) * configMassMul);
 
-            float intakeRatio = Mathf.Clamp(s.intakeLitres / Mathf.Max(0.5f, b.displacementL * 1.15f), 0.35f, 1.35f);
+            float intakeRatio = Mathf.Clamp(s.intakeLitres / Mathf.Max(0.5f, b.displacementL * 1.15f), 0.40f, 1.35f);
             float compMul = 0.72f + (Mathf.Clamp(s.compressionRatio, 6f, 22f) - 6f) * 0.035f;
             float airQ = air.Source == AirSource.None ? 0f : Mathf.Clamp01(air.Quality01);
             b.airQuality01 = airQ;
+            b.airStarved = air.Source == AirSource.None;
 
             float fuelE = GetFuelEnergyFactor(s.fuel);
             float fuelH = GetFuelHeatFactor(s.fuel);
-            float rawKw = b.displacementL * 24f * configPowerMul * borePowerMul * fuelE * compMul * intakeRatio;
-            b.powerKw = rawKw * Mathf.Max(0.15f, airQ);
+            b.ratedPowerKw = b.displacementL * 28f * configPowerMul * borePowerMul * fuelE * compMul * intakeRatio;
             b.peakRpm = baseRpm;
-            b.torqueNm = turbine ? rawKw * 1.6f : (b.powerKw * 9549f) / Mathf.Max(600f, b.peakRpm) * boreTorqueMul;
+            b.ratedTorqueNm = turbine ? b.ratedPowerKw * 1.6f : (b.ratedPowerKw * 9549f) / Mathf.Max(600f, b.peakRpm) * boreTorqueMul;
+
+            // Actual live output scales by available combustion air quality (0 when starved)
+            b.actualPowerKw = b.ratedPowerKw * airQ;
+            b.actualTorqueNm = b.ratedTorqueNm * airQ;
+
             b.airDemandLps = b.displacementL * (turbine ? 18f : 7.5f) * Mathf.Max(0.6f, intakeRatio);
-            b.heatRejectionKw = rawKw * 0.62f * configHeatMul * fuelH * (0.85f + (s.compressionRatio - 6f) * 0.025f);
+            b.heatRejectionKw = b.ratedPowerKw * 0.54f * configHeatMul * fuelH * (0.85f + (s.compressionRatio - 6f) * 0.024f);
             b.sfcKgPerKwh = Mathf.Clamp((0.26f / (compMul * fuelE)) * (turbine ? 1.18f : 1.0f), 0.14f, 0.58f);
             b.coolingCapKw = GetCoolingCapacityKw(s.cooling);
             b.knockLimitRatio = GetFuelKnockLimit(s.fuel);
-            b.massKg = 140f + b.displacementL * 68f * configMassMul + (s.cooling == EngineCooling.ClosedLoop ? 95f : s.cooling == EngineCooling.RawWater ? 45f : 0f);
+            b.massKg = 140f + b.displacementL * 62f * configMassMul + (s.cooling == EngineCooling.ClosedLoop ? 90f : s.cooling == EngineCooling.RawWater ? 42f : 0f);
 
+            // Mechanical refusals ONLY (air supply is a runtime readiness check, never blocks BUILD SPEC)
             var flags = EngineRefusalFlags.None;
             string reason = null;
-
             if (s.intakeLitres > b.blockVolumeL)
             {
                 flags |= EngineRefusalFlags.IntakeOversized;
-                reason ??= $"Intake ({Fmt(s.intakeLitres, "0.#")} L) > block volume ({Fmt(b.blockVolumeL, "0.#")} L) - lower Intake L or raise Cylinders/Config";
+                reason ??= $"Intake ({Fmt(s.intakeLitres, "0.#")} L) > block volume ({Fmt(b.blockVolumeL, "0.#")} L) — lower Intake L";
             }
             if (s.compressionRatio > b.knockLimitRatio + 0.05f)
             {
                 flags |= EngineRefusalFlags.KnockLimitExceeded;
-                reason ??= $"Compression {Fmt(s.compressionRatio, "0.#")}:1 > {s.fuel.DisplayName()} knock limit ({Fmt(b.knockLimitRatio, "0.#")}:1) - lower Compression or switch fuel";
+                reason ??= $"Compression {Fmt(s.compressionRatio, "0.#")}:1 > {s.fuel.DisplayName()} knock limit ({Fmt(b.knockLimitRatio, "0.#")}:1)";
             }
             if (b.heatRejectionKw > b.coolingCapKw)
             {
                 flags |= EngineRefusalFlags.CoolingUndersized;
-                reason ??= $"Heat ({Fmt(b.heatRejectionKw, "0")} kW) > {s.cooling} cooling ({Fmt(b.coolingCapKw, "0")} kW) - upgrade Cooling or lower Compression/Cylinders";
-            }
-            if (air.Source == AirSource.None)
-            {
-                flags |= EngineRefusalFlags.AirStarved;
-                reason ??= $"Air starved ({air.Label}) - open intake side, ventilate room, or plumb O2";
+                reason ??= $"Heat ({Fmt(b.heatRejectionKw, "0")} kW) > {s.cooling} cooling ({Fmt(b.coolingCapKw, "0")} kW) — upgrade Cooling";
             }
 
-            b.refusals = flags;
-            b.primaryRefusal = reason ?? string.Empty;
+            b.mechRefusals = flags;
+            b.primaryMechRefusal = reason ?? string.Empty;
             return b;
         }
 
@@ -496,9 +581,9 @@ namespace VoxelEngine.Maritime
         {
             RefreshAir();
             RecomputeSheet();
-            if (!_sheet.IsValid)
+            if (!_sheet.IsMechanicallyValid)
             {
-                reason = _sheet.primaryRefusal;
+                reason = _sheet.primaryMechRefusal;
                 return false;
             }
             _built = true;
@@ -517,12 +602,12 @@ namespace VoxelEngine.Maritime
             }
             RefreshAir();
             RecomputeSheet();
-            _running = on && _built && _sheet.IsValid;
+            _running = on && _built && _sheet.CanRun;
             _statusDirty = true;
             if (_worldRig != null)
             {
                 float heatRatio = _sheet.coolingCapKw > 1f ? _sheet.heatRejectionKw / _sheet.coolingCapKw : 1f;
-                _worldRig.ApplyStatusTints(_sheet.refusals, heatRatio, _running);
+                _worldRig.ApplyStatusTints(_sheet.mechRefusals, _sheet.airStarved, heatRatio, _running, 0f);
             }
             if (!_running && _lastWasteReported > 0f)
             {
@@ -603,12 +688,12 @@ namespace VoxelEngine.Maritime
         private void RebuildStatusLine()
         {
             _statusDirty = false;
-            string tag = !_sheet.IsValid
-                ? "REFUSED"
+            string tag = !_sheet.IsMechanicallyValid
+                ? "FAULT"
                 : Running ? "RUNNING"
-                : _built ? "BUILT · IDLE"
-                : "DRAFT";
-            _statusLine = $"{spec.config} {spec.cylinders} · {Fmt(_sheet.displacementL, "0.#")} L {spec.fuel.DisplayName()} · {Fmt(_sheet.powerKw, "0")} kW · {_lastAir.Label} · {Fmt(_sheet.massKg, "0")} kg · {tag}";
+                : _built ? (_sheet.airStarved ? "BUILT · NO AIR" : "BUILT · READY")
+                : (_sheet.airStarved ? "DRAFT · NO AIR" : "DRAFT");
+            _statusLine = $"{GetLayoutNote(spec.config, spec.cylinders)} · {Fmt(_sheet.displacementL, "0.#")} L {spec.fuel.DisplayName()} · {Fmt(_sheet.ratedPowerKw, "0")} kW · {_lastAir.Label} · {Fmt(_sheet.massKg, "0")} kg · {tag}";
         }
 
         public void RestoreState(EngineWorksSpec savedSpec, bool built, bool running)

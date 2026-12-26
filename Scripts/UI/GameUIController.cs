@@ -523,7 +523,9 @@ namespace VoxelEngine.UI
                 // 18.8.0-dev: grid farm panels run their own 10 Hz in-place schedule so scroll
                 // position, hover state, and per-cell seed slots are never rebuilt under the cursor.
                 || _openGridBlock is VoxelEngine.GridSystem.GridFarmPlotBase
-                || _openGridBlock is VoxelEngine.GridSystem.GridAutoTreeFarm;
+                || _openGridBlock is VoxelEngine.GridSystem.GridAutoTreeFarm
+                // 18.48.2: Engine Works studio runs its own live scheduled viewport; 4 Hz rebuilds killed drag/orbit.
+                || _openGridBlock is VoxelEngine.Maritime.GridEngineWorks;
             // Master terminal controls are also interactive and must not be rebuilt under
             // battery mode buttons. Explicit terminal actions already refresh immediately.
             bool gridTerminalControlOpen = _openGridTerminal != null;
