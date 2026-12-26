@@ -317,7 +317,7 @@ namespace VoxelEngine.Maritime
 
         private static Material _castAlumMat, _castAlumDarkMat, _machSteelMat, _stainlessMat;
         private static Material _darkIronMat, _rubberMat, _siliconeMat, _copperMat, _exhaustMat;
-        private static Material _intakeMat, _valveMat, _valveRecessMat, _filterMat, _brassMat, _guideMat;
+        private static Material _intakeMat, _valveMat, _valveRecessMat, _filterMat, _filterDarkMat, _brassMat, _guideMat;
         private static readonly List<Texture2D> _cachedTextures = new();
         private static Shader _cachedShader;
 
@@ -326,16 +326,45 @@ namespace VoxelEngine.Maritime
         {
             _castAlumMat = _castAlumDarkMat = _machSteelMat = _stainlessMat = null;
             _darkIronMat = _rubberMat = _siliconeMat = _copperMat = _exhaustMat = null;
-            _intakeMat = _valveMat = _valveRecessMat = _filterMat = _brassMat = _guideMat = null;
+            _intakeMat = _valveMat = _valveRecessMat = _filterMat = _filterDarkMat = _brassMat = _guideMat = null;
             for (int i = 0; i < _cachedTextures.Count; i++)
                 if (_cachedTextures[i] != null) Object.Destroy(_cachedTextures[i]);
             _cachedTextures.Clear();
             _cachedShader = null;
         }
 
-        // ── Procedural PBR Map Suite (Albedo + Sobel Normal + Metal/Smoothness) ─
+        // ── Fast Deterministic Hash Noise + Lean Subtle PBR Maps ─────────────
 
         private enum TexKind { SandCast, BrushedLinear, BrushedRadial, RibbedRubber, PleatedFilter }
+
+        private static float Hash01(int x, int y, int seed)
+        {
+            unchecked
+            {
+                int n = x * 374761393 + y * 668265263 + seed * 1442695041;
+                n = (n ^ (n >> 13)) * 1274126177;
+                return ((n ^ (n >> 16)) & 0x7FFFFFFF) / 2147483647f;
+            }
+        }
+
+        private static float TileNoise(float u, float v, int period, int seed)
+        {
+            float fx = u * period;
+            float fy = v * period;
+            int ix = Mathf.FloorToInt(fx);
+            int iy = Mathf.FloorToInt(fy);
+            float tx = fx - ix; tx = tx * tx * (3f - 2f * tx);
+            float ty = fy - iy; ty = ty * ty * (3f - 2f * ty);
+            int x0 = ((ix % period) + period) % period;
+            int y0 = ((iy % period) + period) % period;
+            int x1 = (x0 + 1) % period;
+            int y1 = (y0 + 1) % period;
+            float a = Hash01(x0, y0, seed);
+            float b = Hash01(x1, y0, seed);
+            float c = Hash01(x0, y1, seed);
+            float d = Hash01(x1, y1, seed);
+            return Mathf.Lerp(Mathf.Lerp(a, b, tx), Mathf.Lerp(c, d, tx), ty);
+        }
 
         private static void MakePbrMaps(int size, TexKind kind, Color baseTint, float metalMin, float metalMax,
             float smoothMin, float smoothMax, float bumpStrength,
@@ -353,36 +382,34 @@ namespace VoxelEngine.Maritime
                     {
                         float du = u - 0.5f, dv = v - 0.5f;
                         float r = Mathf.Sqrt(du * du + dv * dv);
-                        float ang = Mathf.Atan2(dv, du);
-                        float rings = Mathf.Sin(r * 190f) * 0.25f + Mathf.PerlinNoise(r * 46f + 3.1f, Mathf.Cos(ang) * 0.5f + 5.2f) * 0.55f;
-                        float fine = Mathf.PerlinNoise(r * 120f + 1.7f, Mathf.Sin(ang) * 1.4f + 8.3f) * 0.20f;
-                        h = Mathf.Clamp01(0.15f + rings * 0.72f + fine);
+                        // Ultra-subtle fine radial hairline brushing (NO tire-tread sine corrugation!)
+                        float hairline = TileNoise(r * 2.5f, 0.25f, 48, 17) * 0.55f
+                                       + TileNoise(r * 6.0f, 0.75f, 64, 31) * 0.45f;
+                        h = Mathf.Clamp01(0.35f + (hairline - 0.5f) * 0.42f);
                     }
                     else if (kind == TexKind.BrushedLinear)
                     {
-                        float s1 = Mathf.PerlinNoise(u * 4f + 11.3f, v * 58f + 3.1f);
-                        float s2 = Mathf.PerlinNoise(u * 9f + 2.7f, v * 96f + 7.9f);
-                        float patina = Mathf.PerlinNoise(u * 6f + 19.1f, v * 6f + 4.3f);
-                        h = Mathf.Clamp01(s1 * 0.55f + s2 * 0.30f + patina * 0.15f);
+                        float s1 = TileNoise(u, v, 8, 11);
+                        float s2 = TileNoise(u * 0.5f, v * 4f, 16, 29);
+                        h = Mathf.Clamp01(0.30f + (s1 * 0.45f + s2 * 0.55f) * 0.45f);
                     }
                     else if (kind == TexKind.RibbedRubber)
                     {
-                        float rib = Mathf.Sin(v * Mathf.PI * 36f) * 0.5f + 0.5f;
-                        float grain = Mathf.PerlinNoise(u * 26f + 1.3f, v * 26f + 4.7f);
-                        h = Mathf.Clamp01(rib * 0.62f + grain * 0.38f);
+                        float rib = Mathf.Sin(v * Mathf.PI * 16f) * 0.5f + 0.5f;
+                        float grain = TileNoise(u, v, 16, 43);
+                        h = Mathf.Clamp01(rib * 0.38f + grain * 0.40f + 0.12f);
                     }
                     else if (kind == TexKind.PleatedFilter)
                     {
-                        float pleat = Mathf.Sin(u * Mathf.PI * 24f) * 0.5f + 0.5f;
-                        float weave = Mathf.Sin(u * Mathf.PI * 96f) * Mathf.Sin(v * Mathf.PI * 64f) * 0.16f + 0.16f;
-                        h = Mathf.Clamp01(pleat * 0.70f + weave);
+                        float weave = TileNoise(u * 2f, v * 2f, 24, 59);
+                        float fine = TileNoise(u * 4f, v * 4f, 32, 71);
+                        h = Mathf.Clamp01(0.25f + (weave * 0.60f + fine * 0.40f) * 0.55f);
                     }
-                    else // SandCast
+                    else // Fine bead-blasted SandCast
                     {
-                        float n1 = Mathf.PerlinNoise(u * 24f + 5.1f, v * 24f + 1.9f);
-                        float n2 = Mathf.PerlinNoise(u * 48f + 19.3f, v * 48f + 13.7f);
-                        float n3 = Mathf.PerlinNoise(u * 96f + 7.4f, v * 96f + 23.1f);
-                        h = Mathf.Clamp01(n1 * 0.45f + n2 * 0.35f + n3 * 0.20f);
+                        float n1 = TileNoise(u, v, 16, 5);
+                        float n2 = TileNoise(u, v, 32, 19);
+                        h = Mathf.Clamp01(0.35f + ((n1 * 0.55f + n2 * 0.45f) - 0.5f) * 0.52f);
                     }
                     heights[y * size + x] = h;
                 }
@@ -405,14 +432,13 @@ namespace VoxelEngine.Maritime
                     int idx = y * size + x;
                     float h = heights[idx];
 
-                    // Subtle tonal micro-variation + recessed grain darkening
-                    float shade = Mathf.Lerp(0.76f, 1.12f, h);
+                    // Gentle machined tonal variation (zero black pitting or white sparkle!)
+                    float shade = Mathf.Lerp(0.93f, 1.05f, h);
                     byte r = (byte)Mathf.Clamp(Mathf.RoundToInt(baseTint.r * shade * 255f), 0, 255);
                     byte g = (byte)Mathf.Clamp(Mathf.RoundToInt(baseTint.g * shade * 255f), 0, 255);
                     byte b = (byte)Mathf.Clamp(Mathf.RoundToInt(baseTint.b * shade * 255f), 0, 255);
                     aPx[idx] = new Color32(r, g, b, 255);
 
-                    // Sobel height-to-normal
                     float gx = (H(x + 1, y - 1) + 2f * H(x + 1, y) + H(x + 1, y + 1))
                              - (H(x - 1, y - 1) + 2f * H(x - 1, y) + H(x - 1, y + 1));
                     float gy = (H(x - 1, y + 1) + 2f * H(x, y + 1) + H(x + 1, y + 1))
@@ -437,8 +463,8 @@ namespace VoxelEngine.Maritime
 
         public static void MakeRadialDeckMaps(int size, out Texture2D albedo, out Texture2D normal, out Texture2D metalGloss)
         {
-            MakePbrMaps(size, TexKind.BrushedRadial, new Color(0.11f, 0.13f, 0.16f),
-                0.55f, 0.82f, 0.28f, 0.58f, 1.35f, out albedo, out normal, out metalGloss);
+            MakePbrMaps(size, TexKind.BrushedRadial, new Color(0.115f, 0.135f, 0.165f),
+                0.58f, 0.72f, 0.28f, 0.40f, 0.22f, out albedo, out normal, out metalGloss);
         }
 
         public static void ForceOpaqueUrp(Material m)
@@ -459,7 +485,7 @@ namespace VoxelEngine.Maritime
 
         private static Material MakePbrMat(int texSize, TexKind kind, Color tint,
             float metalMin, float metalMax, float smoothMin, float smoothMax,
-            float bumpStrength, Vector2 tiling, Color? emission = null)
+            float bumpStrength, float bumpScale, Vector2 tiling, Color? emission = null)
         {
             if (_cachedShader == null)
                 _cachedShader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
@@ -479,7 +505,7 @@ namespace VoxelEngine.Maritime
             {
                 m.SetTexture("_BumpMap", nrm);
                 m.SetTextureScale("_BumpMap", tiling);
-                m.SetFloat("_BumpScale", 0.9f);
+                m.SetFloat("_BumpScale", bumpScale);
                 m.EnableKeyword("_NORMALMAP");
             }
             if (m.HasProperty("_MetallicGlossMap"))
@@ -501,21 +527,25 @@ namespace VoxelEngine.Maritime
         private static void EnsureMaterials()
         {
             if (_castAlumMat != null) return;
-            _castAlumMat     = MakePbrMat(96, TexKind.SandCast,      new Color(0.56f, 0.60f, 0.64f), 0.72f, 0.86f, 0.30f, 0.54f, 1.50f, new Vector2(3f, 3f));
-            _castAlumDarkMat = MakePbrMat(96, TexKind.SandCast,      new Color(0.32f, 0.35f, 0.39f), 0.64f, 0.78f, 0.22f, 0.42f, 1.65f, new Vector2(3f, 3f));
-            _machSteelMat    = MakePbrMat(96, TexKind.BrushedLinear, new Color(0.79f, 0.83f, 0.88f), 0.90f, 0.98f, 0.64f, 0.86f, 0.70f, new Vector2(2f, 2f));
-            _stainlessMat    = MakePbrMat(96, TexKind.BrushedLinear, new Color(0.86f, 0.89f, 0.93f), 0.92f, 1.00f, 0.74f, 0.92f, 0.45f, new Vector2(3f, 1f));
-            _darkIronMat     = MakePbrMat(96, TexKind.SandCast,      new Color(0.17f, 0.19f, 0.22f), 0.52f, 0.68f, 0.20f, 0.42f, 1.85f, new Vector2(3f, 3f));
-            _rubberMat       = MakePbrMat(96, TexKind.RibbedRubber,  new Color(0.10f, 0.11f, 0.13f), 0.04f, 0.10f, 0.16f, 0.30f, 1.90f, new Vector2(3f, 1f));
-            _siliconeMat     = MakePbrMat(64, TexKind.SandCast,      new Color(0.11f, 0.16f, 0.24f), 0.02f, 0.06f, 0.36f, 0.52f, 0.40f, new Vector2(2f, 2f));
-            _copperMat       = MakePbrMat(96, TexKind.BrushedLinear, new Color(0.78f, 0.44f, 0.23f), 0.84f, 0.95f, 0.48f, 0.74f, 0.85f, new Vector2(2f, 2f));
-            _brassMat        = MakePbrMat(64, TexKind.BrushedLinear, new Color(0.86f, 0.68f, 0.28f), 0.86f, 0.96f, 0.56f, 0.80f, 0.65f, new Vector2(2f, 2f));
-            _exhaustMat      = MakePbrMat(96, TexKind.BrushedLinear, new Color(0.52f, 0.36f, 0.26f), 0.72f, 0.88f, 0.34f, 0.58f, 1.15f, new Vector2(2f, 2f));
-            _intakeMat       = MakePbrMat(96, TexKind.SandCast,      new Color(0.42f, 0.46f, 0.51f), 0.72f, 0.86f, 0.34f, 0.58f, 1.55f, new Vector2(3f, 3f));
-            _valveMat        = MakePbrMat(96, TexKind.SandCast,      new Color(0.16f, 0.26f, 0.36f), 0.56f, 0.72f, 0.38f, 0.62f, 1.35f, new Vector2(3f, 3f));
-            _valveRecessMat  = MakePbrMat(64, TexKind.SandCast,      new Color(0.09f, 0.13f, 0.18f), 0.42f, 0.56f, 0.22f, 0.38f, 1.25f, new Vector2(2f, 2f));
-            _filterMat       = MakePbrMat(96, TexKind.PleatedFilter, new Color(0.68f, 0.22f, 0.16f), 0.02f, 0.06f, 0.12f, 0.26f, 2.20f, new Vector2(2f, 1f));
-            _guideMat        = MakePbrMat(32, TexKind.SandCast,      new Color(0.46f, 0.62f, 0.74f), 0.0f, 0.1f, 0.1f, 0.2f, 0.1f, Vector2.one, new Color(0.16f, 0.28f, 0.36f));
+            // Sleek machined industrial PBR finishes — lean 64x64 textures, calm bump scales (0.04 - 0.12)
+            _castAlumMat     = MakePbrMat(64, TexKind.SandCast,      new Color(0.62f, 0.65f, 0.69f), 0.75f, 0.82f, 0.28f, 0.36f, 0.38f, 0.09f, new Vector2(2f, 2f));
+            _castAlumDarkMat = MakePbrMat(64, TexKind.SandCast,      new Color(0.38f, 0.41f, 0.45f), 0.68f, 0.76f, 0.22f, 0.30f, 0.38f, 0.09f, new Vector2(2f, 2f));
+            _machSteelMat    = MakePbrMat(64, TexKind.BrushedLinear, new Color(0.79f, 0.82f, 0.86f), 0.88f, 0.92f, 0.52f, 0.64f, 0.26f, 0.05f, new Vector2(2f, 2f));
+            _stainlessMat    = MakePbrMat(64, TexKind.BrushedLinear, new Color(0.84f, 0.87f, 0.90f), 0.90f, 0.94f, 0.56f, 0.68f, 0.20f, 0.04f, new Vector2(2f, 1f));
+            _darkIronMat     = MakePbrMat(64, TexKind.SandCast,      new Color(0.17f, 0.19f, 0.22f), 0.50f, 0.62f, 0.20f, 0.28f, 0.42f, 0.10f, new Vector2(2f, 2f));
+            _rubberMat       = MakePbrMat(64, TexKind.RibbedRubber,  new Color(0.10f, 0.11f, 0.13f), 0.03f, 0.07f, 0.11f, 0.18f, 0.38f, 0.06f, new Vector2(2f, 1f));
+            _siliconeMat     = MakePbrMat(32, TexKind.SandCast,      new Color(0.11f, 0.16f, 0.23f), 0.02f, 0.05f, 0.20f, 0.30f, 0.18f, 0.04f, new Vector2(2f, 2f));
+            // Satin oxidized bronze/copper (toned down — never neon orange!)
+            _copperMat       = MakePbrMat(64, TexKind.BrushedLinear, new Color(0.58f, 0.40f, 0.29f), 0.76f, 0.84f, 0.38f, 0.48f, 0.24f, 0.05f, new Vector2(2f, 2f));
+            _brassMat        = MakePbrMat(32, TexKind.BrushedLinear, new Color(0.76f, 0.61f, 0.32f), 0.82f, 0.90f, 0.46f, 0.58f, 0.22f, 0.05f, new Vector2(2f, 2f));
+            _exhaustMat      = MakePbrMat(64, TexKind.BrushedLinear, new Color(0.46f, 0.34f, 0.27f), 0.68f, 0.78f, 0.30f, 0.42f, 0.30f, 0.06f, new Vector2(2f, 2f));
+            _intakeMat       = MakePbrMat(64, TexKind.SandCast,      new Color(0.46f, 0.50f, 0.54f), 0.74f, 0.80f, 0.28f, 0.36f, 0.34f, 0.08f, new Vector2(2f, 2f));
+            _valveMat        = MakePbrMat(64, TexKind.SandCast,      new Color(0.18f, 0.27f, 0.36f), 0.56f, 0.66f, 0.28f, 0.38f, 0.32f, 0.08f, new Vector2(2f, 2f));
+            _valveRecessMat  = MakePbrMat(32, TexKind.SandCast,      new Color(0.10f, 0.14f, 0.19f), 0.44f, 0.54f, 0.18f, 0.26f, 0.26f, 0.06f, new Vector2(2f, 2f));
+            // Matte crimson-burgundy woven pleated air filter (zero plastic shine)
+            _filterMat       = MakePbrMat(64, TexKind.PleatedFilter, new Color(0.48f, 0.13f, 0.12f), 0.00f, 0.03f, 0.08f, 0.14f, 0.48f, 0.12f, new Vector2(2f, 1f));
+            _filterDarkMat   = MakePbrMat(32, TexKind.PleatedFilter, new Color(0.24f, 0.06f, 0.06f), 0.00f, 0.02f, 0.05f, 0.10f, 0.42f, 0.10f, new Vector2(2f, 1f));
+            _guideMat        = MakePbrMat(16, TexKind.SandCast,      new Color(0.46f, 0.62f, 0.74f), 0.00f, 0.05f, 0.10f, 0.18f, 0.05f, 0.02f, Vector2.one, new Color(0.16f, 0.28f, 0.36f));
         }
 
         // ── Winding Verification Helpers ─────────────────────────────────────
@@ -557,13 +587,26 @@ namespace VoxelEngine.Maritime
                 public readonly List<int> T = new();
             }
 
+            private static readonly List<Bucket> _pool = new();
             private readonly List<Bucket> _buckets = new();
 
             private Bucket Get(Transform parent, Material mat)
             {
                 for (int i = 0; i < _buckets.Count; i++)
                     if (_buckets[i].Parent == parent && _buckets[i].Mat == mat) return _buckets[i];
-                var b = new Bucket { Parent = parent, Mat = mat };
+                Bucket b;
+                if (_pool.Count > 0)
+                {
+                    b = _pool[_pool.Count - 1];
+                    _pool.RemoveAt(_pool.Count - 1);
+                    b.V.Clear(); b.Uv.Clear(); b.Col.Clear(); b.T.Clear();
+                    b.Parent = parent;
+                    b.Mat = mat;
+                }
+                else
+                {
+                    b = new Bucket { Parent = parent, Mat = mat };
+                }
                 _buckets.Add(b);
                 return b;
             }
@@ -718,6 +761,13 @@ namespace VoxelEngine.Maritime
                     mesh.SetTriangles(b.T, 0);
                     mesh.RecalculateNormals();
                     MeshPart(rig, $"Detail_{b.Mat.name}", b.Parent, mesh, Vector3.zero, Quaternion.identity, b.Mat, layer);
+                }
+                for (int i = 0; i < _buckets.Count; i++)
+                {
+                    var b = _buckets[i];
+                    b.Parent = null; b.Mat = null;
+                    b.V.Clear(); b.Uv.Clear(); b.Col.Clear(); b.T.Clear();
+                    _pool.Add(b);
                 }
                 _buckets.Clear();
             }
@@ -1478,32 +1528,32 @@ namespace VoxelEngine.Maritime
                 }
             }
 
-            // Finned aluminum oil pan sump with bolted flange lip & perimeter hex bolts
-            float sumpY = CrankY - 0.16f;
-            float sumpW = caseW * 0.96f;
-            float sumpL = length * 0.94f;
+            // Sleek tucked aluminum sump pan flush beneath block (no boxy slab!)
+            float sumpY = CrankY - 0.135f;
+            float sumpW = config == EngineConfiguration.Opposed ? caseW * 0.90f : caseW * 0.94f;
+            float sumpL = length * 0.90f;
             MeshPart(rig, "OilSump", rig.OilSumpGroup,
-                MakeChamferBox(sumpW, 0.115f, sumpL, 0.022f),
+                MakeChamferBox(sumpW, 0.088f, sumpL, 0.026f),
                 new Vector3(0f, sumpY, 0f), Quaternion.identity, _castAlumDarkMat, layer);
 
             // Sump top mounting flange + perimeter hex bolts
             batch.AddBox(rig.OilSumpGroup, _machSteelMat,
-                new Vector3(0f, sumpY + 0.056f, 0f), Quaternion.identity, new Vector3(sumpW + 0.036f, 0.014f, sumpL + 0.036f), 0.86f);
+                new Vector3(0f, sumpY + 0.044f, 0f), Quaternion.identity, new Vector3(sumpW + 0.028f, 0.012f, sumpL + 0.028f), 0.86f);
             int sumpBoltsZ = Mathf.Clamp(Mathf.RoundToInt(sumpL / 0.14f), 3, 7);
             for (int sx = -1; sx <= 1; sx += 2)
             for (int i = 0; i < sumpBoltsZ; i++)
             {
                 float bz = Mathf.Lerp(-sumpL * 0.44f, sumpL * 0.44f, i / (float)(sumpBoltsZ - 1));
                 batch.AddHexBolt(rig.OilSumpGroup, _stainlessMat,
-                    new Vector3(sx * (sumpW * 0.50f + 0.008f), sumpY + 0.049f, bz), -Vector3.up, 0.007f, 0.009f);
+                    new Vector3(sx * (sumpW * 0.50f + 0.006f), sumpY + 0.038f, bz), -Vector3.up, 0.0065f, 0.008f);
             }
             // Deep cast cooling fins along bottom of sump
             for (int r = -2; r <= 2; r++)
                 batch.AddBox(rig.OilSumpGroup, _darkIronMat,
-                    new Vector3(r * sumpW * 0.17f, sumpY - 0.064f, 0f), Quaternion.identity,
-                    new Vector3(0.012f, 0.020f, sumpL * 0.84f), 0.72f);
+                    new Vector3(r * sumpW * 0.17f, sumpY - 0.050f, 0f), Quaternion.identity,
+                    new Vector3(0.011f, 0.016f, sumpL * 0.82f), 0.72f);
             batch.AddHexBolt(rig.OilSumpGroup, _brassMat,
-                new Vector3(0f, sumpY - 0.02f, sumpL * 0.50f), Vector3.forward, 0.016f, 0.014f);
+                new Vector3(0f, sumpY - 0.014f, sumpL * 0.48f), Vector3.forward, 0.015f, 0.012f);
 
             // Secondary lower oil/coolant transfer pipe clamped along +X crankcase flank (clear of belt!)
             float oilZ0 = -length * 0.34f, oilZ1 = length * 0.32f;
@@ -1555,16 +1605,17 @@ namespace VoxelEngine.Maritime
                 }, 40, true), Vector3.zero, Quaternion.identity, _machSteelMat, layer);
             EmitHexRing(batch, rig.CrankPivot, _brassMat, new Vector3(0f, 0f, flyZ + 0.014f), Vector3.forward, 0.090f, 6, 0.010f, 0.010f);
 
-            // Front timing cover + perimeter bolts + V-ribbed crank pulley + aux pulleys + closed ribbed serpentine belt
+            // Front timing cover hugging the crank-to-tensioner pulley envelope (no tall boxy slab!)
             float frontZ = -length * 0.545f;
+            float tcW = Mathf.Min(caseW * 0.94f, 0.34f);
             MeshPart(rig, "TimingCover", rig.Root.transform,
-                MakeChamferBox(caseW * 1.06f, 0.28f, 0.034f, 0.026f),
-                new Vector3(0f, CrankY + 0.065f, frontZ + 0.034f), Quaternion.identity, _castAlumMat, layer);
+                MakeChamferBox(tcW, 0.215f, 0.030f, 0.036f),
+                new Vector3(0f, CrankY + 0.055f, frontZ + 0.032f), Quaternion.identity, _castAlumMat, layer);
             for (int i = 0; i < 6; i++)
             {
-                float bx = (i % 2 == 0 ? -1f : 1f) * (caseW * 0.44f);
-                float by = CrankY + Mathf.Lerp(-0.04f, 0.17f, (i / 2) / 2f);
-                batch.AddHexBolt(rig.Root.transform, _stainlessMat, new Vector3(bx, by, frontZ + 0.017f), -Vector3.forward, 0.007f, 0.009f);
+                float bx = (i % 2 == 0 ? -1f : 1f) * (tcW * 0.40f);
+                float by = CrankY + Mathf.Lerp(-0.02f, 0.135f, (i / 2) / 2f);
+                batch.AddHexBolt(rig.Root.transform, _stainlessMat, new Vector3(bx, by, frontZ + 0.017f), -Vector3.forward, 0.006f, 0.008f);
             }
 
             const float crankPulleyR = 0.095f;
@@ -1867,12 +1918,14 @@ namespace VoxelEngine.Maritime
             batch.AddHoseClamp(rig.IntakeGroup, coup + new Vector3(0f, 0f,  0.015f), Vector3.forward, 0.061f, 0.012f);
             batch.AddHoseClamp(rig.IntakeGroup, coup + new Vector3(0f, 0f, -0.015f), Vector3.forward, 0.061f, 0.012f);
 
-            // True 3D radially pleated conical air filter + spun-metal end cap
+            // True 3D radially pleated matte crimson-burgundy air filter + darker inner crease bands + spun-metal end cap
             Vector3 fStart = neck + new Vector3(0f, 0f, -0.072f);
             MeshPart(rig, "AirFilterCone", rig.IntakeGroup,
                 MakePleatedCone(0.074f, 0.054f, 0.175f, 32),
                 fStart, Quaternion.identity, _filterMat, layer, rig.IntakeRenderers);
-            batch.AddDisc(rig.IntakeGroup, _stainlessMat, fStart + new Vector3(0f, 0f, -0.178f), Vector3.forward, 0.056f, 0.012f, 28, 0.96f);
+            // Subtle darker woven inner cuff collar at filter neck
+            batch.AddRing(rig.IntakeGroup, _filterDarkMat, fStart + new Vector3(0f, 0f, -0.010f), Vector3.forward, 0.072f, 0.056f, 0.020f, 28, 0.72f);
+            batch.AddDisc(rig.IntakeGroup, _stainlessMat, fStart + new Vector3(0f, 0f, -0.178f), Vector3.forward, 0.056f, 0.012f, 28, 0.94f);
             batch.AddHexBolt(rig.IntakeGroup, _darkIronMat, fStart + new Vector3(0f, 0f, -0.184f), -Vector3.forward, 0.011f, 0.008f);
         }
 
@@ -1883,31 +1936,37 @@ namespace VoxelEngine.Maritime
 
             if (cooling == EngineCooling.RawWater)
             {
-                Vector3 hxPos = new(0.32f, CrankY + 0.02f, 0f);
+                // Sleek compact tucked heat exchanger with cast end-bonnets & dark anodized straps
+                float hxLen = Mathf.Clamp(length * 0.46f, 0.24f, 0.48f);
+                float hxR = 0.050f;
+                Vector3 hxPos = new(0.235f, CrankY - 0.03f, 0f);
                 MeshPart(rig, "HeatExchanger", rig.CoolingGroup,
                     MakeLatheZ(new[]
                     {
-                        new Vector2(0.088f, -length * 0.30f),
-                        new Vector2(0.095f,  0f),
-                        new Vector2(0.088f,  length * 0.30f),
-                    }, 36, true), hxPos, Quaternion.identity, _copperMat, layer, rig.CoolingRenderers);
-                // Dual mounting clamp straps around heat exchanger
-                batch.AddRing(rig.CoolingGroup, _stainlessMat, hxPos + new Vector3(0f, 0f, -length * 0.16f), Vector3.forward, 0.099f, 0.091f, 0.020f, 28, 0.90f);
-                batch.AddRing(rig.CoolingGroup, _stainlessMat, hxPos + new Vector3(0f, 0f,  length * 0.16f), Vector3.forward, 0.099f, 0.091f, 0.020f, 28, 0.90f);
+                        new Vector2(hxR * 0.92f, -hxLen * 0.44f),
+                        new Vector2(hxR,          0f),
+                        new Vector2(hxR * 0.92f,  hxLen * 0.44f),
+                    }, 32, true), hxPos, Quaternion.identity, _copperMat, layer, rig.CoolingRenderers);
+                // Cast aluminum end-bonnets closing both ends cleanly
+                batch.AddDisc(rig.CoolingGroup, _castAlumDarkMat, hxPos + new Vector3(0f, 0f, -hxLen * 0.47f), Vector3.forward, hxR * 1.06f, 0.036f, 24, 0.85f);
+                batch.AddDisc(rig.CoolingGroup, _castAlumDarkMat, hxPos + new Vector3(0f, 0f,  hxLen * 0.47f), Vector3.forward, hxR * 1.06f, 0.036f, 24, 0.85f);
+                // Dark anodized mounting straps
+                batch.AddRing(rig.CoolingGroup, _darkIronMat, hxPos + new Vector3(0f, 0f, -hxLen * 0.22f), Vector3.forward, hxR + 0.007f, hxR - 0.002f, 0.018f, 24, 0.78f);
+                batch.AddRing(rig.CoolingGroup, _darkIronMat, hxPos + new Vector3(0f, 0f,  hxLen * 0.22f), Vector3.forward, hxR + 0.007f, hxR - 0.002f, 0.018f, 24, 0.78f);
 
-                Vector3 wi0 = new(0.32f, CrankY + 0.09f, -length * 0.24f);
-                Vector3 wi3 = new(0.18f, CrankY + 0.06f, -length * 0.14f);
+                Vector3 wi0 = hxPos + new Vector3(0f, hxR * 0.8f, -hxLen * 0.36f);
+                Vector3 wi3 = new(0.16f, CrankY + 0.04f, -hxLen * 0.24f);
                 MeshPart(rig, "WaterPipeIn", rig.CoolingGroup,
-                    MakeSweptCubic(wi0, wi0 + Vector3.up * 0.06f, wi3 + new Vector3(0.06f, 0.06f, 0f), wi3, 0.022f, 16, 12, true),
-                    Vector3.zero, Quaternion.identity, _copperMat, layer, rig.CoolingRenderers);
-                batch.AddHoseClamp(rig.CoolingGroup, wi0 + Vector3.up * 0.02f, Vector3.up, 0.022f, 0.011f);
-
-                Vector3 wo0 = new(0.32f, CrankY - 0.06f, length * 0.20f);
-                Vector3 wo3 = new(0.18f, CrankY - 0.04f, length * 0.32f);
-                MeshPart(rig, "WaterPipeOut", rig.CoolingGroup,
-                    MakeSweptCubic(wo0, wo0 + new Vector3(0f, -0.05f, 0.05f), wo3 + new Vector3(0.06f, -0.05f, 0f), wo3, 0.022f, 16, 12, true),
+                    MakeSweptCubic(wi0, wi0 + Vector3.up * 0.04f, wi3 + new Vector3(0.05f, 0.04f, 0f), wi3, 0.016f, 14, 12, true),
                     Vector3.zero, Quaternion.identity, _rubberMat, layer, rig.CoolingRenderers);
-                batch.AddHoseClamp(rig.CoolingGroup, wo0 + new Vector3(0f, -0.018f, 0.01f), Vector3.forward, 0.022f, 0.011f);
+                batch.AddHoseClamp(rig.CoolingGroup, wi0 + Vector3.up * 0.016f, Vector3.up, 0.016f, 0.009f);
+
+                Vector3 wo0 = hxPos + new Vector3(0f, -hxR * 0.7f, hxLen * 0.34f);
+                Vector3 wo3 = new(0.16f, CrankY - 0.05f, hxLen * 0.42f);
+                MeshPart(rig, "WaterPipeOut", rig.CoolingGroup,
+                    MakeSweptCubic(wo0, wo0 + new Vector3(0f, -0.04f, 0.03f), wo3 + new Vector3(0.04f, -0.03f, 0f), wo3, 0.016f, 14, 12, true),
+                    Vector3.zero, Quaternion.identity, _rubberMat, layer, rig.CoolingRenderers);
+                batch.AddHoseClamp(rig.CoolingGroup, wo0 + new Vector3(0f, -0.014f, 0.008f), Vector3.forward, 0.016f, 0.009f);
                 return;
             }
 

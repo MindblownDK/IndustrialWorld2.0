@@ -1,9 +1,25 @@
 # IndustrialCrusaders — Changelog
 
 **Branch:** `Dev`  
-**Current Version:** `18.48.4`
+**Current Version:** `18.48.5`
 
 All release notes are maintained here so `Roadmap.md` remains focused on planned work and execution status.
+
+### [18.48.5] Engine Works Open-Hitch Fix, Sleek PBR Calibration & Seamless Studio Deck
+
+**Type:** PATCH - eliminates the Engine Works panel-open hitch by keeping studio textures, softbox cubemap, turntable meshes, and materials in persistent static caches with fast hash noise and pooled scratch buffers; dials back overly strong normal maps and HDR reflections for sleek machined surfaces; replaces the corrugated turntable grooves and hard floor horizon with a fine matte radial deck and seamless vignette fade into `#0B0F14`; and compacts the RawWater heat exchanger and Opposed/timing-cover silhouette. No save schema changes (fresh save not required).
+
+**GitHub title:** `[18.48.5] Engine Works: fix open hitch, tone down PBR normals, sleek deck & heat exchanger`
+
+#### Fixed
+
+- **Builder entry freeze / reopen hitch** (`Scripts/GridSystem/UI/EngineWorksStudioView.cs`, `Scripts/Maritime/EngineWorksMeshBuilder.cs`) — kept all procedural PBR maps, radial deck textures, softbox `Cubemap`, turntable meshes, and studio materials in persistent static caches cleared only on `SubsystemRegistration` (closing the panel now disposes only per-session rig meshes and the `RenderTexture`); replaced multi-octave `Mathf.PerlinNoise` with fast tileable integer-hash value noise at lean texture sizes (`64x64` finishes, `128x128` deck, `32x32` cubemap); pooled `DetailBatch` scratch buffers; sized the initial `RenderTexture` to match the screen with a wider resize hysteresis to avoid double `4x MSAA` allocations.
+- **Noisy / pitted normals & harsh specular streaks** (`Scripts/Maritime/EngineWorksMeshBuilder.cs`, `Scripts/GridSystem/UI/EngineWorksStudioView.cs`) — lowered `_BumpScale` to subtle machined ranges (`0.04-0.12`) with gentle albedo variation (`0.93-1.05`), refined aluminum/iron/steel/bronze/rubber/filter metallic-smoothness balance (neutral silver-grey cast aluminum, satin oxidized bronze instead of glossy bright orange, deep matte crimson-burgundy pleated air filter with darker collar band), and softened softbox cubemap strips and 3-point lights.
+
+#### Changed
+
+- **Sleek turntable deck & seamless studio backdrop** (`Scripts/GridSystem/UI/EngineWorksStudioView.cs`) — replaced corrugated radial sine grooves with ultra-subtle radial hairline brushing (`_BumpScale = 0.05`) and crisp thin concentric seams, and replaced the hard-edged opaque grey floor disc with a smooth alpha-blended radial vignette quad fading seamlessly into the `#0B0F14` camera backdrop.
+- **Compact RawWater heat exchanger & tight lower block silhouette** (`Scripts/Maritime/EngineWorksMeshBuilder.cs`) — tucked the RawWater heat exchanger tightly along the lower-mid flank (`r = 0.050`) with cast aluminum end-bonnets, dark anodized straps, and compact rubber hoses; slimmed and rounded the front timing cover around the pulley envelope; and tucked the Opposed/Boxer oil sump flush beneath the block.
 
 ### [18.48.4] Engine Works Bishop-Frame Pipes, Merged Micro-Detail, PBR Maps & Studio Softboxes
 

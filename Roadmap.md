@@ -1,8 +1,8 @@
 # 🏭 IndustrialCrusaders — Factory-Forward Development Roadmap
 
 **Branch:** `Dev`  
-**Current Version:** `18.48.4`
-**Roadmap Version:** `18.48.4`
+**Current Version:** `18.48.5`
+**Roadmap Version:** `18.48.5`
 **Date:** 26-12-2026
 **Status:** Working dev version.
 **Release Notes:** [`Changelog.md`](Changelog.md)
@@ -30,6 +30,11 @@
 
 ## 0. Recently Done
 
+### 18.48.5 - Engine Works Open-Hitch Fix & Subtle Machined PBR Studio
+- Kept studio textures, softbox Cubemap, turntable meshes, and materials in persistent static caches with fast tileable hash noise and pooled DetailBatch buffers
+- Dialed back PBR _BumpScale (0.04-0.12), calibrated neutral aluminum/charcoal iron/satin bronze/matte burgundy filter materials, and softened softbox lighting
+- Replaced corrugated deck grooves and hard floor horizon with a fine matte radial plinth and seamless vignette floor; tucked compact RawWater heat exchanger and slimmed Opposed/timing-cover silhouette
+
 ### 18.48.4 - Engine Works Bishop-Frame Pipes, PBR Normals & Softbox Studio
 - Replaced naive pipe framing with Rotation-Minimizing (Bishop) cubic-Bezier tubes resampled by arc length to eliminate pinched bends
 - Added DetailBatch merging hex bolts, washers, ribs, flanges, silicone couplers, stainless hose clamps, and T-junction bosses across all 7 layouts with 3D pleated filter and multi-groove pulleys
@@ -49,11 +54,6 @@
 - EngineWorksMeshBuilder builds sculpted procedural Mesh geometry with cached seamless PBR Texture2D maps, curved swept exhaust headers, guide-rodded exploded view, pulsing emissive alerts, and Dispose() cleanup
 - EngineWorksStudioView uses a dedicated pointer-captured drag surface, smooth damped zoom, compact gunmetal pedestal, pill overlay plates, and corner diagnostic badge
 - GridBlockUI expands the scrimmed two-column workbench with non-overlapping flex layout, inline offending-row hints, utilization bars, and plain-language air explanations
-
-### 18.48.0 - Engine Works 3D Studio & Procedural Engine Bay
-- EngineWorksMeshBuilder builds all 7 procedural 3D engine silhouettes with cached URP materials, animation, thermal/refusal tinting, and exploded separation
-- EngineWorksStudioView runs an isolated 3D RenderTexture preview inside the centered two-column Engine Works workbench with orbit/zoom/pan and full teardown
-- GridEngineWorks mounts matching built visuals, snaps cylinder counts per layout, and formats numbers with InvariantCulture
 
 ### Locked Decisions
 - **Networking stack:** Fish-Net (free, MIT, actively maintained, better performance headroom than Mirror, cleaner API than NGO for this scale).
