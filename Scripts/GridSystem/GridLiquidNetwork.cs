@@ -285,6 +285,8 @@ namespace VoxelEngine.GridSystem
                 }, radiusScale: 2.2f);
         }
 
+        private static readonly List<Vector3> s_endpointPoints = new(8);
+
         private IEnumerable<GridLiquidTank> CachedTanks(GridBlock endpoint, LiquidType type, bool requireExistingType)
         {
             long key = TankCacheKey(endpoint, type, requireExistingType);
@@ -321,12 +323,13 @@ namespace VoxelEngine.GridSystem
                 queue.Enqueue(pipe);
             }
 
+            CollectPlumbingPoints(endpoint, s_endpointPoints);
             foreach (var adjacent in UnifiedGridTopology.AdjacentBlocks(grid, endpoint))
                 if (IsLiquidPipe(adjacent)) SeedPipe(adjacent);
             foreach (var pipe in grid.AllBlocks)
             {
                 if (pipe == null || !IsLiquidPipe(pipe)) continue;
-                if (BlocksAreLiquidLinked(endpoint, pipe, cs)) SeedPipe(pipe);
+                if (BlocksAreLiquidLinked(endpoint, pipe, cs, s_endpointPoints)) SeedPipe(pipe);
             }
 
             while (queue.Count > 0)
@@ -393,7 +396,36 @@ namespace VoxelEngine.GridSystem
         private static readonly Collider[] s_liquidProbe = new Collider[32];
         private static readonly List<GridBlock> s_proximityResult = new(32);
 
+        /// <summary>
+        /// 19.0.6 - every cell a multi-cell machine occupies, not just its anchor pivot, so a
+        /// pipe run can be plumbed into ANY exterior face of a 3x3x5 engine. Reuses the
+        /// entity's own footprint registry instead of re-deriving a shape.
+        /// </summary>
+        private static void CollectPlumbingPoints(GridBlock endpoint, List<Vector3> points)
+        {
+            points.Clear();
+            if (endpoint == null) return;
+            Vector3 pivot = endpoint.transform.position;
+            points.Add(pivot);
+            var grid = endpoint.Grid;
+            if (grid == null) return;
+            foreach (var cell in grid.OccupiedCells)
+            {
+                if (cell.Value != endpoint) continue;
+                Vector3 cellWorld = grid.GridToWorld(cell.Key);
+                if ((cellWorld - pivot).sqrMagnitude > 0.0001f) points.Add(cellWorld);
+            }
+        }
+
+        private static readonly List<Vector3> s_plumbingPoints = new(8);
+
         public static bool BlocksAreLiquidLinked(GridBlock endpoint, GridBlock pipe, float cs)
+        {
+            CollectPlumbingPoints(endpoint, s_plumbingPoints);
+            return BlocksAreLiquidLinked(endpoint, pipe, cs, s_plumbingPoints);
+        }
+
+        private static bool BlocksAreLiquidLinked(GridBlock endpoint, GridBlock pipe, float cs, List<Vector3> points)
         {
             if (endpoint == null || pipe == null) return false;
             float portRange = cs * 2.5f;
@@ -410,7 +442,24 @@ namespace VoxelEngine.GridSystem
                 if ((child.position - pipe.transform.position).sqrMagnitude <= portRange2) return true;
             }
             float bodyRange = endpoint.EffectiveCellSize * 3.0f;
-            return (endpoint.transform.position - pipe.transform.position).sqrMagnitude <= bodyRange * bodyRange;
+            float bodyRange2 = bodyRange * bodyRange;
+            Vector3 pipePos = pipe.transform.position;
+            for (int i = 0; i < points.Count; i++)
+                if ((points[i] - pipePos).sqrMagnitude <= bodyRange2) return true;
+            return false;
+        }
+
+        /// <summary>
+        /// 19.0.6 - the tanks an endpoint can actually reach through pipes. One resolver for
+        /// both the transfer itself and every panel that lists what is plumbed in, so a
+        /// reachable tank can never disagree with what the UI claims.
+        /// </summary>
+        public void CollectConnectedTanks(GridBlock endpoint, LiquidType type, List<GridLiquidTank> dst)
+        {
+            dst.Clear();
+            if (endpoint == null || endpoint.Grid == null) return;
+            foreach (var tank in CachedTanks(endpoint, type, requireExistingType: false))
+                if (tank != null) dst.Add(tank);
         }
 
         private static IEnumerable<GridBlock> ProximityBlocks(GridEntity grid, GridBlock origin, float cs, bool liquidOnly)

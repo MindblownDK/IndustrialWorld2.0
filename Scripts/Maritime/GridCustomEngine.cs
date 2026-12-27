@@ -148,6 +148,10 @@ namespace VoxelEngine.Maritime
         private float _currentRpm;
         private float _liveCoolantLps;
         private float _gridCoolantAvailL;
+        private readonly List<GridLiquidTank> _pipedFuelTanks = new(4);
+        private readonly List<GridLiquidTank> _pipedCoolantTanks = new(4);
+        private int _unpipedFuelTanks;
+        private int _unpipedCoolantTanks;
         private float _overheatSeconds;
         private bool _coolantStarved;
         private bool _returnedOnDismantle;
@@ -155,8 +159,6 @@ namespace VoxelEngine.Maritime
         private string _statusLine = "CUSTOM ENGINE";
         private string _coolingState = "OK";
         private string _startRefusal = "";
-
-        private static readonly List<GridLiquidTank> _tankScratch = new(8);
 
         public EngineWorksSpec Spec => spec;
         public EngineScale Scale => spec.scale;
@@ -177,6 +179,17 @@ namespace VoxelEngine.Maritime
         public float LiveCoolantLps => _liveCoolantLps;
         public float GridCoolantAvailableL => _gridCoolantAvailL;
         public float CoolantHot01 => Mathf.InverseLerp(KnockingTemperatureC, CriticalTemperatureC, _casingTempC);
+        /// <summary>Heat actually rejected right now — zero on a cold or stopped engine.</summary>
+        public float LiveHeatKw => Running ? _sheet.heatRejectionKw : 0f;
+        /// <summary>Heat this specification rejects at rated load, the figure the cooling is sized against.</summary>
+        public float RatedPeakHeatKw => _sheet.heatRejectionKw;
+        /// <summary>How this engine sheds heat: OPEN LOOP, SEALED or AIR. Only a closed loop is sealed.</summary>
+        public string CoolingModeLabel => spec.cooling switch
+        {
+            EngineCooling.RawWater   => "OPEN LOOP",
+            EngineCooling.ClosedLoop => "SEALED",
+            _                        => "AIR COOLED",
+        };
         public float PowerDerate01 => _sheet.powerDerate01 > 0f ? _sheet.powerDerate01 : 1f;
         public float EffectiveCoolingKw => _sheet.coolingAvailKw > 0f ? _sheet.coolingAvailKw : _sheet.coolingCapKw;
         /// <summary>The exact liquid this loop needs, or <see cref="LiquidType.Water"/> for air cooling.</summary>
@@ -186,6 +199,14 @@ namespace VoxelEngine.Maritime
         public string CoolingState => _coolingState;
         /// <summary>Why the last start press was refused, or empty when nothing was refused.</summary>
         public string StartRefusalReason => _startRefusal;
+        /// <summary>Fuel tanks this engine can actually reach through pipes (cached, 1 s).</summary>
+        public IReadOnlyList<GridLiquidTank> PipedFuelTanks => _pipedFuelTanks;
+        /// <summary>Coolant tanks this engine can actually reach through pipes (cached, 1 s).</summary>
+        public IReadOnlyList<GridLiquidTank> PipedCoolantTanks => _pipedCoolantTanks;
+        /// <summary>Matching fuel tanks on the hull with no pipe path to this engine.</summary>
+        public int UnpipedFuelTankCount => _unpipedFuelTanks;
+        /// <summary>Matching coolant tanks on the hull with no pipe path to this engine.</summary>
+        public int UnpipedCoolantTankCount => _unpipedCoolantTanks;
         public bool IsOverheating => _casingTempC >= KnockingTemperatureC || _thermalTrip;
         public bool Running => _running && Enabled && _sheet.CanRun && !_outOfFuel && !_thermalTrip;
 
@@ -780,49 +801,57 @@ namespace VoxelEngine.Maritime
             }
         }
 
-        /// <summary>19.0.5 — same-grid tanks holding this engine's own coolant liquid.</summary>
-        public void CollectMatchingCoolantTanks(List<GridLiquidTank> dst)
-        {
-            dst.Clear();
-            if (Grid == null || !GridEngineWorks.TryGetCoolantLiquid(spec.cooling, out var liquid)) return;
-            foreach (var b in Grid.AllBlocks)
-            {
-                if (b is GridLiquidTank tank && tank.liquidType == liquid)
-                    dst.Add(tank);
-            }
-        }
-
-        public float SampleGridFuelL(LiquidType fuel)
+        /// <summary>
+        /// 19.0.6 - availability is PIPE-ONLY. There is no grid-wide fallback: a tank that is
+        /// not plumbed to this engine through the shared liquid network contributes nothing,
+        /// so a hull full of spare tanks can no longer feed an engine wirelessly.
+        /// </summary>
+        public float SampleGridFuelL(LiquidType liquid)
         {
             if (Grid == null) return 0f;
-            float piped = 0f;
-            if (GridLiquidNetwork.Instance != null && GridLiquidNetwork.Instance.HasPipes(Grid))
-                piped = GridLiquidNetwork.Instance.AvailableLiquidFor(this, fuel);
-            float sameGrid = 0f;
-            foreach (var b in Grid.AllBlocks)
-            {
-                if (b is GridLiquidTank tank && tank.liquidType == fuel && tank.stored > 0.001f)
-                    sameGrid += tank.stored;
-            }
-            return Mathf.Max(piped, sameGrid);
+            var net = GridLiquidNetwork.Instance;
+            if (net == null || !net.HasPipes(Grid)) return 0f;
+            return net.AvailableLiquidFor(this, liquid);
         }
 
-        private float DrawFuelFromGrid(LiquidType fuel, float litres)
+        private float DrawFuelFromGrid(LiquidType liquid, float litres)
         {
             if (Grid == null || litres <= 0f) return 0f;
-            float drawn = 0f;
-            if (GridLiquidNetwork.Instance != null && GridLiquidNetwork.Instance.HasPipes(Grid))
-                drawn = GridLiquidNetwork.Instance.DrawLiquidFor(this, fuel, litres);
-            if (drawn < litres)
+            var net = GridLiquidNetwork.Instance;
+            if (net == null || !net.HasPipes(Grid)) return 0f;
+            return net.DrawLiquidFor(this, liquid, litres);
+        }
+
+        /// <summary>
+        /// 19.0.6 - one throttled plumbing refresh (1 s, alongside the air sample) fills the
+        /// piped tank lists the panels draw and counts the matching tanks that are NOT plumbed,
+        /// so the UI can say why a tank on the hull is being ignored. No per-frame scan.
+        /// </summary>
+        private void RefreshPlumbing()
+        {
+            _pipedFuelTanks.Clear();
+            _pipedCoolantTanks.Clear();
+            _unpipedFuelTanks = 0;
+            _unpipedCoolantTanks = 0;
+            if (Grid == null) return;
+
+            var net = GridLiquidNetwork.Instance;
+            bool hasPipes = net != null && net.HasPipes(Grid);
+            if (hasPipes)
             {
-                foreach (var b in Grid.AllBlocks)
-                {
-                    if (drawn >= litres) break;
-                    if (b is GridLiquidTank tank && tank.liquidType == fuel && tank.stored > 0f)
-                        drawn += tank.Remove(litres - drawn);
-                }
+                net.CollectConnectedTanks(this, spec.fuel, _pipedFuelTanks);
+                if (HasCoolantTank) net.CollectConnectedTanks(this, CoolantLiquid, _pipedCoolantTanks);
             }
-            return drawn;
+
+            // Count matching tanks on the hull that are not in the piped set, without allocating.
+            LiquidType coolant = CoolantLiquid;
+            foreach (var b in Grid.AllBlocks)
+            {
+                if (b is not GridLiquidTank tank) continue;
+                if (tank.liquidType == spec.fuel && !_pipedFuelTanks.Contains(tank)) _unpipedFuelTanks++;
+                else if (HasCoolantTank && tank.liquidType == coolant
+                    && !_pipedCoolantTanks.Contains(tank)) _unpipedCoolantTanks++;
+            }
         }
 
         public void RefreshAir()
@@ -850,6 +879,7 @@ namespace VoxelEngine.Maritime
             _sheet = GridEngineWorks.Evaluate(in spec, in _lastAir);
             _gridFuelAvailL = SampleGridFuelL(spec.fuel);
             _gridCoolantAvailL = HasCoolantTank ? SampleGridFuelL(CoolantLiquid) : 0f;
+            RefreshPlumbing();
             GridEngineWorks.ApplyCoolingState(ref _sheet, in spec, CoolantBufferFill01, _casingTempC);
             _coolantStarved = HasCoolantTank && CoolantBufferFill01 <= 0.01f && _gridCoolantAvailL <= 0.01f;
             if (FuelAvailableL > 0.05f) _outOfFuel = false;

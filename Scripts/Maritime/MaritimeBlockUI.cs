@@ -139,436 +139,643 @@ namespace VoxelEngine.Maritime
         }
 
         // ════════════════════════════════════════════════════════════════
-        //  CUSTOM ENGINE — Obsidian Studio Dashboard (19.0.1)
+        //  CUSTOM ENGINE — machined engine-room console (19.0.6)
         // ════════════════════════════════════════════════════════════════
-        private static readonly List<GridLiquidTank> _customTankScratch = new(8);
-        private static readonly List<GridLiquidTank> _customCoolantTankScratch = new(4);
-
+        //  Instrument-panel grammar, not a web dashboard: flat anodised faces,
+        //  1 px hairlines, inset wells, etched section indices, stamped nameplate,
+        //  annunciator lamp, graduated sight glasses and a recessed switchgear
+        //  footer. Gauges are Painter2D strokes on the element's own mesh, so a
+        //  face costs no GameObjects, no textures and no per-frame allocation.
         private static VisualElement CustomEnginePanel(GridCustomEngine eng)
         {
             var b = eng.LastSheet;
             var s = eng.Spec;
             var air = eng.LastAir;
 
-            Color bgObsidian  = new(0.055f, 0.075f, 0.106f, 0.98f);
-            Color bgCard      = new(0.086f, 0.114f, 0.157f, 0.98f);
-            Color bgWell      = new(0.043f, 0.059f, 0.086f, 0.98f);
-            Color hair        = new(0.62f, 0.72f, 0.84f, 0.16f);
-            Color textPrimary = new(0.95f, 0.97f, 0.99f);
-            Color textSilver  = new(0.70f, 0.78f, 0.86f);
-            Color textSlate   = new(0.62f, 0.70f, 0.79f);
+            // ── Console palette (flat anodised gunmetal / charcoal) ──────
+            Color ink       = new(0.043f, 0.055f, 0.075f, 1f);   // #0B0E13 chassis
+            Color face      = new(0.055f, 0.070f, 0.090f, 1f);   // #0C1015 faceplate
+            Color well      = new(0.033f, 0.043f, 0.058f, 1f);   // inset instrument well
+            Color hair      = new(1f, 1f, 1f, 0.075f);
+            Color hairLit   = new(1f, 1f, 1f, 0.135f);
+            Color txt       = new(0.88f, 0.91f, 0.94f);
+            Color txtDim    = new(0.55f, 0.61f, 0.68f);
+            Color txtFaint  = new(0.36f, 0.41f, 0.48f);
 
-            Color colGreen  = new(0.20f, 0.84f, 0.56f);
-            Color colCyan   = new(0.28f, 0.82f, 0.95f);
-            Color colAmber  = new(0.98f, 0.72f, 0.24f);
-            Color colOrange = new(0.96f, 0.48f, 0.24f);
-            Color colRed    = new(0.95f, 0.34f, 0.30f);
+            // Fluids stay muted and material - amber-ochre diesel, steel-blue water,
+            // desaturated teal marine coolant. No neon anywhere on this panel.
+            Color fuelTint  = new(0.74f, 0.56f, 0.24f);
+            Color waterTint = new(0.40f, 0.56f, 0.70f);
+            Color coolTint  = new(0.34f, 0.60f, 0.58f);
+            Color ledGreen  = new(0.36f, 0.70f, 0.44f);
+            Color ledAmber  = new(0.84f, 0.62f, 0.22f);
+            Color ledRed    = new(0.78f, 0.28f, 0.22f);
+            Color airTint   = new(0.46f, 0.58f, 0.70f);
 
-            // 19.0.5 — the pill follows the real thermal/loop state, most severe first.
-            string statusTxt = eng.ThermalTripped ? "THERMAL TRIP"
-                : eng.CasingTemperatureC >= GridCustomEngine.CriticalTemperatureC ? "OVERHEAT"
-                : eng.CasingTemperatureC >= GridCustomEngine.KnockingTemperatureC ? $"DERATED {F(eng.PowerDerate01 * 100f, "0")}%"
-                : eng.Running ? "RUNNING"
-                : eng.OutOfFuel ? "OUT OF FUEL"
-                : eng.CoolantStarved ? "NO COOLANT"
-                : b.airStarved ? "NO AIR"
-                : "STANDBY";
-            Color statusCol = eng.ThermalTripped ? colRed
-                : eng.CasingTemperatureC >= GridCustomEngine.KnockingTemperatureC ? colRed
-                : eng.Running ? colGreen
-                : eng.OutOfFuel ? colOrange
-                : eng.CoolantStarved || b.airStarved ? colAmber
-                : colCyan;
+            static string F(float v, string fmt) => GridEngineWorks.Fmt(v, fmt);
 
-            static void BoxBorder(VisualElement el, Color c, float w = 1f)
+            // ── Primitive builders ───────────────────────────────────────
+            static void Border(VisualElement el, Color c, float w = 1f)
             {
                 el.style.borderTopWidth = w; el.style.borderBottomWidth = w;
                 el.style.borderLeftWidth = w; el.style.borderRightWidth = w;
                 el.style.borderTopColor = c; el.style.borderBottomColor = c;
                 el.style.borderLeftColor = c; el.style.borderRightColor = c;
             }
-            static void Radius(VisualElement el, float r)
+            static void Square(VisualElement el, float r = 2f)
             {
                 el.style.borderTopLeftRadius = r; el.style.borderTopRightRadius = r;
                 el.style.borderBottomLeftRadius = r; el.style.borderBottomRightRadius = r;
             }
-            static string F(float v, string fmt) => GridEngineWorks.Fmt(v, fmt);
+            static Label Text(string value, int size, Color c, bool bold = false)
+            {
+                var l = new Label(value);
+                l.style.fontSize = size;
+                l.style.color = c;
+                l.style.whiteSpace = WhiteSpace.NoWrap;
+                l.style.paddingTop = 0; l.style.paddingBottom = 0;
+                l.style.marginTop = 0; l.style.marginBottom = 0;
+                if (bold) l.style.unityFontStyleAndWeight = FontStyle.Bold;
+                return l;
+            }
+            static VisualElement Hair(Color c)
+            {
+                var h = new VisualElement();
+                h.style.height = 1;
+                h.style.flexGrow = 1;
+                h.style.backgroundColor = c;
+                return h;
+            }
+            // Etched section index + title + rule to the edge of the face.
+            static VisualElement SectionHead(string index, string title, Color dim, Color faint, Color rule)
+            {
+                var row = new VisualElement { style = { flexDirection = FlexDirection.Row, alignItems = Align.Center } };
+                row.style.marginTop = 9; row.style.marginBottom = 5;
+                var idx = Text(index, 9, faint, true);
+                idx.style.letterSpacing = 0.8f;
+                idx.style.marginRight = 6;
+                row.Add(idx);
+                var ttl = Text(title, 9, dim, true);
+                ttl.style.letterSpacing = 1.2f;
+                ttl.style.marginRight = 8;
+                row.Add(ttl);
+                row.Add(Hair(rule));
+                return row;
+            }
+            // Stacks an arc/tick/bar painter onto the element's own mesh. The value is
+            // captured once; the element repaints on layout or an explicit MarkDirtyRepaint.
+            static void Paint(VisualElement el, System.Action<Painter2D, Rect> draw)
+            {
+                el.generateVisualContent += ctx =>
+                {
+                    var p = ctx.painter2D;
+                    p.lineWidth = 1f;
+                    p.lineCap = LineCap.Butt;
+                    p.lineJoin = LineJoin.Miter;
+                    draw(p, el.contentRect);
+                };
+            }
+            static void Arc(Painter2D p, Vector2 c, float radius, float a0, float a1, int steps)
+            {
+                float r0 = a0 * Mathf.Deg2Rad, r1 = a1 * Mathf.Deg2Rad;
+                p.BeginPath();
+                for (int i = 0; i <= steps; i++)
+                {
+                    float t = Mathf.Lerp(r0, r1, i / (float)steps);
+                    var pt = new Vector2(c.x + Mathf.Cos(t) * radius, c.y + Mathf.Sin(t) * radius);
+                    if (i == 0) p.MoveTo(pt); else p.LineTo(pt);
+                }
+                p.Stroke();
+            }
+            static void Line(Painter2D p, Vector2 a, Vector2 c)
+            {
+                p.BeginPath(); p.MoveTo(a); p.LineTo(c); p.Stroke();
+            }
+            // 0.1 s eased colour/border transitions, so switchgear settles instead of snapping.
+            static void Ease(VisualElement el)
+            {
+                el.style.transitionProperty = new List<StylePropertyName>
+                {
+                    new("background-color"), new("border-top-color"), new("border-bottom-color"),
+                    new("border-left-color"), new("border-right-color"), new("color"),
+                };
+                el.style.transitionDuration = new List<TimeValue>
+                {
+                    new(0.1f, TimeUnit.Second), new(0.1f, TimeUnit.Second), new(0.1f, TimeUnit.Second),
+                    new(0.1f, TimeUnit.Second), new(0.1f, TimeUnit.Second), new(0.1f, TimeUnit.Second),
+                };
+                el.style.transitionTimingFunction = new List<EasingFunction>
+                {
+                    new(EasingMode.EaseOutCubic), new(EasingMode.EaseOutCubic), new(EasingMode.EaseOutCubic),
+                    new(EasingMode.EaseOutCubic), new(EasingMode.EaseOutCubic), new(EasingMode.EaseOutCubic),
+                };
+            }
 
-            var root = new VisualElement { name = "CustomEngineDashboard" };
-            root.style.width = 430;
+            // ── Chassis ─────────────────────────────────────────────────
+            var root = new VisualElement { name = "CustomEngineConsole" };
+            root.style.width = 452;
             root.style.flexGrow = 0;
             root.style.flexShrink = 0;
             root.style.alignSelf = Align.Center;
-            root.style.backgroundColor = bgObsidian;
-            BoxBorder(root, new Color(0.28f, 0.44f, 0.58f, 0.38f), 1f);
-            Radius(root, 10f);
-            root.style.paddingLeft = 14; root.style.paddingRight = 14;
-            root.style.paddingTop = 12; root.style.paddingBottom = 12;
+            root.style.backgroundColor = ink;
+            Border(root, new Color(1f, 1f, 1f, 0.10f), 1f);
+            Square(root, 3f);
+            root.style.paddingLeft = 12; root.style.paddingRight = 12;
+            root.style.paddingTop = 10; root.style.paddingBottom = 10;
 
-            // ── Header ───────────────────────────────────────────────────
-            var hdr = new VisualElement();
-            hdr.style.flexDirection = FlexDirection.Row;
-            hdr.style.alignItems = Align.Center;
-            hdr.style.justifyContent = Justify.SpaceBetween;
-            hdr.style.marginBottom = 10;
-            hdr.style.paddingBottom = 8;
-            hdr.style.borderBottomWidth = 1;
-            hdr.style.borderBottomColor = hair;
+            // ── Stamped nameplate ───────────────────────────────────────
+            var head = new VisualElement { style = { flexDirection = FlexDirection.Row, alignItems = Align.FlexStart } };
+            head.style.paddingBottom = 8;
 
-            var titleCol = new VisualElement { style = { flexGrow = 1, flexShrink = 1, marginRight = 8 } };
-            var titleLbl = new Label($"{GridEngineWorks.GetScaleLabel(s.scale).ToUpperInvariant()} {GridEngineWorks.GetLayoutNote(s.config, s.cylinders)}");
-            titleLbl.style.fontSize = 16;
-            titleLbl.style.unityFontStyleAndWeight = FontStyle.Bold;
-            titleLbl.style.color = textPrimary;
-            titleCol.Add(titleLbl);
+            var titleCol = new VisualElement { style = { flexGrow = 1, flexShrink = 1 } };
+            var title = Text($"{GridEngineWorks.GetScaleLabel(s.scale)} {GridEngineWorks.GetLayoutNote(s.config, s.cylinders)}", 17, txt, true);
+            title.style.letterSpacing = 0.6f;
+            titleCol.Add(title);
+            var specStrip = Text(
+                $"{GridEngineWorks.GetScaleDimsLabel(s.scale)} · {F(b.displacementL, "0.#")} L · {s.fuel.DisplayName().ToUpperInvariant()} · {MassFormat.Format(eng.TotalMass)}",
+                9, txtDim);
+            specStrip.style.letterSpacing = 0.5f;
+            specStrip.style.marginTop = 2;
+            titleCol.Add(specStrip);
+            head.Add(titleCol);
 
-            var subLbl = new Label($"{GridEngineWorks.GetScaleDimsLabel(s.scale)} · {F(b.displacementL, "0.#")} L · {s.fuel.DisplayName()} · {MassFormat.Format(eng.TotalMass)}");
-            subLbl.style.fontSize = 11;
-            subLbl.style.color = textSilver;
-            subLbl.style.marginTop = 1;
-            titleCol.Add(subLbl);
-            hdr.Add(titleCol);
+            // Annunciator: recessed housing, one lamp, one plain uppercase state word.
+            string stateWord;
+            Color lamp;
+            if (eng.ThermalTripped)                                             { stateWord = "THERMAL TRIP"; lamp = ledRed; }
+            else if (eng.CasingTemperatureC >= GridCustomEngine.CriticalTemperatureC) { stateWord = "OVERHEAT"; lamp = ledRed; }
+            else if (eng.CasingTemperatureC >= GridCustomEngine.KnockingTemperatureC) { stateWord = "DERATED"; lamp = ledAmber; }
+            else if (eng.Running)                                               { stateWord = "RUNNING"; lamp = ledGreen; }
+            else if (eng.CoolantStarved)                                        { stateWord = "NO COOLANT"; lamp = ledAmber; }
+            else if (eng.OutOfFuel)                                             { stateWord = "OUT OF FUEL"; lamp = ledAmber; }
+            else if (b.airStarved)                                              { stateWord = "NO AIR"; lamp = ledAmber; }
+            else if (!b.IsMechanicallyValid)                                    { stateWord = "SPEC FAULT"; lamp = ledRed; }
+            else                                                                { stateWord = "STANDBY"; lamp = new(0.42f, 0.50f, 0.58f); }
 
-            var rightHdr = new VisualElement { style = { flexDirection = FlexDirection.Row, alignItems = Align.Center, flexShrink = 0 } };
-            var pill = new Label(statusTxt);
-            pill.style.fontSize = 10;
-            pill.style.unityFontStyleAndWeight = FontStyle.Bold;
-            pill.style.color = statusCol;
-            pill.style.backgroundColor = new Color(statusCol.r, statusCol.g, statusCol.b, 0.14f);
-            pill.style.paddingLeft = 8; pill.style.paddingRight = 8;
-            pill.style.paddingTop = 3; pill.style.paddingBottom = 3;
-            pill.style.marginRight = 8;
-            BoxBorder(pill, new Color(statusCol.r, statusCol.g, statusCol.b, 0.45f), 1f);
-            Radius(pill, 4f);
-            rightHdr.Add(pill);
+            var annun = new VisualElement { style = { flexDirection = FlexDirection.Row, alignItems = Align.Center } };
+            annun.style.marginLeft = 10;
+            annun.style.marginTop = 2;
+            var lampWell = new VisualElement();
+            lampWell.style.width = 14; lampWell.style.height = 14;
+            lampWell.style.backgroundColor = well;
+            Border(lampWell, hairLit, 1f);
+            Square(lampWell, 2f);
+            lampWell.style.justifyContent = Justify.Center;
+            lampWell.style.alignItems = Align.Center;
+            var lampDot = new VisualElement();
+            lampDot.style.width = 6; lampDot.style.height = 6;
+            lampDot.style.backgroundColor = lamp;
+            lampDot.style.borderTopLeftRadius = 1; lampDot.style.borderTopRightRadius = 1;
+            lampDot.style.borderBottomLeftRadius = 1; lampDot.style.borderBottomRightRadius = 1;
+            lampWell.Add(lampDot);
+            annun.Add(lampWell);
+            var stateLbl = Text(stateWord, 9, lamp, true);
+            stateLbl.style.letterSpacing = 1.3f;
+            stateLbl.style.marginLeft = 6;
+            annun.Add(stateLbl);
+            head.Add(annun);
 
             var closeBtn = new Button(() => GameUIController.Instance?.CloseAll()) { text = "×" };
-            closeBtn.style.width = 26; closeBtn.style.height = 26;
-            closeBtn.style.fontSize = 17;
-            closeBtn.style.color = textPrimary;
-            closeBtn.style.backgroundColor = new Color(1f, 1f, 1f, 0.06f);
+            closeBtn.style.width = 20; closeBtn.style.height = 20;
+            closeBtn.style.fontSize = 14;
+            closeBtn.style.color = txtFaint;
+            closeBtn.style.backgroundColor = Color.clear;
+            closeBtn.style.borderTopWidth = 0; closeBtn.style.borderBottomWidth = 0;
+            closeBtn.style.borderLeftWidth = 0; closeBtn.style.borderRightWidth = 0;
             closeBtn.style.paddingLeft = 0; closeBtn.style.paddingRight = 0;
             closeBtn.style.paddingTop = 0; closeBtn.style.paddingBottom = 0;
-            BoxBorder(closeBtn, hair, 1f);
-            Radius(closeBtn, 5f);
-            rightHdr.Add(closeBtn);
-            hdr.Add(rightHdr);
-            root.Add(hdr);
+            closeBtn.style.marginLeft = 8;
+            Ease(closeBtn);
+            closeBtn.RegisterCallback<MouseEnterEvent>(_ => closeBtn.style.color = txt);
+            closeBtn.RegisterCallback<MouseLeaveEvent>(_ => closeBtn.style.color = txtFaint);
+            head.Add(closeBtn);
+            root.Add(head);
+            root.Add(Hair(hair));
+            root.Add(SectionHead("01", "OUTPUT", txtDim, txtFaint, hair));
 
-            // ── Compact 2×2 Telemetry Grid ───────────────────────────────
-            var grid = new VisualElement();
-            grid.style.flexDirection = FlexDirection.Row;
-            grid.style.flexWrap = Wrap.Wrap;
-            grid.style.justifyContent = Justify.SpaceBetween;
-            grid.style.marginBottom = 8;
+            // ── Instruments: tachometer (left) + thermal & intake stack (right) ──
+            var instruments = new VisualElement { style = { flexDirection = FlexDirection.Row } };
 
-            VisualElement TelemetryCard(string cap, string val, string sub, Color accent, float bar01)
+            float rpmPeak = Mathf.Max(1f, b.peakRpm);
+            float rpmNow = eng.Running ? Mathf.Clamp(eng.CurrentRPM, 0f, rpmPeak) : 0f;
+            float kwRated = Mathf.Max(0.1f, b.ratedPowerKw);
+            float kwNow = eng.Running ? Mathf.Clamp(b.actualPowerKw, 0f, kwRated) : 0f;
+            float rpm01 = rpmNow / rpmPeak;
+            float kw01 = kwNow / kwRated;
+
+            var dialWell = new VisualElement();
+            dialWell.style.width = 146; dialWell.style.height = 146;
+            dialWell.style.backgroundColor = well;
+            Border(dialWell, hairLit, 1f);
+            Square(dialWell, 2f);
+            dialWell.style.marginRight = 12;
+            dialWell.style.justifyContent = Justify.Center;
+            dialWell.style.alignItems = Align.Center;
+            var dial = new VisualElement();
+            dial.style.position = Position.Absolute;
+            dial.style.left = 0; dial.style.top = 0; dial.style.right = 0; dial.style.bottom = 0;
+            Paint(dial, (p, r) =>
             {
-                var c = new VisualElement();
-                c.style.width = new Length(48.8f, LengthUnit.Percent);
-                c.style.backgroundColor = bgCard;
-                BoxBorder(c, hair, 1f);
-                c.style.borderLeftWidth = 3;
-                c.style.borderLeftColor = accent;
-                Radius(c, 6f);
-                c.style.paddingLeft = 10; c.style.paddingRight = 9;
-                c.style.paddingTop = 7; c.style.paddingBottom = 7;
-                c.style.marginBottom = 6;
+                var c = new Vector2(r.width * 0.5f, r.height * 0.5f);
+                p.strokeColor = new Color(1f, 1f, 1f, 0.10f);
+                p.lineWidth = 2f;
+                Arc(p, c, 56f, 135f, 405f, 84);
+                // Load sweep, drawn over the track from the 135 degree seat.
+                p.strokeColor = eng.IsOverheating ? ledAmber : (eng.Running ? ledGreen : new Color(1f, 1f, 1f, 0.22f));
+                p.lineWidth = 2f;
+                Arc(p, c, 56f, 135f, 135f + 270f * Mathf.Clamp01(kw01), 64);
+                // Tachometer needle lags the load sweep a touch, so the two arcs read apart.
+                p.strokeColor = new Color(1f, 1f, 1f, 0.34f);
+                p.lineWidth = 1f;
+                Arc(p, c, 47f, 135f, 135f + 270f * Mathf.Clamp01(rpm01), 64);
+            });
+            dialWell.Add(dial);
 
-                var capL = new Label(cap);
-                capL.style.fontSize = 10;
-                capL.style.unityFontStyleAndWeight = FontStyle.Bold;
-                capL.style.color = textSlate;
-                c.Add(capL);
+            var dialText = new VisualElement { style = { alignItems = Align.Center } };
+            var rpmBig = Text(F(rpmNow, "0"), 26, txt, true);
+            rpmBig.style.letterSpacing = 0.4f;
+            dialText.Add(rpmBig);
+            var rpmSub = Text($"OF {F(rpmPeak, "0")} RPM", 8, txtFaint);
+            rpmSub.style.letterSpacing = 1.1f;
+            dialText.Add(rpmSub);
+            var dialRule = new VisualElement();
+            dialRule.style.height = 1; dialRule.style.width = 44;
+            dialRule.style.backgroundColor = hair;
+            dialRule.style.marginTop = 5; dialRule.style.marginBottom = 5;
+            dialText.Add(dialRule);
+            var kwBig = Text($"{F(kwNow, "0")} kW", 12, eng.Running ? txt : txtDim, true);
+            dialText.Add(kwBig);
+            var kwSub = Text($"OF {F(kwRated, "0")} kW · {F(eng.CurrentTorque, "0")} N·m", 8, txtFaint);
+            kwSub.style.letterSpacing = 0.4f;
+            dialText.Add(kwSub);
+            dialWell.Add(dialText);
+            instruments.Add(dialWell);
 
-                var valL = new Label(val);
-                valL.style.fontSize = 14;
-                valL.style.unityFontStyleAndWeight = FontStyle.Bold;
-                valL.style.color = textPrimary;
-                valL.style.marginTop = 1;
-                c.Add(valL);
+            var stack = new VisualElement { style = { flexGrow = 1, flexShrink = 1 } };
 
-                if (!string.IsNullOrEmpty(sub))
+            // 02 THERMAL — graduated casing thermometer.
+            float liveHeat = eng.LiveHeatKw;
+            float availCool = eng.EffectiveCoolingKw;
+            float peakHeat = eng.RatedPeakHeatKw;
+            float heat01 = eng.Running ? (availCool > 0.1f ? Mathf.Clamp01(liveHeat / availCool) : 1f) : 0f;
+            float temp01 = Mathf.InverseLerp(GridCustomEngine.AmbientTemperatureC, GridCustomEngine.MaxTemperatureC, eng.CasingTemperatureC);
+
+            var thermRow = new VisualElement { style = { flexDirection = FlexDirection.Row, alignItems = Align.Center } };
+            var thermCap = Text("CASING", 9, txtFaint, true);
+            thermCap.style.letterSpacing = 1.1f;
+            thermCap.style.flexGrow = 1;
+            thermRow.Add(thermCap);
+            Color tempCol = eng.ThermalTripped ? ledRed
+                : eng.CasingTemperatureC >= GridCustomEngine.CriticalTemperatureC ? ledRed
+                : eng.CasingTemperatureC >= GridCustomEngine.KnockingTemperatureC ? ledAmber
+                : txt;
+            var tempVal = Text($"{F(eng.CasingTemperatureC, "0")} °C", 12, tempCol, true);
+            thermRow.Add(tempVal);
+            stack.Add(thermRow);
+
+            var thermoWell = new VisualElement();
+            thermoWell.style.height = 26;
+            thermoWell.style.backgroundColor = well;
+            Border(thermoWell, hairLit, 1f);
+            Square(thermoWell, 2f);
+            thermoWell.style.marginTop = 4;
+            var thermo = new VisualElement { style = { position = Position.Absolute, left = 0, top = 0, right = 0, bottom = 0 } };
+            Paint(thermo, (p, r) =>
+            {
+                // Graduated scale, seated on ambient and ending at max: four named bands.
+                float x0 = 4f, x1 = r.width - 4f, y = r.height * 0.5f;
+                float amb = 0f;
+                float norm = Mathf.InverseLerp(GridCustomEngine.AmbientTemperatureC, GridCustomEngine.MaxTemperatureC, GridCustomEngine.KnockingTemperatureC);
+                float derate = Mathf.InverseLerp(GridCustomEngine.AmbientTemperatureC, GridCustomEngine.MaxTemperatureC, GridCustomEngine.CriticalTemperatureC);
+                p.strokeColor = new Color(1f, 1f, 1f, 0.10f);
+                p.lineWidth = 1f;
+                Line(p, new Vector2(x0, y), new Vector2(x1, y));
+                // Band ticks, taller at the two that matter.
+                for (int i = 0; i < 4; i++)
                 {
-                    var subL = new Label(sub);
-                    subL.style.fontSize = 10;
-                    subL.style.color = textSilver;
-                    subL.style.whiteSpace = WhiteSpace.Normal;
-                    subL.style.marginTop = 1;
-                    c.Add(subL);
+                    float t = i switch { 0 => amb, 1 => norm, 2 => derate, _ => 1f };
+                    float x = Mathf.Lerp(x0, x1, t);
+                    float h = i == 0 || i == 3 ? 5f : 9f;
+                    Line(p, new Vector2(x, y - h), new Vector2(x, y + h));
                 }
+                // Live casing position as a crisp bar, not a filled candy block.
+                float fillX = Mathf.Lerp(x0, x1, Mathf.Clamp01(temp01));
+                p.strokeColor = tempCol;
+                p.lineWidth = 3f;
+                Line(p, new Vector2(x0, y), new Vector2(Mathf.Max(x0, fillX), y));
+            });
+            thermoWell.Add(thermo);
+            stack.Add(thermoWell);
 
-                if (bar01 >= 0f)
-                {
-                    var track = new VisualElement();
-                    track.style.height = 4;
-                    track.style.marginTop = 5;
-                    track.style.backgroundColor = bgWell;
-                    Radius(track, 2f);
-                    var fill = new VisualElement();
-                    fill.style.height = 4;
-                    fill.style.width = new Length(Mathf.Clamp01(bar01) * 100f, LengthUnit.Percent);
-                    fill.style.backgroundColor = accent;
-                    Radius(fill, 2f);
-                    track.Add(fill);
-                    c.Add(track);
-                }
-                return c;
+            var thermScale = new VisualElement { style = { flexDirection = FlexDirection.Row } };
+            thermScale.style.marginTop = 2;
+            var s0 = Text("AMB", 8, txtFaint); s0.style.flexGrow = 1; thermScale.Add(s0);
+            var s1 = Text("NORM", 8, txtFaint); s1.style.flexGrow = 1; s1.style.unityTextAlign = TextAnchor.MiddleCenter; thermScale.Add(s1);
+            var s2 = Text("DERATE", 8, txtFaint); s2.style.flexGrow = 1; s2.style.unityTextAlign = TextAnchor.MiddleCenter; thermScale.Add(s2);
+            var s3 = Text("TRIP", 8, txtFaint); thermScale.Add(s3);
+            stack.Add(thermScale);
+
+            // Live vs rated heat, both named, so a cold engine can never read as an alarm.
+            var heatLine = Text(
+                eng.Running
+                    ? $"{F(liveHeat, "0")} kW live · {F(availCool, "0")} kW cooling · {F(peakHeat, "0")} kW peak"
+                    : $"IDLE · 0 kW live · {F(availCool, "0")} kW cooling · {F(peakHeat, "0")} kW peak",
+                9, eng.CoolantStarved ? ledAmber : txtDim);
+            heatLine.style.marginTop = 3;
+            heatLine.style.whiteSpace = WhiteSpace.Normal;
+            stack.Add(heatLine);
+
+            var heatWell = new VisualElement();
+            heatWell.style.height = 4;
+            heatWell.style.backgroundColor = well;
+            heatWell.style.marginTop = 4;
+            var heatBar = new VisualElement();
+            heatBar.style.height = 4;
+            heatBar.style.width = new Length(heat01 * 100f, LengthUnit.Percent);
+            heatBar.style.backgroundColor = eng.Running ? (heat01 > 0.9f ? ledAmber : ledGreen) : new Color(1f, 1f, 1f, 0.14f);
+            heatWell.Add(heatBar);
+            stack.Add(heatWell);
+
+            // 03 INTAKE — segmented manifold bar with named airflow source.
+            var intakeHead = new VisualElement { style = { flexDirection = FlexDirection.Row, alignItems = Align.Center } };
+            intakeHead.style.marginTop = 10;
+            var intakeCap = Text("MANIFOLD", 9, txtFaint, true);
+            intakeCap.style.letterSpacing = 1.1f;
+            intakeCap.style.flexGrow = 1;
+            intakeHead.Add(intakeCap);
+            var intakeVal = Text($"{F(b.airQuality01 * 100f, "0")}%", 12, b.airStarved ? ledAmber : txt, true);
+            intakeHead.Add(intakeVal);
+            stack.Add(intakeHead);
+
+            var intakeWell = new VisualElement { style = { flexDirection = FlexDirection.Row } };
+            intakeWell.style.height = 12;
+            intakeWell.style.marginTop = 4;
+            int segments = 20;
+            int litSegments = Mathf.Clamp(Mathf.RoundToInt(b.airQuality01 * segments), 0, segments);
+            for (int i = 0; i < segments; i++)
+            {
+                var seg = new VisualElement();
+                seg.style.flexGrow = 1;
+                seg.style.height = 12;
+                seg.style.marginRight = i == segments - 1 ? 0 : 2;
+                bool lit = i < litSegments;
+                bool notch = i == 4 || i == 9 || i == 14;   // 25 / 50 / 75
+                seg.style.backgroundColor = lit
+                    ? (b.airStarved ? new Color(ledAmber.r, ledAmber.g, ledAmber.b, 0.55f) : new Color(airTint.r, airTint.g, airTint.b, 0.70f))
+                    : well;
+                if (notch) { seg.style.borderTopWidth = 1; seg.style.borderTopColor = new Color(1f, 1f, 1f, lit ? 0.30f : 0.14f); }
+                Square(seg, 1f);
+                intakeWell.Add(seg);
             }
+            stack.Add(intakeWell);
 
-            float actKw = eng.Running ? b.actualPowerKw : 0f;
-            float pwrPct = b.ratedPowerKw > 0.1f ? actKw / b.ratedPowerKw : 0f;
-            // 19.0.5 — the gauge reads the loop's *available* cooling, not its rated capability.
-            float heatPct = eng.EffectiveCoolingKw > 0.1f ? b.heatRejectionKw / eng.EffectiveCoolingKw : 1f;
-            string airSrc = air.Source switch
+            string airTag = air.Source switch
             {
-                VoxelEngine.Thermal.AirSource.PipedOxygen => "Piped O2 line",
-                VoxelEngine.Thermal.AirSource.RoomAir     => "Enclosed room air",
-                VoxelEngine.Thermal.AirSource.Atmosphere  => "Open atmosphere",
-                VoxelEngine.Thermal.AirSource.ClosedCycle => "Closed cycle",
-                _ => "Blocked / vacuum"
+                VoxelEngine.Thermal.AirSource.PipedOxygen => "PIPED O2",
+                VoxelEngine.Thermal.AirSource.RoomAir     => "VENTILATED ROOM",
+                VoxelEngine.Thermal.AirSource.Atmosphere  => "OPEN ATMOSPHERE",
+                VoxelEngine.Thermal.AirSource.ClosedCycle => "CLOSED CYCLE",
+                _                                         => "STARVED / VACUUM",
             };
-            string airNote = b.airStarved ? $"{airSrc} · insufficient O2" : airSrc;
+            var airTagLbl = Text(airTag, 9, b.airStarved ? ledAmber : txtDim);
+            airTagLbl.style.letterSpacing = 0.9f;
+            airTagLbl.style.marginTop = 3;
+            stack.Add(airTagLbl);
 
-            // 19.0.5 — casing temperature and the live loop state lead the card; the
-            // tier name alone no longer answers "is it actually being cooled".
-            string heatSub = $"{F(eng.CasingTemperatureC, "0")}°C casing · {eng.CoolantLabel}";
-            if (eng.CoolantStarved) heatSub = $"NO COOLANT · needs {eng.CoolantLabel}";
-            else if (eng.ThermalTripped) heatSub = $"TRIPPED · cooling to {F(GridCustomEngine.RecoverTemperatureC, "0")}°C";
-            else if (eng.PowerDerate01 < 0.999f) heatSub = $"{F(eng.CasingTemperatureC, "0")}°C casing · derated {F(eng.PowerDerate01 * 100f, "0")}%";
+            instruments.Add(stack);
+            root.Add(instruments);
 
-            grid.Add(TelemetryCard("POWER OUTPUT",
-                $"{F(actKw, "0")} / {F(b.ratedPowerKw, "0")} kW",
-                eng.Running ? "Active grid + shaft load" : "Idle / disconnected",
-                eng.Running ? colGreen : colCyan, pwrPct));
-            grid.Add(TelemetryCard("TORQUE & RPM",
-                $"{F(eng.CurrentTorque, "0")} N·m",
-                $"{F(eng.CurrentRPM, "0")} / {F(b.peakRpm, "0")} RPM peak",
-                colCyan, b.peakRpm > 1f ? eng.CurrentRPM / b.peakRpm : 0f));
-            grid.Add(TelemetryCard("THERMAL / COOLING",
-                $"{F(b.heatRejectionKw, "0")} / {F(eng.EffectiveCoolingKw, "0")} kW",
-                heatSub,
-                eng.IsOverheating ? colRed : heatPct > 0.80f ? colAmber : colGreen, heatPct));
-            grid.Add(TelemetryCard("AIR / O2 SUPPLY",
-                $"{F(b.airQuality01 * 100f, "0")}% O2",
-                airNote,
-                b.airStarved ? colAmber : colGreen, b.airQuality01));
-            root.Add(grid);
+            // ── 04 SUPPLY BAY — fuel and coolant are separate schematics ──
+            root.Add(SectionHead("04", "SUPPLY BAY", txtDim, txtFaint, hair));
+            var bay = new VisualElement { style = { flexDirection = FlexDirection.Row } };
 
-            // ── Fuel Tanks & Supply Section ──────────────────────────────
-            var fuelCard = new VisualElement();
-            fuelCard.style.backgroundColor = bgCard;
-            BoxBorder(fuelCard, hair, 1f);
-            Radius(fuelCard, 6f);
-            fuelCard.style.paddingLeft = 10; fuelCard.style.paddingRight = 10;
-            fuelCard.style.paddingTop = 8; fuelCard.style.paddingBottom = 8;
-            fuelCard.style.marginBottom = 8;
+            VisualElement Column(string header, Color headerTint, out VisualElement body, bool last)
+            {
+                var col = new VisualElement { style = { flexGrow = 1, flexShrink = 1 } };
+                if (!last) col.style.marginRight = 10;
+                var cap = Text(header, 9, headerTint, true);
+                cap.style.letterSpacing = 0.9f;
+                cap.style.whiteSpace = WhiteSpace.Normal;
+                col.Add(cap);
+                var rule = new VisualElement();
+                rule.style.height = 1;
+                rule.style.marginTop = 4; rule.style.marginBottom = 5;
+                rule.style.backgroundColor = hair;
+                col.Add(rule);
+                body = col;
+                return col;
+            }
 
-            var fcHdr = new VisualElement { style = { flexDirection = FlexDirection.Row, justifyContent = Justify.SpaceBetween, marginBottom = 6 } };
-            var fcTitle = new Label("FUEL TANKS & SUPPLY");
-            fcTitle.style.fontSize = 10;
-            fcTitle.style.unityFontStyleAndWeight = FontStyle.Bold;
-            fcTitle.style.color = textSilver;
-            fcHdr.Add(fcTitle);
+            // Graduated sight glass: inset well, quarter ticks, muted fluid fill.
+            void SightGlass(VisualElement host, string caption, string amount, float fill01, Color tint, bool dry)
+            {
+                var row = new VisualElement { style = { flexDirection = FlexDirection.Row, alignItems = Align.Center } };
+                row.style.marginTop = 5;
+                var name = Text(caption, 10, dry ? txtFaint : txtDim);
+                name.style.flexGrow = 1;
+                name.style.flexShrink = 1;
+                name.style.overflow = Overflow.Hidden;
+                row.Add(name);
+                var amt = Text(amount, 10, dry ? txtFaint : txt, true);
+                row.Add(amt);
+                host.Add(row);
 
+                var glass = new VisualElement();
+                glass.style.height = 9;
+                glass.style.backgroundColor = well;
+                Border(glass, hair, 1f);
+                Square(glass, 1f);
+                glass.style.marginTop = 2;
+                var fill = new VisualElement();
+                fill.style.position = Position.Absolute;
+                fill.style.left = 1; fill.style.top = 1; fill.style.bottom = 1;
+                fill.style.width = new Length(Mathf.Clamp01(fill01) * 100f, LengthUnit.Percent);
+                fill.style.backgroundColor = new Color(tint.r, tint.g, tint.b, dry ? 0.16f : 0.62f);
+                glass.Add(fill);
+                var ticks = new VisualElement { style = { position = Position.Absolute, left = 0, top = 0, right = 0, bottom = 0 } };
+                Paint(ticks, (p, r) =>
+                {
+                    p.strokeColor = new Color(1f, 1f, 1f, 0.13f);
+                    p.lineWidth = 1f;
+                    for (int i = 1; i < 4; i++)
+                    {
+                        float x = r.width * (i * 0.25f);
+                        Line(p, new Vector2(x, r.height * 0.55f), new Vector2(x, r.height));
+                    }
+                });
+                glass.Add(ticks);
+                host.Add(glass);
+            }
+
+            // ── Fuel column ──
             float burnLpm = (eng.Running ? eng.LiveFuelBurnLps : b.fuelBurnLps) * 60f;
-            var etaLbl = new Label($"{F(burnLpm, "0.0")} L/m · ETA {GridCustomEngine.FormatDuration(eng.EstimatedFuelSecondsRemaining)}");
-            etaLbl.style.fontSize = 10;
-            etaLbl.style.unityFontStyleAndWeight = FontStyle.Bold;
-            etaLbl.style.color = eng.FuelAvailableL > 0.05f ? colAmber : colOrange;
-            fcHdr.Add(etaLbl);
-            fuelCard.Add(fcHdr);
-
-            void AddLiquidBar(string name, float curL, float capL, string tag, Color fillCol)
+            Color fuelHead = new Color(fuelTint.r, fuelTint.g, fuelTint.b, 0.92f);
+            var fuelCol = Column($"FUEL LINE · {s.fuel.DisplayName().ToUpperInvariant()}", fuelHead, out var fuelBody, last: false);
+            var fuelStats = Text(
+                $"{F(burnLpm, "0.0")} L/m · ETA {GridCustomEngine.FormatDuration(eng.EstimatedFuelSecondsRemaining)}",
+                10, eng.FuelAvailableL > 0.05f ? txtDim : ledAmber);
+            fuelBody.Add(fuelStats);
+            SightGlass(fuelBody, "Internal tank", $"{F(eng.FuelBufferL, "0.#")} / {F(eng.FuelBufferCapacityL, "0")} L",
+                eng.FuelBufferCapacityL > 0.1f ? eng.FuelBufferL / eng.FuelBufferCapacityL : 0f,
+                fuelTint, eng.FuelBufferL <= 0.05f);
+            int fuelShown = Mathf.Min(eng.PipedFuelTanks.Count, 2);
+            for (int i = 0; i < fuelShown; i++)
             {
-                var row = new VisualElement { style = { marginBottom = 5 } };
-                var top = new VisualElement { style = { flexDirection = FlexDirection.Row, justifyContent = Justify.SpaceBetween, marginBottom = 2 } };
-                var nm = new Label(name);
-                nm.style.fontSize = 11;
-                nm.style.color = textPrimary;
-                top.Add(nm);
-                float pct = capL > 0.01f ? Mathf.Clamp01(curL / capL) : 0f;
-                var val = new Label($"{F(curL, "0.#")} / {F(capL, "0")} L ({F(pct * 100f, "0")}%) · {tag}");
-                val.style.fontSize = 10;
-                val.style.color = textSilver;
-                top.Add(val);
-                row.Add(top);
-
-                var tr = new VisualElement { style = { height = 6, backgroundColor = bgWell } };
-                Radius(tr, 3f);
-                var fl = new VisualElement { style = { height = 6, width = new Length(pct * 100f, LengthUnit.Percent), backgroundColor = fillCol } };
-                Radius(fl, 3f);
-                tr.Add(fl);
-                row.Add(tr);
-                fuelCard.Add(row);
+                var tank = eng.PipedFuelTanks[i];
+                if (tank == null) continue;
+                SightGlass(fuelBody, string.IsNullOrEmpty(tank.blockName) ? $"Piped tank {i + 1}" : tank.blockName,
+                    $"{F(tank.stored, "0")} / {F(tank.capacity, "0")} L",
+                    tank.capacity > 0.1f ? tank.stored / tank.capacity : 0f,
+                    fuelTint, tank.stored <= 0.05f);
             }
+            if (eng.PipedFuelTanks.Count > fuelShown)
+                fuelBody.Add(Text($"+{eng.PipedFuelTanks.Count - fuelShown} more piped", 9, txtFaint));
+            if (eng.PipedFuelTanks.Count == 0)
+                fuelBody.Add(Text("No piped tank connected", 9, ledAmber));
+            bay.Add(fuelCol);
 
-            AddLiquidBar($"Internal {s.fuel.DisplayName()} Tank", eng.FuelBufferL, eng.FuelBufferCapacityL,
-                eng.FuelBufferL > 0.05f ? "MATCHED" : "DRY",
-                eng.FuelBufferL > 0.05f ? colAmber : colRed);
-
-            if (eng.HasCoolantTank)
+            // ── Coolant column ──
+            bool fluidCooled = eng.HasCoolantTank;
+            Color coolHead = fluidCooled ? new Color(coolTint.r, coolTint.g, coolTint.b, 0.95f) : new Color(airTint.r, airTint.g, airTint.b, 0.9f);
+            string coolantHeader = fluidCooled
+                ? $"COOLANT · {eng.CoolantLabel.ToUpperInvariant()} [{eng.CoolingModeLabel}]"
+                : "COOLANT · NONE [AIR COOLED]";
+            var coolCol = Column(coolantHeader, coolHead, out var coolBody, last: true);
+            if (fluidCooled)
             {
-                // 19.0.5 — this buffer now drains against rejected heat, and the label names
-                // the liquid the tier actually needs instead of assuming water.
-                string coolTag = eng.CoolantBufferL <= 0.05f
-                    ? $"DRY · needs {eng.CoolantLabel}"
-                    : eng.LiveCoolantLps > 0.0001f
-                        ? $"{F(eng.LiveCoolantLps, "0.00")} L/s draw"
-                        : "SEALED";
-                AddLiquidBar($"{eng.CoolantLabel} Loop", eng.CoolantBufferL, eng.CoolantBufferCapacityL,
-                    coolTag,
-                    eng.CoolantBufferL <= 0.05f ? colRed : eng.CasingTemperatureC >= GridCustomEngine.KnockingTemperatureC ? colAmber : colCyan);
-            }
-
-            eng.CollectMatchingFuelTanks(_customTankScratch);
-            int maxShown = Mathf.Min(_customTankScratch.Count, 3);
-            for (int i = 0; i < maxShown; i++)
-            {
-                var tk = _customTankScratch[i];
-                AddLiquidBar(string.IsNullOrEmpty(tk.blockName) ? $"Fuel Tank #{i + 1}" : tk.blockName,
-                    tk.stored, tk.capacity, tk.stored > 0.05f ? "GRID TANK" : "EMPTY",
-                    tk.stored > 0.05f ? colGreen : colOrange);
-            }
-            if (eng.HasCoolantTank)
-            {
-                eng.CollectMatchingCoolantTanks(_customCoolantTankScratch);
-                int coolShown = Mathf.Min(_customCoolantTankScratch.Count, 2);
+                Color fluidTint = s.cooling == EngineCooling.ClosedLoop ? coolTint : waterTint;
+                var coolStats = Text(
+                    eng.LiveCoolantLps > 0.0001f ? $"{F(eng.LiveCoolantLps, "0.00")} L/s flow" : "no flow while stopped",
+                    10, eng.CoolantBufferL <= 0.05f ? ledAmber : txtDim);
+                coolBody.Add(coolStats);
+                SightGlass(coolBody, "Internal loop", $"{F(eng.CoolantBufferL, "0.#")} / {F(eng.CoolantBufferCapacityL, "0")} L",
+                    eng.CoolantBufferCapacityL > 0.1f ? eng.CoolantBufferL / eng.CoolantBufferCapacityL : 0f,
+                    fluidTint, eng.CoolantBufferL <= 0.05f);
+                int coolShown = Mathf.Min(eng.PipedCoolantTanks.Count, 2);
                 for (int i = 0; i < coolShown; i++)
                 {
-                    var tk = _customCoolantTankScratch[i];
-                    AddLiquidBar(string.IsNullOrEmpty(tk.blockName) ? $"{eng.CoolantLabel} Tank #{i + 1}" : tk.blockName,
-                        tk.stored, tk.capacity, tk.stored > 0.05f ? "GRID TANK" : "EMPTY",
-                        tk.stored > 0.05f ? colCyan : colOrange);
+                    var tank = eng.PipedCoolantTanks[i];
+                    if (tank == null) continue;
+                    SightGlass(coolBody, string.IsNullOrEmpty(tank.blockName) ? $"Piped tank {i + 1}" : tank.blockName,
+                        $"{F(tank.stored, "0")} / {F(tank.capacity, "0")} L",
+                        tank.capacity > 0.1f ? tank.stored / tank.capacity : 0f,
+                        fluidTint, tank.stored <= 0.05f);
                 }
-                if (_customCoolantTankScratch.Count == 0 && eng.CoolantBufferL <= 0.05f)
-                {
-                    var coolWarn = new Label($"No {eng.CoolantLabel} connected — this engine will not start on a dry loop.");
-                    coolWarn.style.fontSize = 10;
-                    coolWarn.style.color = new Color(1f, 0.80f, 0.56f);
-                    coolWarn.style.backgroundColor = new Color(0.32f, 0.16f, 0.06f, 0.55f);
-                    coolWarn.style.paddingLeft = 7; coolWarn.style.paddingRight = 7;
-                    coolWarn.style.paddingTop = 4; coolWarn.style.paddingBottom = 4;
-                    coolWarn.style.marginTop = 3;
-                    coolWarn.style.whiteSpace = WhiteSpace.Normal;
-                    BoxBorder(coolWarn, new Color(colOrange.r, colOrange.g, colOrange.b, 0.45f), 1f);
-                    Radius(coolWarn, 4f);
-                    fuelCard.Add(coolWarn);
-                }
+                if (eng.PipedCoolantTanks.Count > coolShown)
+                    coolBody.Add(Text($"+{eng.PipedCoolantTanks.Count - coolShown} more piped", 9, txtFaint));
+                if (eng.PipedCoolantTanks.Count == 0)
+                    coolBody.Add(Text("No piped tank connected", 9, ledAmber));
+            }
+            else
+            {
+                coolBody.Add(Text("Air cooled · no fluid circuit", 10, txtFaint));
+                coolBody.Add(Text($"Cooling {F(availCool, "0")} kW at {F(b.airQuality01 * 100f, "0")}% airflow", 9, txtDim));
+            }
+            bay.Add(coolCol);
+            root.Add(bay);
+
+            // ── Unpiped footer indicator (quiet, one line, only when true) ──
+            int unpiped = eng.UnpipedFuelTankCount + eng.UnpipedCoolantTankCount;
+            if (unpiped > 0)
+            {
+                var notice = Text($"{unpiped} unpiped tank{(unpiped == 1 ? "" : "s")} on grid ignored — connect pipes to engine",
+                    9, txtFaint);
+                notice.style.marginTop = 7;
+                notice.style.whiteSpace = WhiteSpace.Normal;
+                root.Add(notice);
             }
 
-            if (_customTankScratch.Count > maxShown)
-            {
-                var more = new Label($"+{_customTankScratch.Count - maxShown} more matching tank(s) on grid");
-                more.style.fontSize = 10;
-                more.style.color = textSlate;
-                fuelCard.Add(more);
-            }
+            // ── Switchgear footer ───────────────────────────────────────
+            var footerRule = new VisualElement();
+            footerRule.style.height = 1;
+            footerRule.style.backgroundColor = hair;
+            footerRule.style.marginTop = 9; footerRule.style.marginBottom = 7;
+            root.Add(footerRule);
 
-            if (eng.FuelAvailableL < 0.05f)
-            {
-                var warn = new Label(_customTankScratch.Count == 0
-                    ? $"No {s.fuel.DisplayName()} tank connected — place a matching tank or pipe {s.fuel.DisplayName()} to fill the internal buffer."
-                    : $"All connected {s.fuel.DisplayName()} tanks are empty — refill to start engine.");
-                warn.style.fontSize = 10;
-                warn.style.color = new Color(1f, 0.80f, 0.56f);
-                warn.style.backgroundColor = new Color(0.32f, 0.16f, 0.06f, 0.55f);
-                warn.style.paddingLeft = 7; warn.style.paddingRight = 7;
-                warn.style.paddingTop = 4; warn.style.paddingBottom = 4;
-                warn.style.marginTop = 3;
-                warn.style.whiteSpace = WhiteSpace.Normal;
-                BoxBorder(warn, new Color(colOrange.r, colOrange.g, colOrange.b, 0.45f), 1f);
-                Radius(warn, 4f);
-                fuelCard.Add(warn);
-            }
-            root.Add(fuelCard);
-
-            // Concealed engine room warning (only when enclosed)
-            var room = VoxelEngine.Pressure.GridPressureSystem.ConcealedRoom(eng);
-            if (room != null)
-            {
-                var rmBar = new Label($"Compartment Air: {F(room.AirTemperatureC, "0")}°C · Exhaust {F(room.ExhaustLoad01 * 100f, "0")}%"
-                    + (room.IsOverheating ? " — vent room to prevent damage" : ""));
-                rmBar.style.fontSize = 10;
-                rmBar.style.color = room.IsOverheating ? colRed : textSilver;
-                rmBar.style.marginBottom = 8;
-                rmBar.style.whiteSpace = WhiteSpace.Normal;
-                root.Add(rmBar);
-            }
-
-            // ── Air Fallback Toggle + Footer Actions ─────────────────────
-            var airRow = new VisualElement { style = { flexDirection = FlexDirection.Row, alignItems = Align.Center, justifyContent = Justify.SpaceBetween, marginBottom = 8 } };
-            var airLbl = new Label("Allow Room Air Fallback");
-            airLbl.style.fontSize = 11;
-            airLbl.style.color = textSilver;
-            airRow.Add(airLbl);
-
-            var fbBtn = new Button(() => eng.ToggleAirFallback())
-            {
-                text = s.allowAirFallback ? "FALLBACK ON" : "STRICT PIPED O2"
-            };
-            fbBtn.style.height = 24;
-            fbBtn.style.fontSize = 10;
-            fbBtn.style.unityFontStyleAndWeight = FontStyle.Bold;
-            fbBtn.style.paddingLeft = 10; fbBtn.style.paddingRight = 10;
-            fbBtn.style.color = s.allowAirFallback ? colGreen : colAmber;
-            fbBtn.style.backgroundColor = s.allowAirFallback ? new Color(0.08f, 0.24f, 0.18f) : new Color(0.26f, 0.18f, 0.07f);
-            BoxBorder(fbBtn, s.allowAirFallback ? new Color(colGreen.r, colGreen.g, colGreen.b, 0.45f) : new Color(colAmber.r, colAmber.g, colAmber.b, 0.45f), 1f);
-            Radius(fbBtn, 4f);
-            airRow.Add(fbBtn);
-            root.Add(airRow);
-
-            if (!eng.Running && eng.StartRefusalReason.Length > 0)
-            {
-                var refusal = new Label(eng.StartRefusalReason);
-                refusal.style.fontSize = 10;
-                refusal.style.color = colAmber;
-                refusal.style.marginBottom = 6;
-                refusal.style.whiteSpace = WhiteSpace.Normal;
-                root.Add(refusal);
-            }
-
-            var footer = new VisualElement { style = { flexDirection = FlexDirection.Row, alignItems = Align.Center } };
             bool canStart = b.CanRun && eng.FuelAvailableL > 0.01f
                 && !eng.ThermalTripped && eng.CasingTemperatureC <= GridCustomEngine.RecoverTemperatureC
                 && (!eng.HasCoolantTank || eng.CoolantBufferL > 0.05f || eng.GridCoolantAvailableL > 0.01f);
-            var toggle = new Button(() => eng.SetRunning(!eng.Running))
+            if (!eng.Running && eng.StartRefusalReason.Length > 0)
             {
-                text = eng.Running ? "STOP ENGINE"
-                    : eng.ThermalTripped ? "COOLING DOWN"
-                    : eng.OutOfFuel ? "OUT OF FUEL"
-                    : eng.CoolantStarved ? $"NO COOLANT ({eng.CoolantLabel.ToUpperInvariant()})"
-                    : b.airStarved ? "NO AIR"
-                    : "START ENGINE"
-            };
-            toggle.SetEnabled(eng.Running || canStart);
-            toggle.style.flexGrow = 1;
-            toggle.style.height = 36;
-            toggle.style.marginRight = 8;
-            toggle.style.fontSize = 12;
-            toggle.style.unityFontStyleAndWeight = FontStyle.Bold;
-            toggle.style.color = Color.white;
-            toggle.style.backgroundColor = eng.Running ? new Color(0.56f, 0.16f, 0.15f) : new Color(0.08f, 0.46f, 0.30f);
-            BoxBorder(toggle, eng.Running ? new Color(colRed.r, colRed.g, colRed.b, 0.55f) : new Color(colGreen.r, colGreen.g, colGreen.b, 0.55f), 1f);
-            Radius(toggle, 5f);
-            footer.Add(toggle);
+                var refusal = Text(eng.StartRefusalReason, 9, ledAmber);
+                refusal.style.whiteSpace = WhiteSpace.Normal;
+                refusal.style.marginBottom = 6;
+                root.Add(refusal);
+            }
+
+            var switchgear = new VisualElement { style = { flexDirection = FlexDirection.Row, alignItems = Align.Center } };
+
+            // Recessed room-air switch with its own LED pip - a switch, not a pill.
+            var airSwitch = new VisualElement { style = { flexDirection = FlexDirection.Row, alignItems = Align.Center } };
+            airSwitch.style.height = 26;
+            airSwitch.style.paddingLeft = 7; airSwitch.style.paddingRight = 9;
+            airSwitch.style.backgroundColor = face;
+            Border(airSwitch, hairLit, 1f);
+            Square(airSwitch, 2f);
+            airSwitch.style.marginRight = 8;
+            var airPip = new VisualElement();
+            airPip.style.width = 5; airPip.style.height = 5;
+            airPip.style.marginRight = 6;
+            airPip.style.backgroundColor = s.allowAirFallback ? ledGreen : new Color(1f, 1f, 1f, 0.16f);
+            airSwitch.Add(airPip);
+            var airSwitchLbl = Text("ROOM AIR", 9, s.allowAirFallback ? txt : txtFaint, true);
+            airSwitchLbl.style.letterSpacing = 0.9f;
+            airSwitch.Add(airSwitchLbl);
+            Ease(airSwitch);
+            airSwitch.RegisterCallback<MouseEnterEvent>(_ => airSwitch.style.borderTopColor = airSwitch.style.borderBottomColor = airSwitch.style.borderLeftColor = airSwitch.style.borderRightColor = new Color(1f, 1f, 1f, 0.22f));
+            airSwitch.RegisterCallback<MouseLeaveEvent>(_ => airSwitch.style.borderTopColor = airSwitch.style.borderBottomColor = airSwitch.style.borderLeftColor = airSwitch.style.borderRightColor = hairLit);
+            airSwitch.RegisterCallback<PointerDownEvent>(_ => eng.ToggleAirFallback());
+            switchgear.Add(airSwitch);
+
+            string ignitionText = eng.Running ? "STOP ENGINE"
+                : eng.ThermalTripped ? "COOLING DOWN"
+                : eng.OutOfFuel ? "OUT OF FUEL"
+                : eng.CoolantStarved ? "NO COOLANT"
+                : b.airStarved ? "NO AIR"
+                : "START ENGINE";
+            var ignition = new Button(() => eng.SetRunning(!eng.Running)) { text = ignitionText };
+            ignition.SetEnabled(eng.Running || canStart);
+            ignition.style.flexGrow = 1;
+            ignition.style.height = 30;
+            ignition.style.marginRight = 8;
+            ignition.style.fontSize = 11;
+            ignition.style.unityFontStyleAndWeight = FontStyle.Bold;
+            ignition.style.letterSpacing = 1.1f;
+            Color ignFace = eng.Running ? new Color(0.30f, 0.13f, 0.12f) : canStart ? new Color(0.10f, 0.20f, 0.17f) : new Color(0.09f, 0.11f, 0.13f);
+            Color ignEdge = eng.Running ? new Color(0.62f, 0.26f, 0.22f, 0.80f) : canStart ? new Color(0.26f, 0.62f, 0.44f, 0.80f) : hairLit;
+            ignition.style.backgroundColor = ignFace;
+            ignition.style.color = canStart || eng.Running ? txt : txtFaint;
+            Border(ignition, ignEdge, 1f);
+            Square(ignition, 2f);
+            ignition.style.paddingLeft = 0; ignition.style.paddingRight = 0;
+            Color ignFaceHover = eng.Running ? new Color(0.38f, 0.15f, 0.14f) : canStart ? new Color(0.13f, 0.26f, 0.21f) : new Color(0.09f, 0.11f, 0.13f);
+            Ease(ignition);
+            ignition.RegisterCallback<MouseEnterEvent>(_ => { ignition.style.backgroundColor = ignFaceHover; ignition.style.borderTopColor = ignition.style.borderBottomColor = ignition.style.borderLeftColor = ignition.style.borderRightColor = ignEdge * 1.35f; });
+            ignition.RegisterCallback<MouseLeaveEvent>(_ => { ignition.style.backgroundColor = ignFace; ignition.style.marginTop = 0; ignition.style.borderTopColor = ignition.style.borderBottomColor = ignition.style.borderLeftColor = ignition.style.borderRightColor = ignEdge; });
+            ignition.RegisterCallback<PointerDownEvent>(_ => ignition.style.marginTop = 1);
+            ignition.RegisterCallback<PointerUpEvent>(_ => ignition.style.marginTop = 0);
+            switchgear.Add(ignition);
 
             var reclaim = new Button(() =>
             {
                 if (eng.DismantleToPlayer())
                     GameUIController.Instance?.CloseAll();
             }) { text = "DISMANTLE" };
-            reclaim.style.width = 96;
-            reclaim.style.height = 36;
-            reclaim.style.fontSize = 10;
+            reclaim.style.width = 92;
+            reclaim.style.height = 30;
+            reclaim.style.fontSize = 9;
             reclaim.style.unityFontStyleAndWeight = FontStyle.Bold;
-            reclaim.style.color = textSilver;
-            reclaim.style.backgroundColor = new Color(0.14f, 0.17f, 0.22f);
-            BoxBorder(reclaim, hair, 1f);
-            Radius(reclaim, 5f);
-            footer.Add(reclaim);
-            root.Add(footer);
+            reclaim.style.letterSpacing = 0.9f;
+            reclaim.style.color = txtFaint;
+            reclaim.style.backgroundColor = Color.clear;
+            Border(reclaim, hairLit, 1f);
+            Square(reclaim, 2f);
+            Ease(reclaim);
+            reclaim.RegisterCallback<MouseEnterEvent>(_ => { reclaim.style.color = txtDim; reclaim.style.borderTopColor = reclaim.style.borderBottomColor = reclaim.style.borderLeftColor = reclaim.style.borderRightColor = new Color(1f, 1f, 1f, 0.24f); });
+            reclaim.RegisterCallback<MouseLeaveEvent>(_ => { reclaim.style.color = txtFaint; reclaim.style.borderTopColor = reclaim.style.borderBottomColor = reclaim.style.borderLeftColor = reclaim.style.borderRightColor = hairLit; });
+            switchgear.Add(reclaim);
 
+            root.Add(switchgear);
             return root;
         }
 

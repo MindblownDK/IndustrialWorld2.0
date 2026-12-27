@@ -1,9 +1,37 @@
 # IndustrialCrusaders — Changelog
 
 **Branch:** `Dev`  
-**Current Version:** `19.0.5`
+**Current Version:** `19.0.6`
 
 All release notes are maintained here so `Roadmap.md` remains focused on planned work and execution status.
+
+### [19.0.6] Pipe-Only Fuel & Coolant, Honest Readouts & Engine-Room Console
+
+**Type:** PATCH (behaviour and presentation fix following `19.0.5`). A custom engine reached every matching tank on its hull regardless of plumbing, the placed dashboard reported a sealed loop on an open one and a maxed heat bar on a cold engine, and the panel itself had drifted into generic card chrome. Connections are now pipe-only, the readouts describe what is actually happening, and the console reads as machined switchgear.
+
+**GitHub title:** `[19.0.6] Custom Engine: pipe-only fuel & coolant, honest readouts, engine-room console`
+
+#### Fixed
+
+- **No more wireless fluid pulls** (`Scripts/Maritime/GridCustomEngine.cs`) — `SampleGridFuelL` and the internal draw no longer fall back to scanning every tank on the grid. Fuel and coolant reach an engine only through `GridLiquidNetwork.AvailableLiquidFor` / `DrawLiquidFor`, the network that already owned grid liquid topology, so a hull full of spare tanks can no longer feed an engine it is not plumbed to. Flow through that network is passive topology (an unbroken pipe run from tank to engine); no pump block is required for either liquid, and the existing wrench-blacklist and bridged-pipe rules still apply unchanged.
+- **Footprint-aware plumbing** (`Scripts/GridSystem/GridLiquidNetwork.cs`) — adjacency is now measured from every cell a multi-cell machine occupies, using the entity's own footprint registry and `GridToWorld`, instead of only the anchor pivot. A `3x3x5` Massive engine can be plumbed into any exterior face rather than one hidden cell, and the same fix applies to every other multi-cell block. The plumbing points are collected once per resolve, not once per pipe.
+- **Piped vs unpiped is now visible** (`Scripts/Maritime/GridCustomEngine.cs`, `Scripts/GridSystem/GridLiquidNetwork.cs`) — added `CollectConnectedTanks` on the network as the one resolver for both the transfer and the panels, and a throttled `RefreshPlumbing` on the existing 1 s sample that fills cached piped-tank lists and counts matching tanks with no pipe path (`UnpipedFuelTankCount`, `UnpipedCoolantTankCount`). No `Update()` loop, no per-frame allocation, no second graph walker.
+- **Open loops are no longer labelled sealed** (`Scripts/Maritime/GridCustomEngine.cs`) — new `CoolingModeLabel` derives the wording from the cooling tier: `OPEN LOOP` for raw water, `SEALED` only for a closed loop, `AIR COOLED` otherwise, so the console can never call a raw-water circuit sealed.
+- **Idle engines no longer show an alarm bar** (`Scripts/Maritime/GridCustomEngine.cs`, `Scripts/Maritime/MaritimeBlockUI.cs`) — added `LiveHeatKw` and `RatedPeakHeatKw`. The thermal instrument reads live rejected heat against available cooling, reports `IDLE · 0 kW live` with the rated peak as secondary context, and only fills the bar while the engine is actually rejecting heat.
+- **Cooling availability follows flow, not volume** (`Scripts/Maritime/GridEngineWorks.cs`) — `CoolantFullFill01` dropped from 35% to 8% with the reason recorded: an 1800 L Massive buffer sitting a few percent down is a loop that is still moving water, and scoring it as nearly dry produced a permanently maxed heat ratio on a healthy engine. A genuinely empty loop still falls to the absolute dry-loop floor and still trips.
+- **Fuel and coolant are separate schematics** (`Scripts/Maritime/MaritimeBlockUI.cs`) — the supply bay is two columns with their own headers, fluids and sight glasses, so coolant can no longer appear as a bright bar under a fuel heading.
+
+#### Changed
+
+- **Placed engine panel rebuilt as a machined engine-room console** (`Scripts/Maritime/MaritimeBlockUI.cs`) — stamped nameplate (`MASSIVE I16`) with a spec strip, a recessed annunciator lamp with a plain uppercase state word, and etched section indices (`01 OUTPUT`, `02 THERMAL`, `03 INTAKE`, `04 SUPPLY BAY`) over flat anodised faces with 1 px hairlines and 2 px machined corners. Every glowing left-accent card, puffy pill badge and oversized web-green button is gone.
+- **Purpose-built instruments** (`Scripts/Maritime/MaritimeBlockUI.cs`) — a thin-arc tachometer with load sweep, live RPM against peak and torque tucked below; a graduated casing thermometer with `AMB` / `NORM` / `DERATE` / `TRIP` ticks and the live temperature centred on the scale; and a 20-segment manifold bar with 25/50/75 notches and a plain airflow tag (`OPEN ATMOSPHERE`, `VENTILATED ROOM`, `PIPED O2`, `STARVED / VACUUM`). All three are `Painter2D` strokes on the element's own mesh, so the console adds no GameObjects, no textures and no per-frame allocation.
+- **Supply bay sight glasses and switchgear footer** (`Scripts/Maritime/MaritimeBlockUI.cs`) — fuel burns and coolants flow through inset graduated wells with quarter ticks and muted material tints (amber-ochre diesel, steel-blue water, desaturated teal marine coolant), piped tanks listed per column with `PIPED` context, a single quiet line when unpiped tanks are being ignored, and a recessed `ROOM AIR` switch with its own LED pip. The ignition button carries eased 0.1 s hover and press feedback and the dismantle action sits apart as a subdued outline.
+
+#### Notes
+
+- No save schema change and no new persisted fields, so an existing world loads unchanged.
+
+---
 
 ### [19.0.5] Live Cooling Loop, Coolant Types & Thermal Derate/Trip
 

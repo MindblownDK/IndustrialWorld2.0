@@ -1033,8 +1033,13 @@ namespace VoxelEngine.Maritime
         /// </summary>
         public const float DryLoopCoolingKw = 12f;
 
-        /// <summary>Buffer fill at which a fluid loop delivers its full rated cooling.</summary>
-        public const float CoolantFullFill01 = 0.35f;
+        /// <summary>
+        /// Buffer fill at which a fluid loop delivers its full rated cooling. Deliberately a
+        /// small band: cooling follows FLOW, not volume. A 1800 L Massive buffer sitting at a
+        /// few percent is a loop that is still moving water, not a loop that is dry, so it must
+        /// not be scored as if it had no coolant at all.
+        /// </summary>
+        public const float CoolantFullFill01 = 0.08f;
 
         /// <summary>The one liquid a cooling tier actually needs. Air needs none.</summary>
         public static bool TryGetCoolantLiquid(EngineCooling cooling, out LiquidType liquid)

@@ -1,8 +1,8 @@
 # 🏭 IndustrialCrusaders — Factory-Forward Development Roadmap
 
 **Branch:** `Dev`  
-**Current Version:** `19.0.5`
-**Roadmap Version:** `19.0.5`
+**Current Version:** `19.0.6`
+**Roadmap Version:** `19.0.6`
 **Date:** 27-12-2026
 **Status:** Working dev version.
 **Release Notes:** [`Changelog.md`](Changelog.md)
@@ -30,6 +30,11 @@
 
 ## 0. Recently Done
 
+### 19.0.6 - Pipe-Only Fuel & Coolant, Honest Readouts & Engine-Room Console
+- Fuel and coolant are pipe-only: GridLiquidNetwork is the single resolver (AvailableLiquidFor / DrawLiquidFor / CollectConnectedTanks), adjacency measures every occupied footprint cell so any exterior face accepts a pipe, and the grid-wide tank fallback is gone
+- Readouts tell the truth: OPEN LOOP vs SEALED from the cooling tier, IDLE 0 kW live vs rated peak heat, and the cooling band follows flow at 8 percent instead of scoring a partly filled buffer as dry
+- Placed panel rebuilt as a machined console: stamped nameplate, annunciator lamp, etched section indices, Painter2D tachometer / graduated thermometer / segmented manifold, two-column supply bay with sight glasses and a recessed switchgear footer
+
 ### 19.0.5 - Live Cooling Loop, Coolant Types & Thermal Derate/Trip
 - One cooling authority in GridEngineWorks (TryGetCoolantLiquid, CoolantConsumptionLps, ApplyCoolingState): RawWater draws Water, ClosedLoop draws Marine Engine Coolant, Air stays fluid-free, and the buffer drains on the 0.2 s accumulator with a sealed-charge boil-off
 - coolingAvailKw collapses to an absolute DryLoopCoolingKw floor on a dry loop and air cooling scales with real airflow; mass-inertia casing temperature derates output above KnockBandC and hard-trips above TripBandC until RecoverTemperatureC
@@ -49,11 +54,6 @@
 - Replaced plain GridEngineWorks placeholder box with procedural EngineWorksStationRig reusing persistent static PBR caches, DetailBatch merging, outward winding checks, and Bishop-frame tubes (chamfered bolted plinth, dyno deck, A-frame hoist gantry, Parts Bay cabinet with copper/stainless manifold, angled +Z operator console, warm emissive work-lamp hood)
 - Added spec-hashed miniature engine preview on the central turntable cradle (rebuilt only on spec change) plus MPB-driven beacon strip, dome, and console screen tint (cyan/slate idle, amber fault/no air, emerald test-running) animated only on the 0.2 s FixedUpdate tick
 - Disabled placeholder prefab renderers/colliders, fitted tight compound BoxColliders directly to the station sub-assemblies, and cleanly disposed all per-instance meshes while preserving persistent PBR caches
-
-### 19.0.1 - Custom Engine Playtest Polish, Exact Hitboxes, BOM Fix & Obsidian Dashboard
-- Disabled leftover placeholder prefab renderers/colliders, grounded procedural engines flush on support decks across all four scales, lifted outdoor PBR contrast, and fitted tight compound BoxColliders directly to built sub-assembly bounds
-- Fixed duplicate Iron Ingot BOM entry by resolving exact authored item IDs (item_ironplate, item_irongear, item_copperwire, item_steelplate, item_circuit/item_advcircuit) and deduplicating merged rows; raised Engine Works Studio right-rail contrast and framed 30×30 px icon wells
-- Rebuilt placed GridCustomEngine UI as a compact obsidian studio dashboard (InvariantCulture "0.0 L/m", status pill, 2×2 telemetry cards, room-air fallback toggle, Start/Stop + Dismantle) with persisted internal Fuel & Coolant buffers and connected GridLiquidTank bars + ETA
 
 ### Locked Decisions
 - **Networking stack:** Fish-Net (free, MIT, actively maintained, better performance headroom than Mirror, cleaner API than NGO for this scale).
