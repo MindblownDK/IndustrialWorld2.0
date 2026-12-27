@@ -1,7 +1,7 @@
 // Assets/Scripts/VoxelEngine/Gas/GasPipe.cs
 //
 // ╔══════════════════════════════════════════════════════════════════╗
-// ║              UNIVERSAL GAS PIPE SEGMENT (21.2.1)                  ║
+// ║              UNIVERSAL GAS PIPE SEGMENT (21.3.0)                  ║
 // ║                                                                  ║
 // ║  Carries steam, hydrogen and oxygen between machines. Reachability ║
 // ║  belongs to GasNetwork off a grid and GridGasNetwork on one, and   ║
@@ -9,16 +9,16 @@
 // ║  authorities read plus the body it draws.                         ║
 // ║                                                                  ║
 // ║  Gas draws the SAME seven fittings as the liquid pipe on a slim    ║
-// ║  barrel: one variant set, one mesh builder, one material set. Gas  ║
-// ║  differs by its port rule (PipeFamily.Gas), its slate band and its ║
-// ║  half-width barrel. It owns the object's visuals and destroys any  ║
-// ║  visual an older prefab still carries.                            ║
+// ║  barrel. It owns the object's visuals, destroys any visual an      ║
+// ║  older prefab still carries, and publishes its open ports and its  ║
+// ║  cargo to the placement snap, the glass core and the burst.        ║
 // ╚══════════════════════════════════════════════════════════════════╝
 
 using System.Collections.Generic;
 using UnityEngine;
 using VoxelEngine.Building;
 using VoxelEngine.Fluids;
+using VoxelEngine.GridSystem;
 using VoxelEngine.Maritime;
 
 namespace VoxelEngine.Gas
@@ -43,15 +43,26 @@ namespace VoxelEngine.Gas
         [Tooltip("Render as a borosilicate barrel with the carried gas visible inside.")]
         public bool isGlass = false;
 
-        /// <summary>Gas this run currently carries. Assigned by the network, never per frame.</summary>
+        /// <summary>Gas this run currently carries. Resolved by the shared pipe ticker.</summary>
         [System.NonSerialized] public GasType? carriedGas;
-        /// <summary>True while the run is actually moving cargo, which animates the core.</summary>
+        /// <summary>True while the run is fed by a non-empty source, which animates the core.</summary>
         [System.NonSerialized] public bool flowing;
 
         [System.NonSerialized] public List<GasPipe> neighbours = new();
 
+        /// <summary>Every placed gas pipe, so snapping and leaks never need a physics query.</summary>
+        public static readonly List<GasPipe> All = new List<GasPipe>(32);
+
         private const string BodyName = "PipeBody";
         private const string CoreName = "PipeCore";
+
+        private static readonly GasType[] ServiceTypes =
+        {
+            GasType.Steam,
+            GasType.Hydrogen,
+            GasType.Oxygen,
+            GasType.ExhaustGas
+        };
 
         private Transform _body;
         private MeshFilter _filter;
@@ -81,15 +92,29 @@ namespace VoxelEngine.Gas
                 PurgeLegacyVisuals();
                 RebuildVisuals();
             }
+            if (!All.Contains(this)) All.Add(this);
 
             if (VoxelEngine.Building.BuildSystem.IsCreatingGhost) return;
             GasNetwork.EnsureInstance();
             GasNetwork.Instance?.Register(this);
         }
 
-        private void OnDisable() => GasNetwork.Instance?.Unregister(this);
+        private void OnDisable()
+        {
+            All.Remove(this);
+            GasNetwork.Instance?.Unregister(this);
+        }
 
-        private void OnDestroy() => SetFlow(false);
+        private void OnDestroy()
+        {
+            SetFlow(false);
+            All.Remove(this);
+            PipeRupture.NotifySevered(this);
+        }
+
+        /// <summary>Play Mode without domain reload must not keep the registry alive.</summary>
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetRegistry() => All.Clear();
 
         // ── Shape ────────────────────────────────────────────────────────────
 
@@ -117,7 +142,7 @@ namespace VoxelEngine.Gas
             EnsureBody();
             if (_filter == null) return;
 
-            _filter.sharedMesh = LiquidPipeMeshBuilder.GetSharedMesh(variant, straightLength, family);
+            _filter.sharedMesh = LiquidPipeMeshBuilder.GetSharedMesh(variant, straightLength, family, isGlass);
             ApplyMaterials();
             ApplyCore();
             SyncCollider();
@@ -203,26 +228,127 @@ namespace VoxelEngine.Gas
             _renderer.enabled = true;
         }
 
-        // ── Glass cargo core ─────────────────────────────────────────────────
+        // ── Cargo ────────────────────────────────────────────────────────────
 
         /// <summary>
-        /// The gas currently inside this run, and whether it is moving. Called by GasNetwork
-        /// when a network is rebuilt - never from a frame - so the glass core costs nothing
-        /// until the cargo actually changes.
+        /// Re-reads the cargo on every placed glass gas pipe. Driven by PipeFlowDriver's slow
+        /// tick, so no gas pipe ever owns an Update.
         /// </summary>
-        public void SetCarriedFluid(GasType? gas, bool moving)
+        public static void RefreshCarriedCargo()
         {
-            if (!isGlass) return;
-            if (carriedGas == gas && flowing == moving) return;
-            carriedGas = gas;
-            flowing = moving;
-            ApplyCore();
+            for (int i = 0; i < All.Count; i++)
+            {
+                var pipe = All[i];
+                if (pipe == null || !pipe.isGlass) continue;
+                pipe.ResolveCargo();
+            }
+        }
+
+        private void ResolveCargo()
+        {
+            GasType? gas = null;
+            bool charged = false;
+            ScanSources(ref gas, ref charged);
+            SetCarriedFluid(gas, charged);
         }
 
         /// <summary>
-        /// An empty line stays clearly hollow. A loaded one shows a thin pale core, and a
-        /// moving one drifts the shared streak map along the run.
+        /// Finds what this run is fed with. Off a grid the nearest gas tank on the network
+        /// knows its own type; on a grid GridGasNetwork is the one authority asked.
         /// </summary>
+        private void ScanSources(ref GasType? gas, ref bool charged)
+        {
+            var network = GasNetwork.Instance;
+            if (network != null)
+            {
+                for (int i = 0; i < ServiceTypes.Length; i++)
+                {
+                    var tank = network.FindTankNear(transform.position, ServiceTypes[i], false, 4f);
+                    if (tank == null) continue;
+                    if (!gas.HasValue) gas = tank.EffectiveType;
+                    if (tank.storedAmount > 0.001f) { charged = true; return; }
+                }
+            }
+
+            var gridNetwork = GridGasNetwork.Instance;
+            var gridBlock = GetGridBlock();
+            if (gridNetwork == null || gridBlock == null) return;
+
+            for (int i = 0; i < ServiceTypes.Length; i++)
+            {
+                if (gridNetwork.AvailableGasFor(gridBlock, ServiceTypes[i]) <= 0.01f) continue;
+                gas = ServiceTypes[i];
+                charged = true;
+                return;
+            }
+        }
+
+        private GridBlock GetGridBlock()
+        {
+            var block = GetComponent<GridBlock>();
+            if (block == null) block = GetComponentInParent<GridBlock>();
+            return block;
+        }
+
+        /// <summary>
+        /// The gas currently inside this run, and whether it is moving. Called by the shared
+        /// ticker and by every placement/restore seam - never from a frame.
+        /// </summary>
+        public void SetCarriedFluid(GasType? gas, bool moving)
+        {
+            if (carriedGas == gas && flowing == moving) return;
+            carriedGas = gas;
+            flowing = moving;
+            if (isGlass) ApplyCore();
+        }
+
+        /// <summary>True when this run is holding live cargo - the rupture precondition.</summary>
+        public bool HasLiveCargo()
+        {
+            if (!carriedGas.HasValue) ResolveCargo();
+            return carriedGas.HasValue && flowing;
+        }
+
+        /// <summary>
+        /// Takes up to <paramref name="litres"/> of this run's cargo for a leak. Returns what
+        /// was actually drawn, so a burst really empties the tank it is fed by.
+        /// </summary>
+        public float TryDrawLeak(float litres)
+        {
+            if (litres <= 0f) return 0f;
+            float drawn = 0f;
+
+            var network = GasNetwork.Instance;
+            if (network != null)
+            {
+                for (int i = 0; i < ServiceTypes.Length && drawn < litres; i++)
+                {
+                    GasType type = carriedGas.HasValue ? carriedGas.Value : ServiceTypes[i];
+                    var tank = network.FindTankNear(transform.position, type, false, 4f);
+                    if (tank == null) continue;
+                    drawn += tank.TryTake(type, litres - drawn);
+                    break;
+                }
+            }
+
+            if (drawn < litres)
+            {
+                var gridNetwork = GridGasNetwork.Instance;
+                var gridBlock = GetGridBlock();
+                if (gridNetwork != null && gridBlock != null)
+                {
+                    GasType type = carriedGas.HasValue ? carriedGas.Value : GasType.Steam;
+                    if (gridNetwork.AvailableGasFor(gridBlock, type) > 0.01f)
+                        drawn += gridNetwork.DrawGasFor(gridBlock, type, litres - drawn);
+                }
+            }
+
+            if (drawn > 0f) SetCarriedFluid(carriedGas, true);
+            return drawn;
+        }
+
+        // ── Glass cargo core ─────────────────────────────────────────────────
+
         private void ApplyCore()
         {
             if (!isGlass)
@@ -300,7 +426,7 @@ namespace VoxelEngine.Gas
                 _flowRegistered = false;
                 return;
             }
-            LiquidPipeMeshBuilder.FlowTicker.SetFlowing(_coreMaterial, on);
+            PipeFlowDriver.SetFlowing(_coreMaterial, on);
             _flowRegistered = on;
         }
 

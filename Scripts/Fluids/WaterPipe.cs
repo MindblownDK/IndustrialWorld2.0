@@ -1,7 +1,7 @@
 // Assets/Scripts/VoxelEngine/Fluids/WaterPipe.cs
 //
 // ╔══════════════════════════════════════════════════════════════════╗
-// ║            LIQUID PIPE SEGMENT (21.2.1 shape cutover)             ║
+// ║            LIQUID PIPE SEGMENT (21.3.0)                          ║
 // ║                                                                  ║
 // ║  Flow still belongs to FluidNetwork / FluidNetworkManager, and    ║
 // ║  reachability still belongs to GridLiquidNetwork on a grid and    ║
@@ -9,12 +9,17 @@
 // ║  those authorities read plus the body it draws.                   ║
 // ║                                                                  ║
 // ║  This component OWNS the object's visuals. Anything left over     ║
-// ║  from an older authoring pass - the arm builder, its "PipeVisuals" ║
-// ║  child, a stretched cube - is destroyed here on spawn, so a       ║
-// ║  prefab authored years ago fixes itself without being rebuilt.     ║
+// ║  from an older authoring pass is destroyed here on spawn, so a    ║
+// ║  prefab authored years ago fixes itself without being rebuilt.    ║
+// ║                                                                  ║
+// ║  It also publishes the two things the rest of the system asks a    ║
+// ║  pipe for: its open ports (placement snapping) and what it is      ║
+// ║  carrying (glass cargo and the burst when it is severed).          ║
 // ╚══════════════════════════════════════════════════════════════════╝
 
+using System.Collections.Generic;
 using UnityEngine;
+using VoxelEngine.GridSystem;
 using VoxelEngine.Items;
 using VoxelEngine.Maritime;
 
@@ -37,13 +42,29 @@ namespace VoxelEngine.Fluids
         [Tooltip("Glass pipes draw a borosilicate barrel with the carried liquid visible inside.")]
         public bool isGlass = false;
 
-        /// <summary>Liquid this run currently carries. Assigned by the network, never per frame.</summary>
+        /// <summary>Liquid this run currently carries. Resolved by the shared pipe ticker.</summary>
         [System.NonSerialized] public LiquidType? carriedFluid;
-        /// <summary>True while the run is actually moving cargo, which animates the core.</summary>
+        /// <summary>True while the run is fed by a non-empty source, which animates the core.</summary>
         [System.NonSerialized] public bool flowing;
+
+        /// <summary>Every placed liquid pipe, so snapping and leaks never need a physics query.</summary>
+        public static readonly List<WaterPipe> All = new List<WaterPipe>(64);
 
         private const string BodyName = "PipeBody";
         private const string CoreName = "PipeCore";
+
+        // The seven liquids a hull tank can hold, tried in order when a grid endpoint is asked
+        // what it could draw. No allocation and no reflection: a fixed, literal table.
+        private static readonly LiquidType[] ServiceTypes =
+        {
+            LiquidType.Water,
+            LiquidType.Diesel,
+            LiquidType.CrudeOil,
+            LiquidType.MarineGasOil,
+            LiquidType.MarineEngineCoolant,
+            LiquidType.HeavyFuelOil,
+            LiquidType.RefinedOil
+        };
 
         private Transform _body;
         private MeshFilter _filter;
@@ -60,9 +81,8 @@ namespace VoxelEngine.Fluids
         {
             // Order is not ours to choose: a legacy builder on this prefab runs its own
             // Awake before or after this one, and it used to destroy every mesh child that
-            // was not its own - which is this body. It now retires itself on a shape pipe
-            // (see PipeVisualBuilder), and whatever else an old prefab carries is removed
-            // here, so the body is created last and nothing can take it away again.
+            // was not its own - which is this body. It now retires itself on a shape pipe,
+            // and whatever else an old prefab carries is removed here.
             EnsureBody();
             PurgeLegacyVisuals();
             RebuildVisuals();
@@ -71,17 +91,31 @@ namespace VoxelEngine.Fluids
         protected override void OnEnable()
         {
             base.OnEnable();
-            // A pooled, re-enabled or re-parented pipe can arrive without a body. Cheap
-            // guard: two null checks when everything is already in place.
             if (_filter == null || _filter.sharedMesh == null)
             {
                 EnsureBody();
                 PurgeLegacyVisuals();
                 RebuildVisuals();
             }
+            if (!All.Contains(this)) All.Add(this);
         }
 
-        private void OnDestroy() => SetFlow(false);
+        protected override void OnDisable()
+        {
+            base.OnDisable();
+            All.Remove(this);
+        }
+
+        private void OnDestroy()
+        {
+            SetFlow(false);
+            All.Remove(this);
+            PipeRupture.NotifySevered(this);
+        }
+
+        /// <summary>Play Mode without domain reload must not keep the registry alive.</summary>
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetRegistry() => All.Clear();
 
         // ── Shape ────────────────────────────────────────────────────────────
 
@@ -110,7 +144,7 @@ namespace VoxelEngine.Fluids
             EnsureBody();
             if (_filter == null) return;
 
-            _filter.sharedMesh = LiquidPipeMeshBuilder.GetSharedMesh(variant, straightLength, family);
+            _filter.sharedMesh = LiquidPipeMeshBuilder.GetSharedMesh(variant, straightLength, family, isGlass);
             ApplyMaterials();
             ApplyCore();
             SyncCollider();
@@ -125,7 +159,6 @@ namespace VoxelEngine.Fluids
             {
                 var go = new GameObject(BodyName);
                 go.transform.SetParent(transform, false);
-                go.layer = gameObject.layer;
                 _body = go.transform;
             }
 
@@ -142,7 +175,7 @@ namespace VoxelEngine.Fluids
         /// <summary>
         /// Removes everything this object is not allowed to draw: the retired arm builder,
         /// the "PipeVisuals" root it spawned, and any mesh child baked into the prefab
-        /// before the shaped body existed. A child that carries real behaviour is left alone.
+        /// before the shaped body existed. A child with real behaviour is left alone.
         /// </summary>
         private void PurgeLegacyVisuals()
         {
@@ -191,8 +224,7 @@ namespace VoxelEngine.Fluids
         /// <summary>
         /// Assigns the four shared materials. The band is the SERVICE band: a pipe carries a
         /// family, not a fluid, because the fluid is known to the tank or the consumer at the
-        /// other end of the run. Nothing here samples a network and nothing runs on a frame -
-        /// a pipe changes colour only when it is built or re-shaped, and it owns no material.
+        /// other end of the run. Nothing here samples a network and nothing runs on a frame.
         /// </summary>
         private void ApplyMaterials()
         {
@@ -203,26 +235,137 @@ namespace VoxelEngine.Fluids
             _renderer.enabled = true;
         }
 
-        // ── Glass cargo core ─────────────────────────────────────────────────
+        // ── Cargo ────────────────────────────────────────────────────────────
 
         /// <summary>
-        /// The liquid currently inside this run, and whether it is moving. Called by
-        /// FluidNetwork when a network is rebuilt - never from a frame - so the glass core
-        /// costs nothing until the cargo actually changes.
+        /// Re-reads the cargo on every placed glass pipe. Driven by PipeFlowDriver's slow
+        /// tick, so a tank filling or emptying shows up within half a second without any
+        /// network event to hang it on, and without a single pipe owning an Update.
         /// </summary>
-        public void SetCarriedFluid(LiquidType? fluid, bool moving)
+        public static void RefreshCarriedCargo()
         {
-            if (!isGlass) return;
-            if (carriedFluid == fluid && flowing == moving) return;
-            carriedFluid = fluid;
-            flowing = moving;
-            ApplyCore();
+            for (int i = 0; i < All.Count; i++)
+            {
+                var pipe = All[i];
+                if (pipe == null || !pipe.isGlass) continue;
+                pipe.ResolveCargo();
+            }
+        }
+
+        private void ResolveCargo()
+        {
+            LiquidType? fluid = null;
+            bool charged = false;
+            ScanSources(ref fluid, ref charged);
+            SetCarriedFluid(fluid, charged);
         }
 
         /// <summary>
-        /// Empty pipes stay clearly hollow: no core at all, so the barrel reads as a clean
-        /// glass tube. A loaded pipe shows a calm tinted core; a moving one scrolls the
-        /// shared streak map through it.
+        /// Finds what this run is fed with and whether anything is in it. World runs read the
+        /// tanks and pumps on their own FluidNetwork; hull runs ask GridLiquidNetwork, because
+        /// a grid tank is a GridBlock and never appears in a FluidNetwork at all.
+        /// </summary>
+        private void ScanSources(ref LiquidType? fluid, ref bool charged)
+        {
+            if (network != null && network.nodes != null)
+            {
+                for (int i = 0; i < network.nodes.Count; i++)
+                {
+                    var node = network.nodes[i];
+                    if (node is WaterTank tank)
+                    {
+                        if (!fluid.HasValue) fluid = tank.liquidType;
+                        if (!tank.IsEmpty) { charged = true; return; }
+                    }
+                    else if (node is WaterPump pump && !fluid.HasValue)
+                    {
+                        fluid = pump.liquidType;
+                    }
+                }
+            }
+
+            var gridNetwork = GridLiquidNetwork.Instance;
+            var gridBlock = GetGridBlock();
+            if (gridNetwork == null || gridBlock == null) return;
+
+            for (int t = 0; t < ServiceTypes.Length; t++)
+            {
+                if (gridNetwork.AvailableLiquidFor(gridBlock, ServiceTypes[t]) <= 0.01f) continue;
+                fluid = ServiceTypes[t];
+                charged = true;
+                return;
+            }
+        }
+
+        private GridBlock GetGridBlock()
+        {
+            var block = GetComponent<GridBlock>();
+            if (block == null) block = GetComponentInParent<GridBlock>();
+            return block;
+        }
+
+        /// <summary>
+        /// The liquid currently inside this run, and whether it is moving. Called by the shared
+        /// ticker and by every placement/restore seam - never from a frame.
+        /// </summary>
+        public void SetCarriedFluid(LiquidType? fluid, bool moving)
+        {
+            if (carriedFluid == fluid && flowing == moving) return;
+            carriedFluid = fluid;
+            flowing = moving;
+            if (isGlass) ApplyCore();
+        }
+
+        /// <summary>True when this run is holding live cargo - the rupture precondition.</summary>
+        public bool HasLiveCargo()
+        {
+            // Only glass pipes are re-read on the slow tick, so a solid run has to answer
+            // this question for itself the moment it is severed.
+            if (!carriedFluid.HasValue) ResolveCargo();
+            return carriedFluid.HasValue && flowing;
+        }
+
+        /// <summary>
+        /// Takes up to <paramref name="litres"/> of this run's cargo for a leak, from whichever
+        /// authority owns the source. Returns what was actually drawn.
+        /// </summary>
+        public float TryDrawLeak(float litres)
+        {
+            if (litres <= 0f) return 0f;
+            float drawn = 0f;
+
+            if (network != null && network.nodes != null)
+            {
+                for (int i = 0; i < network.nodes.Count && drawn < litres; i++)
+                {
+                    if (!(network.nodes[i] is WaterTank tank) || tank.IsEmpty) continue;
+                    if (carriedFluid.HasValue && tank.liquidType != carriedFluid.Value) continue;
+                    drawn += tank.TakeSome(tank.liquidType, litres - drawn);
+                }
+            }
+
+            if (drawn < litres)
+            {
+                var gridNetwork = GridLiquidNetwork.Instance;
+                var gridBlock = GetGridBlock();
+                if (gridNetwork != null && gridBlock != null)
+                {
+                    LiquidType type = carriedFluid.HasValue ? carriedFluid.Value : LiquidType.Water;
+                    if (gridNetwork.AvailableLiquidFor(gridBlock, type) > 0.01f)
+                        drawn += gridNetwork.DrawLiquidFor(gridBlock, type, litres - drawn);
+                }
+            }
+
+            if (drawn > 0f) SetCarriedFluid(carriedFluid, true);
+            return drawn;
+        }
+
+        // ── Glass cargo core ─────────────────────────────────────────────────
+
+        /// <summary>
+        /// Empty pipes stay unmistakably hollow: no core at all, so the barrel reads as a clean
+        /// glass tube. A loaded pipe shows a calm tinted core; a fed one drifts the shared
+        /// cargo map along the run.
         /// </summary>
         private void ApplyCore()
         {
@@ -301,7 +444,7 @@ namespace VoxelEngine.Fluids
                 _flowRegistered = false;
                 return;
             }
-            LiquidPipeMeshBuilder.FlowTicker.SetFlowing(_coreMaterial, on);
+            PipeFlowDriver.SetFlowing(_coreMaterial, on);
             _flowRegistered = on;
         }
 

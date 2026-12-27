@@ -473,7 +473,8 @@ namespace VoxelEngine.Building
             GroundTooSteep,    // a road cell that will not grade
             AlreadyThere,      // a placed block, a frame or a conduit already occupies the cell
             NoRoom,            // the probe found something solid in the volume
-            NotOnMachineFace   // a grid item aimed at a machine, but not on a face or an open port
+            NotOnMachineFace,  // a grid item aimed at a machine, but not on a face or an open port
+            PipeBlocked        // a pipe run whose barrel would pass through something solid
         }
 
         private PlacementRefusal _lastRefusalHinted = PlacementRefusal.None;
@@ -487,6 +488,7 @@ namespace VoxelEngine.Building
             PlacementRefusal.AlreadyThere => "Cell already built",
             PlacementRefusal.NoRoom => "No room here",
             PlacementRefusal.NotOnMachineFace => "Not a machine face",
+            PlacementRefusal.PipeBlocked => "BLOCKED",
             _ => "Cannot place here"
         };
 
@@ -496,6 +498,7 @@ namespace VoxelEngine.Building
             PlacementRefusal.GroundTooSteep => "The ground under this cell is too steep to take it. Flatten the site first.",
             PlacementRefusal.AlreadyThere => "Another structure or conduit already occupies this cell.",
             PlacementRefusal.NoRoom => "Something solid is in the way - a machine, a building, a pipe or another player.",
+            PlacementRefusal.PipeBlocked => "The run would pass through a hull, a machine or the ground. Rotate it or move it clear.",
             PlacementRefusal.NotOnMachineFace => "Aim at the machine's face or at one of its open ports.",
             _ => "This cell is not available."
         };
@@ -3305,8 +3308,48 @@ namespace VoxelEngine.Building
         /// </summary>
         private void ComputePlacementPose(RaycastHit hit, BlockItem block, out Vector3 pos, out Quaternion rot)
         {
+            // 21.3.0: magnetic endpoint snapping. Aiming near the open flange of an existing
+            // liquid or gas pipe seats the new segment's entry face exactly on that port with
+            // its barrel along the port's outward normal, and the rotate key spins it around
+            // the same axis. The ghost and the commit both come through here, so the preview
+            // IS the pose that drops - no offset on click. This precedes every other snap so
+            // a mated flange never loses to a face or deck guess.
+            if (TryComputePipeEndpointPose(hit, block, out pos, out rot)) return;
+
             ComputePlacementPoseCore(hit, block, out pos, out rot);
             RefineStaticPose(hit, block, ref pos, ref rot);
+        }
+
+        /// <summary>
+        /// Seats a pipe on the nearest open pipe port, if the aim is close enough to one.
+        /// False for everything that is not a liquid or gas pipe, and for an aim that is not
+        /// near an open flange - the caller then falls through to the ordinary pose rules.
+        /// </summary>
+        private bool TryComputePipeEndpointPose(RaycastHit hit, BlockItem block, out Vector3 pos, out Quaternion rot)
+        {
+            pos = default;
+            rot = default;
+            var family = PipeFamilyOf(block);
+            if (!family.HasValue) return false;
+
+            // The roll key carries no axis of its own once a pipe is mated, so all three step
+            // counts fold into one spin about the port axis.
+            int rollSteps = _rotSteps.x + _rotSteps.y + _rotSteps.z;
+            return VoxelEngine.Fluids.PipeSnap.TryResolvePose(family.Value, hit.point, rollSteps, out pos, out rot);
+        }
+
+        /// <summary>
+        /// The service a held block belongs to, read from the prefab's own pipe component.
+        /// Null for every block that is not a liquid or gas pipe.
+        /// </summary>
+        private static VoxelEngine.Maritime.PipeFamily? PipeFamilyOf(BlockItem block)
+        {
+            if (block == null || block.placedPrefab == null) return null;
+            if (block.placedPrefab.GetComponentInChildren<VoxelEngine.Fluids.WaterPipe>(true) != null)
+                return VoxelEngine.Maritime.PipeFamily.Liquid;
+            if (block.placedPrefab.GetComponentInChildren<VoxelEngine.Gas.GasPipe>(true) != null)
+                return VoxelEngine.Maritime.PipeFamily.Gas;
+            return null;
         }
 
         private void ComputePlacementPoseCore(RaycastHit hit, BlockItem block, out Vector3 pos, out Quaternion rot)
@@ -5366,6 +5409,25 @@ namespace VoxelEngine.Building
             {
                 refusal = PlacementRefusal.StandingHere;
                 return false;
+            }
+
+            // 21.3.0: a pipe is a solid shaped object, so it is judged along its whole run
+            // instead of by a probe box at the pivot - the reason a rotated pipe would clip
+            // straight through a hull and still read as valid. Pipes never block pipes and the
+            // flange zone at each port is skipped, so flush face-to-face mating stays legal.
+            var pipeFamily = PipeFamilyOf(block);
+            if (pipeFamily.HasValue)
+            {
+                int pipeSteps = Mathf.Clamp(VoxelEngine.Fluids.LiquidPipeSelection.StraightLength,
+                    VoxelEngine.Fluids.LiquidPipeDefinition.MinStraightSteps,
+                    VoxelEngine.Fluids.LiquidPipeDefinition.MaxStraightSteps);
+                var pipeVariant = VoxelEngine.Fluids.LiquidPipeSelection.Variant;
+                if (VoxelEngine.Fluids.PipeSnap.IsBlocked(pipeFamily.Value, pipeVariant, pipeSteps,
+                        pos, rot, ~0, transform.root))
+                {
+                    refusal = PlacementRefusal.PipeBlocked;
+                    return false;
+                }
             }
 
             // Only actual conduits use the tight placement volume/terrain exception.

@@ -1,9 +1,44 @@
 # IndustrialCrusaders — Changelog
 
 **Branch:** `Dev`  
-**Current Version:** `21.2.1`
+**Current Version:** `21.3.0`
 
 All release notes are maintained here so `Roadmap.md` remains focused on planned work and execution status.
+
+### [21.3.0] Pressurised Pipe Set: Live Glass Cargo, Flange Snapping, Rupture
+
+**Type:** MINOR (save-compatible). The glass pipes finally show what is inside them, both pipe materials read as heavy pressurised hardware, a pipe mates onto an open flange instead of floating beside it, and pulling a live pipe out of a run opens a real leak.
+
+**GitHub title:** `[21.3.0] Pressurised pipes: live glass cargo, flange snapping, rupture leaks`
+
+#### Fixed
+
+- **Glass cargo never moved, and the reason was four separate things** - all four had to be true before a single pixel could animate:
+  - A hull tank is a `GridBlock`, never a `FluidNode`, so `FluidNetwork.Recompute` could not see one. Every grid-mounted run was stamped with no cargo at all, which meant the cargo core was never created and there was nothing to move. Cargo is now read from whichever authority actually owns the source: the tanks and pumps on a world run, `GridLiquidNetwork` / `GridGasNetwork` on a hull run. Those last two already answered `AvailableLiquidFor` / `AvailableGasFor`, so no new manager and no duplicate resolver.
+  - The cargo map was written to `_BaseMap` only. On the `Standard` fallback the property is `_MainTex`, so the core rendered as a flat tint and scrolling an offset on a texture that was never bound does nothing at all. The map is now bound and scrolled on both names.
+  - Cargo was stamped only when a network rebuilt, so a tank that filled after the pipes were laid never lit anything. The shared driver re-reads every glass pipe every 0.4 s.
+  - The old map was a low-contrast wash. It is now a 64x128 tileable cargo map per family - longitudinal streaks, pressure bands and suspended micro-bubbles for liquid, wispy directional streaks for gas - so a scroll reads as flow at gameplay distance, not as a change of shade.
+- **The inner core is sharp, not cloudy** - the glass shell drops to a 0.16 alpha with real URP transparent state and no depth write, and the core is an opaque material that draws first. The barrel can no longer fog over its own cargo, and an empty pipe still has no core at all.
+
+#### Changed
+
+- **Sight-glass pipe** - stepped chamfered stainless flanges with weld-neck bore collars and machined faces, frosted white PTFE seal rings seated where the glass meets each flange, a crystal-clear thin-specular barrel, and full-length external tie-rods spanning flange face to flange face - six on a liquid main, four on a gas line - each end finishing in a washer, a hex nut and a domed acorn cap. A stretched run is a stack of one-metre sections, each with its own bolted joint and its own tie-rod span.
+- **Solid pipe** - stepped chamfered flanges with six or four stud bolts and domed acorn caps, dark full-face gasket rings, machined stiffening ribs and weld seams per straight metre, cast gussets at tees and crosses, and a bolted bonnet with a spoked handwheel on the valve coupler.
+- **Glass is geometry, not a tint** - the mesh cache key now carries the glass flag, so a sight-glass section and a solid run are two cached meshes rather than one build handed to both. Four shared material slots, no per-pipe instance, and the flange face still sits exactly on the published port, so mating pipes meet flush.
+
+#### Added
+
+- **Magnetic flange snapping** - aiming near the open port of an existing liquid or gas pipe seats the new segment's entry face exactly on that port with its barrel along the port's outward normal; the rotate key spins the fitting around that same axis so an elbow points left, right, up or down without leaving its seat. A port that is already mated is not a socket, so a run cannot double-book a flange. The ghost and the commit share one pose function, so the preview is the pose that drops.
+- **Barrel clipping rejection** - a pipe candidate is now judged along its whole barrel, sampled every 0.25 m, instead of by a probe box at its pivot: a run that would pass through a hull, a machine or the ground is refused, the ghost goes red and says `BLOCKED`. Pipes never block pipes and the flange zone at each port is skipped, so a flush face-to-face pair is legal by construction.
+- **Pressurised rupture** - removing a live pipe severs the run and opens every flange that was mated to it. Each open, still-fed flange gets a directional burst tinted to the real carried liquid or gas, then keeps spraying and genuinely drains the tank behind it at a clamped rate (6 L/s liquid, 12 L/s gas). A leaking liquid lays a capped expanding glossy pool on the deck below and hands the existing voxel fluid sim a voxel now and then - the one flood owner is not duplicated. Connecting a pipe, bolting an `EndCap` on, draining the tank or losing the source all stop the spray cleanly. Capped at 16 simultaneous leaks, meshes and materials disposed with them, registry cleared on `SubsystemRegistration`.
+
+#### Notes
+
+- **Save compatible.** Shapes, lengths and families are read exactly as 21.2.1 wrote them; nothing new is persisted, and an existing world loads unchanged.
+- One shared driver is the only thing in the pipe system that runs on a frame: it scrolls the cargo maps, re-reads cargo on a slow tick and passes the delta to the rupture visuals. No pipe owns an `Update()`, no per-frame allocation was added, and every new static cache clears on `SubsystemRegistration`.
+- `Port_LiquidIO_*`, `Port_GasIO_*` and `MaritimePortFacing` are untouched, and the manifold bundles that will read them move to 21.4.0.
+
+---
 
 ### [21.2.1] Pipe Body Ownership, Real Diameters, Glass Cargo
 
