@@ -1,9 +1,42 @@
 # IndustrialCrusaders — Changelog
 
 **Branch:** `Dev`  
-**Current Version:** `21.1.2`
+**Current Version:** `21.2.0`
 
 All release notes are maintained here so `Roadmap.md` remains focused on planned work and execution status.
+
+### [21.2.0] Universal Shape-Pipe Placement Cutover
+
+**Type:** MAJOR (breaking; stage 3 of four). A liquid or gas pipe is now the fitting that was chosen for it. The seven shapes from 21.0.0 are what gets placed - on a hull frame and on the ground alike - and the old body that grew arms toward anything it could reach is gone. **A fresh save is required.**
+
+**GitHub title:** `[21.2.0] Shape-pipe placement cutover: liquid and gas pipes are the fitting you chose`
+
+#### Changed
+
+- **Placement takes the wheel's answer** — `Building/BuildSystem` stamps `LiquidPipeSelection`'s variant, length and family onto the pipe at the three seams every pipe placement already passes through: the ghost (`UpdateGhost`), world placement (`CommitPlacement`) and grid placement (`PlaceOnDetailLattice`). This is the contract the energy and data pipes already had, so the ghost and the placed block are the same object drawn twice - the ghost is re-cut on the very frame the wheel picks a shape or V + scroll changes the length, never one frame behind and never a 1 m preview of a 4 m run.
+- **One body per pipe, drawn from the shape set** — `Fluids/WaterPipe` and `Gas/GasPipe` draw `LiquidPipeMeshBuilder` geometry and take their four materials from `LiquidPipeMeshBuilder.GetSharedMaterials`. The collider follows the mesh bounds, so a 5 m run is 5 m of hit box and a fitting is only as big as the fitting. The straight-run length therefore lands in the mesh, the collider and the run's own reach in one step.
+- **Gas rides the same seven fittings** — one variant set, one mesh builder, one material set; gas is told apart by its `PipeFamily.Gas` port rule and its slate band rather than by a second geometry path. `GasNetwork` off a grid and `GridGasNetwork` on one are untouched, so gas topology and liquid topology stay separate authorities.
+- **Shared meshes, not per-pipe meshes** — `LiquidPipeMeshBuilder.GetSharedMesh(variant, straightLength)` caches one mesh per shape and length and hands the same one to every pipe that asks. A pipe consequently owns neither a mesh nor a material, removing one destroys nothing another pipe still uses, and the caches clear on `SubsystemRegistration`.
+- **Glass stays distinguishable** — a glass pipe takes a lighter shell tint from the same cached set, because the material is shared and `ForceOpaqueUrp` keeps it opaque; two runs of one tier still read apart without a material instance each.
+- **The band is a service band, not a live fluid readout** — a segment carries a `PipeFamily`; which liquid is inside it is known to the tank or the consumer at the other end of the run and never to the pipe itself. So nothing samples a network per pipe and no pipe rebuilds a material on any frame. Fluid-specific banding belongs with stage 4, where a pipe's rail is actually known.
+
+#### Added
+
+- **Pipe shape persistence** — `pipeVariant`, `pipeLength` and `pipeFamily` are additive fields on the block payload behind a `hasPipeShape` flag, captured for world-placed blocks and, through a grid block's own runtime payload, for frame-mounted ones as well. Restore clamps the length to 1-5 and narrows the family to Liquid or Gas, so a stale or absent entry can never ask for a 0 m or 9 m run. Orientation was already saved per block and is unchanged.
+- **Shape on the wire** — `Networking/BlockSync`'s snapshot carries `PipeVariant`, `PipeLength` and `PipeFamily` beside the conveyor and cable fields it already carried, so a shaped pipe placed on a host appears shaped for everyone else instead of reloading as a straight stub.
+
+#### Removed
+
+- **The arm visual** — `WaterPipe.Awake` and its `GetNeighbourPositions` supplier are gone, together with the near-identical gas version and its exhaust-tap preference rule: roughly four hundred lines whose only job was to decide which direction to grow a decorative arm toward a neighbour. Nothing else referenced them; no topology, port or flow rule lived in them.
+- **`Networks/PipeVisualBuilder` off the pipe prefabs** — the water and gas prefabs no longer author it, and a pipe prefab authored before this round has the builder disabled and removed on spawn, so an existing scene cannot draw a second body under the fitted one. The builder itself stays: item pipes and the wire and data systems still draw through it and are untouched.
+
+#### Notes
+
+- **Fresh save required.** A world saved before this round has no pipe shape to restore, and its pipes reload as the prefab's straight 1 m default.
+- The 20.0.0 connection rule is untouched: grid electricity is wire-free, every liquid and gas still needs a real pipe on a grid and off it, and non-grid electricity is wire-only. No network manager was added, removed or duplicated.
+- `GridLiquidNetwork`, `FluidNetworkManager`, `GridGasNetwork` and `GasNetwork` are the same four authorities they were before this round.
+
+---
 
 ### [21.1.2] A Cache Key The Compiler Accepts
 

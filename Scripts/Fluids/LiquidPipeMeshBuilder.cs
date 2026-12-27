@@ -136,6 +136,33 @@ namespace VoxelEngine.Fluids
             }
             s_materialCache.Clear();
             s_litShader = null;
+
+            foreach (var kv in s_meshCache)
+                if (kv.Value != null) UnityEngine.Object.Destroy(kv.Value);
+            s_meshCache.Clear();
+        }
+
+        // ── Shared meshes (21.2.0) ───────────────────────────────────────────
+
+        private static readonly Dictionary<int, Mesh> s_meshCache = new Dictionary<int, Mesh>(16);
+
+        /// <summary>
+        /// The mesh for a variant and length, built once and shared by every pipe that asks
+        /// for the same pair. A pipe therefore owns no mesh at all, so a hundred identical
+        /// runs cost one mesh and removing a pipe destroys nothing that another still uses.
+        /// Keyed by variant and length step, both of which are the whole geometry input.
+        /// </summary>
+        public static Mesh GetSharedMesh(LiquidPipeVariant variant, int straightLength)
+        {
+            int step = Mathf.Clamp(straightLength,
+                LiquidPipeDefinition.MinStraightSteps, LiquidPipeDefinition.MaxStraightSteps);
+            int key = ((int)variant * 8) + step;
+            if (s_meshCache.TryGetValue(key, out Mesh cached) && cached != null) return cached;
+
+            Mesh mesh = BuildMesh(variant, step);
+            mesh.name = "LiquidPipe_" + variant + "_" + step + "m";
+            s_meshCache[key] = mesh;
+            return mesh;
         }
 
         // ── Ports ────────────────────────────────────────────────────────────

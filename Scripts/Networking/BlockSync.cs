@@ -38,6 +38,9 @@ namespace VoxelEngine.Networking
         public int ConveyorShape;   // -1 = not a conveyor
         public int CableVariant;    // -1 = not a cable
         public int CableLength;
+        public int PipeVariant;     // 21.2.0 - -1 = not a shaped liquid/gas pipe
+        public int PipeLength;
+        public int PipeFamily;
         public string BannerTeamId; // null/empty = not a banner (or teamless placer's default emblem)
         public bool IsBanner;       // distinguishes "no banner" from "banner with default emblem"
         public string BedOwnerId;   // 14.38.0 - who placed this bed (empty = unowned legacy bed)
@@ -177,7 +180,8 @@ namespace VoxelEngine.Networking
                 AccessMode = block.accessMode,
                 HasAccessMode = true,
                 ConveyorShape = -1,
-                CableVariant = -1
+                CableVariant = -1,
+                PipeVariant = -1
             };
             var belt = block.GetComponentInChildren<VoxelEngine.Simulation.ConveyorBelt>(true);
             if (belt != null) snap.ConveyorShape = (int)belt.shape;
@@ -194,6 +198,17 @@ namespace VoxelEngine.Networking
             {
                 snap.CableVariant = (int)dataPipe.variant;
                 snap.CableLength = dataPipe.straightLength;
+            }
+            // Shaped liquid / gas pipes (21.2.0): the fitting, its length and its
+            // service ride the same seam. A block carries either a liquid pipe or a
+            // gas pipe, never both.
+            var waterPipe = block.GetComponentInChildren<VoxelEngine.Fluids.WaterPipe>(true);
+            var gasPipe = waterPipe != null ? null : block.GetComponentInChildren<VoxelEngine.Gas.GasPipe>(true);
+            if (waterPipe != null || gasPipe != null)
+            {
+                snap.PipeVariant = waterPipe != null ? (int)waterPipe.variant : (int)gasPipe.variant;
+                snap.PipeLength = waterPipe != null ? waterPipe.straightLength : gasPipe.straightLength;
+                snap.PipeFamily = waterPipe != null ? (int)waterPipe.family : (int)gasPipe.family;
             }
             var banner = block.GetComponentInChildren<VoxelEngine.Combat.BannerDisplay>(true);
             if (banner != null)
@@ -264,6 +279,29 @@ namespace VoxelEngine.Networking
                     dataPipeRemote.straightLength = Mathf.Clamp(snap.CableLength, 1, 5);
                     dataPipeRemote.RebuildVisuals();
                     VoxelEngine.Networks.DataCable.RefreshNearbyDataCables(snap.Position, 6f);
+                }
+                var waterPipeRemote = go.GetComponentInChildren<VoxelEngine.Fluids.WaterPipe>(true);
+                if (waterPipeRemote != null && snap.PipeVariant >= 0
+                    && System.Enum.IsDefined(typeof(VoxelEngine.Fluids.LiquidPipeVariant), snap.PipeVariant))
+                {
+                    waterPipeRemote.variant = (VoxelEngine.Fluids.LiquidPipeVariant)snap.PipeVariant;
+                    waterPipeRemote.straightLength = Mathf.Clamp(snap.PipeLength, 1, 5);
+                    waterPipeRemote.family = snap.PipeFamily == (int)VoxelEngine.Maritime.PipeFamily.Gas
+                        ? VoxelEngine.Maritime.PipeFamily.Gas
+                        : VoxelEngine.Maritime.PipeFamily.Liquid;
+                    waterPipeRemote.RebuildVisuals();
+                }
+                else
+                {
+                    var gasPipeRemote = go.GetComponentInChildren<VoxelEngine.Gas.GasPipe>(true);
+                    if (gasPipeRemote != null && snap.PipeVariant >= 0
+                        && System.Enum.IsDefined(typeof(VoxelEngine.Fluids.LiquidPipeVariant), snap.PipeVariant))
+                    {
+                        gasPipeRemote.variant = (VoxelEngine.Fluids.LiquidPipeVariant)snap.PipeVariant;
+                        gasPipeRemote.straightLength = Mathf.Clamp(snap.PipeLength, 1, 5);
+                        gasPipeRemote.family = VoxelEngine.Maritime.PipeFamily.Gas;
+                        gasPipeRemote.RebuildVisuals();
+                    }
                 }
                 var road = go.GetComponentInChildren<VoxelEngine.Building.AsphaltRoad>(true);
                 if (road != null) road.RefreshAfterPlacement();

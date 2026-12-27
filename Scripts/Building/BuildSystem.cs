@@ -643,6 +643,39 @@ namespace VoxelEngine.Building
                 }
             }
 
+            // Liquid / gas pipe shape (21.2.0): the ghost is now the fitting that will be
+            // placed, so it is re-cut on the same frame the wheel picks a shape or V +
+            // scroll changes the length - the ghost can never show a 1 m straight while a
+            // 4 m run is about to drop.
+            var ghostWaterPipe = _ghost != null ? _ghost.GetComponentInChildren<VoxelEngine.Fluids.WaterPipe>(true) : null;
+            if (ghostWaterPipe != null)
+            {
+                if (ghostWaterPipe.variant != VoxelEngine.Fluids.LiquidPipeSelection.Variant
+                    || ghostWaterPipe.straightLength != VoxelEngine.Fluids.LiquidPipeSelection.StraightLength
+                    || ghostWaterPipe.family != VoxelEngine.Fluids.LiquidPipeSelection.Family)
+                {
+                    ghostWaterPipe.variant = VoxelEngine.Fluids.LiquidPipeSelection.Variant;
+                    ghostWaterPipe.straightLength = VoxelEngine.Fluids.LiquidPipeSelection.StraightLength;
+                    ghostWaterPipe.family = VoxelEngine.Fluids.LiquidPipeSelection.Family;
+                    ghostWaterPipe.RebuildVisuals();
+                    StripGhost(_ghost, _appliedGhostMaterial ?? _ghostMaterialValid);
+                }
+            }
+
+            var ghostGasPipe = _ghost != null ? _ghost.GetComponentInChildren<VoxelEngine.Gas.GasPipe>(true) : null;
+            if (ghostGasPipe != null)
+            {
+                if (ghostGasPipe.variant != VoxelEngine.Fluids.LiquidPipeSelection.Variant
+                    || ghostGasPipe.straightLength != VoxelEngine.Fluids.LiquidPipeSelection.StraightLength)
+                {
+                    ghostGasPipe.variant = VoxelEngine.Fluids.LiquidPipeSelection.Variant;
+                    ghostGasPipe.straightLength = VoxelEngine.Fluids.LiquidPipeSelection.StraightLength;
+                    ghostGasPipe.family = VoxelEngine.Maritime.PipeFamily.Gas;
+                    ghostGasPipe.RebuildVisuals();
+                    StripGhost(_ghost, _appliedGhostMaterial ?? _ghostMaterialValid);
+                }
+            }
+
             var ray = shootCamera.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0));
             HideGhostPortRing();
             HideStaticSurfaceLattice();
@@ -1680,6 +1713,26 @@ namespace VoxelEngine.Building
                 placedDataPipe.straightLength = VoxelEngine.Networks.DataPipeSelection.StraightLength;
                 placedDataPipe.RebuildVisuals();
                 VoxelEngine.Networks.DataCable.RefreshNearbyDataCables(pos, 6f);
+            }
+
+            // Liquid / gas pipe shape (21.2.0): what the ghost showed is what drops. The
+            // block is stamped before it is announced, so the first frame of its life
+            // already draws the chosen fitting at the chosen length.
+            var placedWaterPipe = go.GetComponentInChildren<VoxelEngine.Fluids.WaterPipe>(true);
+            if (placedWaterPipe != null)
+            {
+                placedWaterPipe.variant = VoxelEngine.Fluids.LiquidPipeSelection.Variant;
+                placedWaterPipe.straightLength = VoxelEngine.Fluids.LiquidPipeSelection.StraightLength;
+                placedWaterPipe.family = VoxelEngine.Fluids.LiquidPipeSelection.Family;
+                placedWaterPipe.RebuildVisuals();
+            }
+            var placedGasPipe = go.GetComponentInChildren<VoxelEngine.Gas.GasPipe>(true);
+            if (placedGasPipe != null)
+            {
+                placedGasPipe.variant = VoxelEngine.Fluids.LiquidPipeSelection.Variant;
+                placedGasPipe.straightLength = VoxelEngine.Fluids.LiquidPipeSelection.StraightLength;
+                placedGasPipe.family = VoxelEngine.Maritime.PipeFamily.Gas;
+                placedGasPipe.RebuildVisuals();
             }
 
             var placedRoad = go.GetComponentInChildren<VoxelEngine.Building.AsphaltRoad>(true);
@@ -3102,6 +3155,26 @@ namespace VoxelEngine.Building
                 placedDataPipe.straightLength = VoxelEngine.Networks.DataPipeSelection.StraightLength;
                 placedDataPipe.RebuildVisuals();
                 VoxelEngine.Networks.DataCable.RefreshNearbyDataCables(block.transform.position, 6f);
+            }
+
+            // Liquid / gas pipe shape (21.2.0): the grid-mounted half of the same
+            // contract. A pipe on a hull frame is the same shaped block as one on the
+            // ground - only the authority that owns its reachability differs.
+            var placedWaterPipe = go.GetComponentInChildren<VoxelEngine.Fluids.WaterPipe>(true);
+            if (placedWaterPipe != null)
+            {
+                placedWaterPipe.variant = VoxelEngine.Fluids.LiquidPipeSelection.Variant;
+                placedWaterPipe.straightLength = VoxelEngine.Fluids.LiquidPipeSelection.StraightLength;
+                placedWaterPipe.family = VoxelEngine.Fluids.LiquidPipeSelection.Family;
+                placedWaterPipe.RebuildVisuals();
+            }
+            var placedGasPipe = go.GetComponentInChildren<VoxelEngine.Gas.GasPipe>(true);
+            if (placedGasPipe != null)
+            {
+                placedGasPipe.variant = VoxelEngine.Fluids.LiquidPipeSelection.Variant;
+                placedGasPipe.straightLength = VoxelEngine.Fluids.LiquidPipeSelection.StraightLength;
+                placedGasPipe.family = VoxelEngine.Maritime.PipeFamily.Gas;
+                placedGasPipe.RebuildVisuals();
             }
 
             // Grid-mounted pipes link on the Detail lattice step (carried over from

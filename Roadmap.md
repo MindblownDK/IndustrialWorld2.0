@@ -1,8 +1,8 @@
 # 🏭 IndustrialCrusaders — Factory-Forward Development Roadmap
 
 **Branch:** `Dev`  
-**Current Version:** `21.1.2`
-**Roadmap Version:** `21.1.2`
+**Current Version:** `21.2.0`
+**Roadmap Version:** `21.2.0`
 **Date:** 27-12-2026
 **Status:** Working dev version.
 **Release Notes:** [`Changelog.md`](Changelog.md)
@@ -30,6 +30,11 @@
 
 ## 0. Recently Done
 
+### 21.2.0 - Universal Shape-Pipe Placement Cutover
+- `Building/BuildSystem` stamps the wheel's variant, length and family onto liquid and gas pipes at the ghost, world and grid placement seams, so the ghost and the placed block are the same fitting
+- `WaterPipe` and `GasPipe` draw `LiquidPipeMeshBuilder.GetSharedMesh` geometry with `GetSharedMaterials` and a mesh-fitted collider; the arm visual and its four hundred lines of neighbour guessing are deleted, while item pipes and the wire/data systems keep `PipeVisualBuilder`
+- Pipe shape persists through a flagged additive payload for world and grid blocks and travels on the `BlockSync` snapshot; breaking, fresh save required, and no topology owner changed
+
 ### 21.1.2 - A Cache Key The Compiler Accepts
 - `LiquidPipeSelection.TryResolvePipeFamily` keys its prefab cache on the prefab reference instead of `Object.GetInstanceID()`, which this Unity rejects as an obsolete error, so the assembly compiles again
 - The cache still resolves once per prefab and clears on `SubsystemRegistration`; the attach line, the unconditional dial tick and the prompt guard from 21.1.1 are unchanged
@@ -50,11 +55,6 @@
 - Every mesh is four submeshes (shell / trim / gasket / band) so a pipe shares four cached materials and creates none, with Bishop-framed elbows, machined bolted flanges, rubber gasket rings and a machined end-cap
 - Placement untouched, so existing worlds still load; the breaking switch to the shape pipe is stage 3
 
-### 20.0.3 - The Real Grey Drum, Clamps That Wrap & A Console That Gives Way
-- The grey drum was the rear `BellhousingCollar` lathe at 0.258 radius against a 0.228 flywheel, not the shaft coupling; it is now a 0.120-0.176 stepped profile with a matching bolt ring
-- `GridCustomEngine` builds an `OutputBridge` drop collar from the measured `CrankPivot` height, `GridDriveShaft` turns its own spline mesh, clamps sit on the pipe run with a housing roll, and the exhaust collector ends in a machined cap
-- Console width shrinks to 420 before it can touch the dock, power and torque sit clear below the tach well, and `CollectConnectedTanks` lists only tanks holding the requested service, deduped by instance
-
 ### Locked Decisions
 - **Networking stack:** Fish-Net (free, MIT, actively maintained, better performance headroom than Mirror, cleaner API than NGO for this scale).
 - **Topology:** client-server ONLY. First target is a **listen server** (one player hosts, 2-8 players total). **Dedicated headless servers** come after the listen-server milestone works. **True P2P is permanently out of scope.**
@@ -68,15 +68,14 @@
 
 ### Open Scope (named with the version that deferred it)
 
-- **Universal shape-based liquid pipe system - stages 3-4 (stages 1-2 shipped in 21.0.0 and 21.1.0).** Topology stays split by design and is NOT duplicated: `GridLiquidNetwork` owns pipe reachability on a `GridEntity`, `FluidNetworkManager` owns world-placed runs, and `WaterPipe` is the one block both accept. Shipped: the shape set (`LiquidPipeDefinition` / `LiquidPipeSelection` / `LiquidPipeMeshBuilder`, seven fittings, 1-5 m contract, four shared materials) and the dial with the V + scroll binding (`UI/LiquidPipeShapeWheel`). Remaining: *(3)* retarget `BuildSystem` and `GridBuilder` at the variant block and retire the `Fluids/WaterPipe` arm visual plus `BuildSystem`'s liquid auto-connect at lines 971, 1022, 1379-1430, 3155-3174 and 3960 - the breaking placement switch that needs a fresh save; *(4)* manifold bundles from a pipe endpoint into a `GridCustomEngine` fuel rail, heat-exchanger boss and intake boss over `MakeSweptCubic`.
+- **Universal shape-based liquid pipe system - stage 4 only (stages 1-3 shipped in 21.0.0, 21.1.0 and 21.2.0).** Topology stays split by design and is NOT duplicated: `GridLiquidNetwork` owns pipe reachability on a `GridEntity`, `FluidNetworkManager` owns world-placed runs, `GasNetwork` and `GridGasNetwork` own gas, and `WaterPipe` / `GasPipe` are the two blocks those authorities accept. Shipped: the shape set and its shared materials, the dial with the V + scroll binding, and the placement cutover with shape persistence. Remaining: manifold bundles from a pipe endpoint into a `GridCustomEngine` fuel rail, heat-exchanger boss and intake boss over `MakeSweptCubic`.
 - **Giant grey drum on the shaft (reported in 20.0.2).** Traced to the rear `BellhousingCollar` lathe (0.258 radius against a 0.228 flywheel) and reduced in 20.0.3 - kept open for playtest confirmation that the drum is gone in-game.
 - **Shaft hub alignment and spin (reported in 20.0.2).** The `OutputBridge` drop collar and the self-spinning spline mesh landed in 20.0.3 - kept open until a placed shaft is confirmed turning at 1444 RPM.
 - **Console overlap, tach clipping and phantom third tank (reported in 20.0.2).** Responsive width, power moved below the tach well and `CollectConnectedTanks` service filtering landed in 20.0.3 - kept open for a 4:3 viewport confirmation.
 - **Sideways lower copper clamp and open exhaust collector tip (reported in 20.0.2).** Housing roll plus the cap and flush collar landed in 20.0.3 - kept open for a visual confirmation across all seven layouts.
-- **Orphaned tank port orb (owner found in 20.0.3).** The translucent blue orb on a Liquid Tank is a `LiquidPortMarker` child authored on the prefab by `EnsureGridTankPorts`, one per face, not a leftover from a removed pipe. Pruning it needs a per-face adjacency test, so it belongs with the connector-leg pass in stage 4.
-- **Tank port orbs (owner found in 20.0.3).** The translucent blue orb on a Liquid Tank is a `LiquidPortMarker` child authored on the prefab by `EnsureGridTankPorts`, one per face, not a leftover from a removed pipe. Pruning it needs a per-face adjacency test, so it belongs with the connector-leg pass below rather than a blind hide.
-- **Orphaned tank connector stub (found in 20.0.2).** Removing a pipe that fed a liquid or gas tank leaves a translucent round connector on the tank face. Needs a prune pass on the neighbour visual when a pipe is removed or dismantled, without clearing ports that still have a pipe.
-- **Pipe visuals (still open after 20.0.1).** Connection geometry for liquid and gas runs: cylindrical connector legs flush into the neighbour's exterior face, bolted mating flanges with dark gasket rings, machined end-caps on open ends, smooth constant-diameter elbows/T/crosses/union sleeves, type-strict ports, matte brushed-steel and gunmetal PBR with thin painted band collars (amber-ochre fuel, steel-blue water, desaturated teal coolant, slate gas), and bolted flange bosses on the procedural engine mesh itself. The mesh owner is `Networks/PipeVisualBuilder.RebuildFromScratch`; 20.0.1 published the engine's real face sockets for it to mate onto.
+- **Orphaned tank connector stub (found in 20.0.2) - arm half resolved in 21.2.0.** The translucent round connector left on a tank face was the retired `WaterPipe` / `GasPipe` arm visual, which grew a decorative arm toward any neighbour it could smell and left the stub behind when the pipe went. Arms are gone, so that stub is gone with them. What remains is the port marker itself - see the entry below - which is a real port and must not be pruned.
+- **Translucent tank port orb (owner confirmed in 21.2.0).** It is not left over from a removed pipe and never was: it is a per-face port marker primitive named after its port (`Port_LiquidIO_N/S/E/W/Top`, `Port_GasIO_*`), carrying a `MaritimePortFacing` component, authored onto the tank, farm and biofarm prefabs by `EnsureGridTankPorts` in `Editor/Core/VoxelEngineSetupWindow`. `MaritimePorts.FindNearest` resolves pipe attachments through those very transforms, so the orb IS the port and pruning it would delete the socket that port snapping and the stage 4 manifold bundles read. Hiding only its renderer on an unpiped face is the correct narrowing, and it is deliberately not done blind.
+- ~~**Pipe visuals (still open after 20.0.1):** connection geometry for liquid and gas runs - bolted mating flanges with dark gasket rings, machined end-caps on open ends, smooth constant-diameter elbows/T/crosses/union sleeves, type-strict ports, matte brushed-steel and gunmetal PBR with thin painted band collars (amber-ochre fuel, steel-blue water, desaturated teal coolant, slate gas).~~ *(21.2.0 - shipped as the seven fitted shapes of `Fluids/LiquidPipeMeshBuilder`, drawn by both pipe components and placed by shape. The one part still open is the bolted flange boss on the procedural engine mesh itself, whose sockets `MaritimeMechanicalPorts` already publishes; it lands with the stage 4 manifold bundles.)*
 - **Speed-unit display setting (18.41.0):** add a setting to toggle movement speed display between `m/s` and `km/s` (unimplemented; not started yet).
 - **Team locator runtime acceptance (18.17.0-dev):** confirm in Unity that in a two-player team each player sees the other's marker with their name and live distance, that the marker turns into a screen-edge arrow when the teammate leaves the frame, that it dims when they stand behind terrain or a base wall, that it disappears inside four metres and returns past it, that the health bar appears only once health drops below full and reads DOWN at zero, that a player in no team sees no markers at all, that a third player outside the team never sees one, and that Settings - Interface - World HUD - Team Locator switches the whole layer off and on without a reload.
 - **Team ping runtime acceptance (18.16.0-dev):** CONFIRMED by Thomas on 12-11-2026 ("it works perfectly") - verified in Unity: the ping key (middle mouse by default, rebindable as **Ping Location** in Settings - Keybinds) plants a marker on the point under the crosshair and 60 m out when the crosshair meets nothing, that the pinger's own marker reads cyan with a "You" tag while a teammate's reads amber with their name and live distance, that turning away from a ping turns it into a screen-edge arrow pointing at it, that a second press inside 1.5 s is ignored, that a marker fades out after 8 s, that a player in no team pings alone, that in a two-player session a non-teammate never sees the ping, that a ping claiming a position beyond 300 m of the sender's own avatar is refused in the host log, and that single-player pings apply instantly with no network traffic.

@@ -1064,6 +1064,29 @@ namespace VoxelEngine.Persistence
                     entry.cableVariant = (int)placedDataPipe.variant;
                     entry.cableLength = placedDataPipe.straightLength;
                 }
+                // Liquid / gas pipe shape (21.2.0): the fitting, its length and the service
+                // it carries. Its own flag, because Straight / 1 m / Liquid are all legal
+                // values and a legacy entry would otherwise appear to claim them. A block
+                // carries either a liquid pipe or a gas pipe, never both.
+                var placedWaterPipe = pb.GetComponentInChildren<VoxelEngine.Fluids.WaterPipe>(true);
+                if (placedWaterPipe != null)
+                {
+                    entry.hasPipeShape = true;
+                    entry.pipeVariant = (int)placedWaterPipe.variant;
+                    entry.pipeLength = placedWaterPipe.straightLength;
+                    entry.pipeFamily = (int)placedWaterPipe.family;
+                }
+                else
+                {
+                    var placedGasPipe = pb.GetComponentInChildren<VoxelEngine.Gas.GasPipe>(true);
+                    if (placedGasPipe != null)
+                    {
+                        entry.hasPipeShape = true;
+                        entry.pipeVariant = (int)placedGasPipe.variant;
+                        entry.pipeLength = placedGasPipe.straightLength;
+                        entry.pipeFamily = (int)placedGasPipe.family;
+                    }
+                }
                 // Team banner (14.37.0): which team's colours this pole flies.
                 var placedBanner = pb.GetComponentInChildren<VoxelEngine.Combat.BannerDisplay>(true);
                 if (placedBanner != null)
@@ -4456,6 +4479,38 @@ namespace VoxelEngine.Persistence
                     restoredDataPipe.RebuildVisuals();
                     VoxelEngine.Networks.DataCable.RefreshNearbyDataCables(go.transform.position, 6f);
                 }
+                // Liquid / gas pipe shape (21.2.0): the twin of the capture above. A block
+                // with no flag reloads as the prefab's own straight 1 m default, and the
+                // length is clamped rather than trusted so a stale or absent entry cannot
+                // ask for a 0 m or 9 m run.
+                var restoredWaterPipe = go.GetComponentInChildren<VoxelEngine.Fluids.WaterPipe>(true);
+                if (restoredWaterPipe != null)
+                {
+                    if (sb.hasPipeShape)
+                    {
+                        if (System.Enum.IsDefined(typeof(VoxelEngine.Fluids.LiquidPipeVariant), sb.pipeVariant))
+                            restoredWaterPipe.variant = (VoxelEngine.Fluids.LiquidPipeVariant)sb.pipeVariant;
+                        restoredWaterPipe.straightLength = Mathf.Clamp(sb.pipeLength, 1, 5);
+                        restoredWaterPipe.family = sb.pipeFamily == (int)VoxelEngine.Maritime.PipeFamily.Gas
+                            ? VoxelEngine.Maritime.PipeFamily.Gas
+                            : VoxelEngine.Maritime.PipeFamily.Liquid;
+                    }
+                    restoredWaterPipe.RebuildVisuals();
+                }
+                else
+                {
+                    var restoredGasPipe = go.GetComponentInChildren<VoxelEngine.Gas.GasPipe>(true);
+                    if (restoredGasPipe != null)
+                    {
+                        if (sb.hasPipeShape
+                            && System.Enum.IsDefined(typeof(VoxelEngine.Fluids.LiquidPipeVariant), sb.pipeVariant))
+                            restoredGasPipe.variant = (VoxelEngine.Fluids.LiquidPipeVariant)sb.pipeVariant;
+                        if (sb.hasPipeShape)
+                            restoredGasPipe.straightLength = Mathf.Clamp(sb.pipeLength, 1, 5);
+                        restoredGasPipe.family = VoxelEngine.Maritime.PipeFamily.Gas;
+                        restoredGasPipe.RebuildVisuals();
+                    }
+                }
                 // Team banner (14.37.0): the team was captured at placement;
                 // restoring is an explicit assignment, never a local guess.
                 var restoredBanner = go.GetComponentInChildren<VoxelEngine.Combat.BannerDisplay>(true);
@@ -4791,6 +4846,37 @@ namespace VoxelEngine.Persistence
 
         private void RestoreFactoryRuntime(GameObject go, SavedPlacedBlock saved)
         {
+            // Liquid / gas pipe shape (21.2.0): the grid-mounted twin of the static
+            // restore. A pipe bolted to a hull frame is the same shaped block as one on
+            // the ground, and a grid block's payload rides this seam, so this is where a
+            // grid pipe gets its fitting and length back.
+            if (saved.hasPipeShape)
+            {
+                var gridWaterPipe = go.GetComponentInChildren<VoxelEngine.Fluids.WaterPipe>(true);
+                if (gridWaterPipe != null)
+                {
+                    if (System.Enum.IsDefined(typeof(VoxelEngine.Fluids.LiquidPipeVariant), saved.pipeVariant))
+                        gridWaterPipe.variant = (VoxelEngine.Fluids.LiquidPipeVariant)saved.pipeVariant;
+                    gridWaterPipe.straightLength = Mathf.Clamp(saved.pipeLength, 1, 5);
+                    gridWaterPipe.family = saved.pipeFamily == (int)VoxelEngine.Maritime.PipeFamily.Gas
+                        ? VoxelEngine.Maritime.PipeFamily.Gas
+                        : VoxelEngine.Maritime.PipeFamily.Liquid;
+                    gridWaterPipe.RebuildVisuals();
+                }
+                else
+                {
+                    var gridGasPipe = go.GetComponentInChildren<VoxelEngine.Gas.GasPipe>(true);
+                    if (gridGasPipe != null)
+                    {
+                        if (System.Enum.IsDefined(typeof(VoxelEngine.Fluids.LiquidPipeVariant), saved.pipeVariant))
+                            gridGasPipe.variant = (VoxelEngine.Fluids.LiquidPipeVariant)saved.pipeVariant;
+                        gridGasPipe.straightLength = Mathf.Clamp(saved.pipeLength, 1, 5);
+                        gridGasPipe.family = VoxelEngine.Maritime.PipeFamily.Gas;
+                        gridGasPipe.RebuildVisuals();
+                    }
+                }
+            }
+
             if (saved.hasBeaconState)
             {
                 var beaconSource = go.GetComponentInChildren<VoxelEngine.GridSystem.IBeaconSource>(true);
@@ -6603,6 +6689,14 @@ namespace VoxelEngine.Persistence
             public bool hasCableShape;
             public int cableVariant;
             public int cableLength;
+            // Liquid / gas pipe shape (21.2.0). Its own flag for the same reason as the
+            // cable above, and one stronger: Straight, 1 m and Liquid are all legal values,
+            // so without a flag an entry written before this round would look like it had
+            // claimed them. Legacy entries reload as the prefab default.
+            public bool hasPipeShape;
+            public int pipeVariant;
+            public int pipeLength = 1;
+            public int pipeFamily;
             // Team banner (14.37.0). Legacy saves leave hasBannerState false
             // - which is fine, because no legacy save can contain a banner.
             public bool hasBannerState;

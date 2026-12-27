@@ -3484,17 +3484,10 @@ namespace VoxelEngine.EditorTools
                 pipe.isGlass       = isGlass;
                 pipe.connectRadius = 1.4f;
 
-                var vb = root.AddComponent<VoxelEngine.Networks.PipeVisualBuilder>();
-                vb.shellTint        = shellColor;
-                vb.accentTint       = new Color(
-                    Mathf.Clamp01(shellColor.r * 0.7f + 0.30f),
-                    Mathf.Clamp01(shellColor.g * 0.7f + 0.30f),
-                    Mathf.Clamp01(shellColor.b * 0.7f + 0.30f), 1f);
-                vb.innerMediumTint  = innerColor;
-                vb.isGlass          = isGlass;
-                vb.style            = VoxelEngine.Networks.PipeStyle.Copper;
-                vb.gridSize         = 1f;
-
+                // 21.2.0: no PipeVisualBuilder here any more. The pipe draws the fitting it
+                // was placed as (Fluids/LiquidPipeMeshBuilder), so the prefab authors the
+                // identity and the collider only - there is no second body to keep in sync,
+                // and the shell/accent tints now come from the shared pipe material set.
                 var prefab = PrefabUtility.SaveAsPrefabAsset(root, path);
                 Object.DestroyImmediate(root);
                 return prefab;
@@ -6193,15 +6186,11 @@ namespace VoxelEngine.EditorTools
                 // auto-adds PlacedBlock when GasPipe is added.
                 var p = root.AddComponent<VoxelEngine.Gas.GasPipe>();
                 p.maxPressure = 100f; p.connectRadius = 3f; p.isGlass = glass;
+                p.family = VoxelEngine.Maritime.PipeFamily.Gas;
 
-                var vb = root.AddComponent<VoxelEngine.Networks.PipeVisualBuilder>();
-                vb.shellTint        = shell;
-                vb.accentTint       = accent;
-                vb.innerMediumTint  = inner;
-                vb.isGlass          = glass;
-                vb.style            = VoxelEngine.Networks.PipeStyle.Brass;
-                vb.gridSize         = 1f;
-
+                // 21.2.0: gas rides the same seven fittings and the same shared pipe
+                // materials as liquid, so the prefab authors identity + collider only and
+                // gas is told apart by its PipeFamily and its slate band.
                 var prefab = PrefabUtility.SaveAsPrefabAsset(root, path);
                 Object.DestroyImmediate(root);
                 return prefab;
