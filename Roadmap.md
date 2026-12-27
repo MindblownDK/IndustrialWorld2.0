@@ -1,8 +1,8 @@
 # 🏭 IndustrialCrusaders — Factory-Forward Development Roadmap
 
 **Branch:** `Dev`  
-**Current Version:** `19.0.2`
-**Roadmap Version:** `19.0.2`
+**Current Version:** `19.0.3`
+**Roadmap Version:** `19.0.3`
 **Date:** 27-12-2026
 **Status:** Working dev version.
 **Release Notes:** [`Changelog.md`](Changelog.md)
@@ -30,6 +30,11 @@
 
 ## 0. Recently Done
 
+### 19.0.3 - Engine Works Content Registration, Icon & Tier 2 Research Unlock
+- Registered EngineWorks_Large (GridEngineWorks), MItem_EngineWorks (gitem_engine_works), and 256×256 Icon_EngineWorks.png sprite right alongside CustomEngine_Large
+- Added Recipe_MEngineWorks using real existing items (Steel Plate, Iron Plate, Iron Gear, Copper Wire, Electronic Circuit) plus item description
+- Unlocked Engine Works in Tier 2 Steam & Internal Combustion (res_maritime_combustion) with EnsureResearchUnlock repair for existing nodes
+
 ### 19.0.2 - Physical Engine Works Fabrication Station Mesh, Live Preview & Exact Hitbox
 - Replaced plain GridEngineWorks placeholder box with procedural EngineWorksStationRig reusing persistent static PBR caches, DetailBatch merging, outward winding checks, and Bishop-frame tubes (chamfered bolted plinth, dyno deck, A-frame hoist gantry, Parts Bay cabinet with copper/stainless manifold, angled +Z operator console, warm emissive work-lamp hood)
 - Added spec-hashed miniature engine preview on the central turntable cradle (rebuilt only on spec change) plus MPB-driven beacon strip, dome, and console screen tint (cyan/slate idle, amber fault/no air, emerald test-running) animated only on the 0.2 s FixedUpdate tick
@@ -49,11 +54,6 @@
 - Added pure ComputeBuildCost using five existing repo items (item_steelplate, iron_plate, iron_gear, copper_wire, item_circuit/item_advcircuit), starting placed blocks unbuilt while keeping the studio free to prototype
 - Wired atomic player + same-grid IGridItemStore consumption, persisted _paidSpec delta rebuilds, and one-shot Dismantle/OnRemoved refunds with a compact Bill of Materials card in GridBlockUI
 - Overrode GridBlock.PowerOutput in watts and added host-authoritative 0.2 s FixedUpdate() LiquidType fuel burn via GridLiquidNetwork / same-grid GridLiquidTank with OUT OF FUEL shutoff and HUD status reporting
-
-### 18.48.5 - Engine Works Open-Hitch Fix & Subtle Machined PBR Studio
-- Kept studio textures, softbox Cubemap, turntable meshes, and materials in persistent static caches with fast tileable hash noise and pooled DetailBatch buffers
-- Dialed back PBR _BumpScale (0.04-0.12), calibrated neutral aluminum/charcoal iron/satin bronze/matte burgundy filter materials, and softened softbox lighting
-- Replaced corrugated deck grooves and hard floor horizon with a fine matte radial plinth and seamless vignette floor; tucked compact RawWater heat exchanger and slimmed Opposed/timing-cover silhouette
 
 ### Locked Decisions
 - **Networking stack:** Fish-Net (free, MIT, actively maintained, better performance headroom than Mirror, cleaner API than NGO for this scale).

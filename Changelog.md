@@ -1,9 +1,21 @@
 # IndustrialCrusaders — Changelog
 
 **Branch:** `Dev`  
-**Current Version:** `19.0.2`
+**Current Version:** `19.0.3`
 
 All release notes are maintained here so `Roadmap.md` remains focused on planned work and execution status.
+
+### [19.0.3] Engine Works Content Registration, Icon & Tier 2 Research Unlock
+
+**Type:** PATCH (content authoring fix following `19.0.2`). Registers the missing `GridEngineWorks` fabrication station prefab, item, icon, crafting recipe, and Tier 2 maritime research unlock so Engine Works appears in-game right alongside `CustomEngine_Large`.
+
+**GitHub title:** `[19.0.3] Engine Works: prefab, item, icon, recipe & Tier 2 research unlock`
+
+#### Added
+
+- **Engine Works prefab, item, recipe & research unlock** (`Scripts/Editor/Core/VoxelEngineSetupWindow.cs`, `VoxelEngineAssets/Icons/Icon_EngineWorks.png`, `VoxelEngineAssets/Icons/Icon_EngineWorks.png.meta`) — registers `EngineWorks_Large` (`GridEngineWorks`), `MItem_EngineWorks` (`gitem_engine_works`), a 256×256 `Icon_EngineWorks.png` sprite matching Engine Works Studio styling, `Recipe_MEngineWorks` (`10× Steel Plate`, `12× Iron Plate`, `8× Iron Gear`, `8× Copper Wire`, `4× Electronic Circuit`), item description, and the `res_maritime_combustion` (Tier 2: Steam & Internal Combustion) research unlock with repair for existing nodes via `EnsureResearchUnlock`.
+
+---
 
 ### [19.0.2] Physical Engine Works Fabrication Station Mesh, Live Preview & Exact Hitbox
 

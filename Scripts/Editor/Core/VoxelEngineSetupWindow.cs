@@ -8297,6 +8297,19 @@ namespace VoxelEngine.EditorTools
             var itemExhaust = MakeMItem("MItem_ExhaustPipe", "Exhaust Pipe", new Color(0.30f,0.28f,0.25f), exhaustPref, SzL, 40, 200);
             AddMRecipe("Recipe_MExhaustPipe", "Exhaust Pipe", itemExhaust, (ironPlate, 2));
 
+            // 19.0.3: Register the Engine Works fabrication station prefab, item, icon & recipe.
+            var engineWorksPref = MakeMPref<VoxelEngine.Maritime.GridEngineWorks>("EngineWorks_Large", new Color(0.20f, 0.25f, 0.30f), Vector3.one, SzL, null);
+            var itemEngineWorks = MakeMItem("MItem_EngineWorks", "Engine Works", new Color(0.20f, 0.25f, 0.30f), engineWorksPref, SzL, 850, 2200);
+            if (itemEngineWorks != null)
+            {
+                itemEngineWorks.itemId = "gitem_engine_works";
+                var ewIcon = AssetDatabase.LoadAssetAtPath<Sprite>("Assets/VoxelEngineAssets/Icons/Icon_EngineWorks.png");
+                if (ewIcon != null) itemEngineWorks.icon = ewIcon;
+                EditorUtility.SetDirty(itemEngineWorks);
+            }
+            var recipeEngineWorks = AddMRecipe("Recipe_MEngineWorks", "Engine Works", itemEngineWorks,
+                (steelPlate, 10), (ironPlate, 12), (ironGear, 8), (copperWire, 8), (circuit, 4));
+
             // 19.0.0: Legacy standalone Crude/HFO/MGO engines replaced by Engine Works.
             // Register the non-destructive Custom Engine Assembly prefab & GridBlockItem.
             var customEngPref = MakeMPref<VoxelEngine.Maritime.GridCustomEngine>("CustomEngine_Large", new Color(0.24f, 0.30f, 0.36f), Vector3.one, SzL, null);
@@ -8463,6 +8476,7 @@ namespace VoxelEngine.EditorTools
             SetDesc(itemPropS, "3-blade cast bronze propeller (detail-scale). Low thrust but highly maneuverable. Consumes shaft torque through its movable Rotation input point 0 mount. Place below the waterline facing the direction you want to push.");
             SetDesc(itemPropL, "4-blade heavy steel industrial propeller. Extreme thrust with a movable Rotation input point 0 mount for shaft/chain-drive alignment. Built for big ship drivetrains and visible cavitation under load.");
             SetDesc(itemExhaust, "Exhaust venting pipe. EVERY engine requires at least one adjacent exhaust pipe or it chokes and produces zero torque. The pipe vents exhaust gas buildup and emits visible smoke particles while engines run.");
+            SetDesc(itemEngineWorks, "Engine Works powertrain fabrication station. Design, spin, explode, and free test-run custom engines across four scale tiers (Small 1x1x1, Medium 1x1x2, Large 2x2x3, Massive 3x3x5). Deposit materials into its internal Parts Bay across multiple trips and craft finished Custom Engine Assemblies.");
             SetDesc(itemCustomEng, "Custom Engine Assembly crafted in Engine Works. Carries its full scale tier (Small 1x1x1, Medium 1x1x2, Large 2x2x3, or Massive 3x3x5), layout, cylinders, displacement, fuel type, cooling, and rated kW/Nm. Burns matching liquid fuel from connected grid tanks and delivers both shaft torque/RPM and grid electrical power.");
             SetDesc(itemTurboSmall, "Small Ship Turbocharger. Boosts an engine by +15% torque only when mounted on a named Turbo attachment point. Compact industrial compressor housing for crude and medium ship engines.");
             SetDesc(itemTurboLarge, "Large Ship Turbocharger. Boosts an engine by +25% torque only when mounted on a named Turbo attachment point. Huge industrial compressor for medium and giant ship engines.");
@@ -8546,12 +8560,13 @@ namespace VoxelEngine.EditorTools
                 // Hydro-Mechanics, including projects whose node already existed.
                 EnsureResearchUnlock(t1, recipeMechanicalBelt);
 
-                // Tier 2: Steam & Internal Combustion (Exhaust, Tar Plank, Balsa, Gearbox)
+                // Tier 2: Steam & Internal Combustion (Engine Works, Exhaust, Tar Plank, Balsa, Gearbox)
                 var t2 = MakeMaritimeNode("res_maritime_combustion", "Steam & Internal Combustion",
-                    "Harness fire. Unlocks the Exhaust Pipe, Tar-Coated Plank, Balsa Wood, and Gearbox. Custom engines are crafted in Engine Works.",
+                    "Harness fire. Unlocks Engine Works, Exhaust Pipe, Tar-Coated Plank, Balsa Wood, and Gearbox. Custom engines are crafted in Engine Works.",
                     2, 6, 80f, new[] { (sciT2, 20), (sciT3, 5) },
-                    recipes.FindAll(r => r != null && (r.name.Contains("Exhaust") || r.name.Contains("TarPlank") || r.name.Contains("Balsa") || r.name.Contains("Gearbox"))).ToArray(),
+                    recipes.FindAll(r => r != null && (r.name.Contains("EngineWorks") || r.name.Contains("Exhaust") || r.name.Contains("TarPlank") || r.name.Contains("Balsa") || r.name.Contains("Gearbox"))).ToArray(),
                     new[] { t1 });
+                EnsureResearchUnlock(t2, recipeEngineWorks);
 
                 // Tier 3: Heavy Industrial Maritime (Iron Hull, Shipping Container, Bilge Pump, Generator, E-Propeller)
                 var t3 = MakeMaritimeNode("res_maritime_heavy", "Heavy Industrial Maritime",
