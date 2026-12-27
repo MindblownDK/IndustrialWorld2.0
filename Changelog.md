@@ -1,9 +1,26 @@
 # IndustrialCrusaders — Changelog
 
 **Branch:** `Dev`  
-**Current Version:** `21.1.1`
+**Current Version:** `21.1.2`
 
 All release notes are maintained here so `Roadmap.md` remains focused on planned work and execution status.
+
+### [21.1.2] A Cache Key The Compiler Accepts
+
+**Type:** PATCH. 21.1.1 did not build: its prefab-to-family cache keyed on `Object.GetInstanceID()`, which this Unity version rejects as an obsolete error, so the assembly never compiled and the dial could not be tested. The attach, tick and prompt fixes are unchanged.
+
+**GitHub title:** `[21.1.2] Key the pipe family cache on the prefab, not an instance id`
+
+#### Fixed
+
+- **`CS0619` in `Fluids/LiquidPipeSelection`** — `TryResolvePipeFamily` keyed its cache on `prefab.GetInstanceID()`. `Object.GetInstanceID()` is obsolete-as-error in this Unity, so nothing compiled. The cache is keyed on the prefab reference itself now (`Dictionary<GameObject, PipeFamily?>`), which is the idiom `Environment/SurfaceSampler` already documents for its collider and terrain caches and `Scattering/ChunkScatter` already uses for its prefab caches — and a reference key cannot be recycled onto a different prefab the way an id can.
+
+#### Notes
+
+- Nothing else changed: the attach line in `Building/BuildSystem.Awake`, the unconditional dial tick, the prompt guard and the bounded inventory retry are exactly as written in 21.1.1.
+- Patch only, **no fresh save required**.
+
+---
 
 ### [21.1.1] The Pipe Dial Actually Reaches The Player
 

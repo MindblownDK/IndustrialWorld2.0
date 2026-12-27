@@ -1,8 +1,8 @@
 # 🏭 IndustrialCrusaders — Factory-Forward Development Roadmap
 
 **Branch:** `Dev`  
-**Current Version:** `21.1.1`
-**Roadmap Version:** `21.1.1`
+**Current Version:** `21.1.2`
+**Roadmap Version:** `21.1.2`
 **Date:** 27-12-2026
 **Status:** Working dev version.
 **Release Notes:** [`Changelog.md`](Changelog.md)
@@ -30,6 +30,11 @@
 
 ## 0. Recently Done
 
+### 21.1.2 - A Cache Key The Compiler Accepts
+- `LiquidPipeSelection.TryResolvePipeFamily` keys its prefab cache on the prefab reference instead of `Object.GetInstanceID()`, which this Unity rejects as an obsolete error, so the assembly compiles again
+- The cache still resolves once per prefab and clears on `SubsystemRegistration`; the attach line, the unconditional dial tick and the prompt guard from 21.1.1 are unchanged
+- Patch only, no fresh save
+
 ### 21.1.1 - The Pipe Dial Actually Reaches The Player
 - `Building/BuildSystem.Awake` adds `UI/LiquidPipeShapeWheel` on the same host as the other dial adapters, so the seven fittings have an `Update`, a prompt and an open edge for liquid and gas
 - Every adapter now ticks its dial unconditionally and gates only its prompt and its own input, so an open dial always has a way to close; the pipe prompt also stands down while `RadialWheelController.AnyOpen`
@@ -49,11 +54,6 @@
 - The grey drum was the rear `BellhousingCollar` lathe at 0.258 radius against a 0.228 flywheel, not the shaft coupling; it is now a 0.120-0.176 stepped profile with a matching bolt ring
 - `GridCustomEngine` builds an `OutputBridge` drop collar from the measured `CrankPivot` height, `GridDriveShaft` turns its own spline mesh, clamps sit on the pipe run with a housing roll, and the exhaust collector ends in a machined cap
 - Console width shrinks to 420 before it can touch the dock, power and torque sit clear below the tach well, and `CollectConnectedTanks` lists only tanks holding the requested service, deduped by instance
-
-### 20.0.2 - Drivetrain Actually Turns & A Console That Fits Its Numbers
-- `RebuildGraph` books every cell from `AppendFootprintOffsets` in the block rotation, so a shaft on any engine face lands in the engine chain and receives `CurrentRPM`; engine sockets now sit at the rig's `CrankPivot` height
-- `GridDriveShaft` collar shrunk to shaft diameter (a Unity cylinder primitive is diameter, not radius) and the console nameplate formats its own mass with the invariant helper
-- Console tachometer keeps only RPM inside the ring with power and torque beneath, and the chassis is a responsive 40 percent of viewport clamped 560-760
 
 ### Locked Decisions
 - **Networking stack:** Fish-Net (free, MIT, actively maintained, better performance headroom than Mirror, cleaner API than NGO for this scale).

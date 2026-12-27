@@ -19,8 +19,12 @@ namespace VoxelEngine.Fluids
     public static class LiquidPipeSelection
     {
         // Which family a placed prefab belongs to, resolved once per prefab. Null means
-        // "asked already, not a pipe". Cleared with the rest of the statics.
-        private static readonly Dictionary<int, PipeFamily?> s_prefabFamily = new Dictionary<int, PipeFamily?>(8);
+        // "asked already, not a pipe". Keyed on the prefab reference itself, never on an
+        // id: Object.GetInstanceID is obsolete in this Unity (and a recycled id could hand
+        // a different prefab a stale answer). Same idiom as SurfaceSampler and the
+        // ChunkScatter prefab caches. Cleared with the rest of the statics.
+        private static readonly Dictionary<GameObject, PipeFamily?> s_prefabFamily =
+            new Dictionary<GameObject, PipeFamily?>(8);
 
         public static LiquidPipeVariant Variant { get; set; } = LiquidPipeVariant.Straight;
 
@@ -53,9 +57,8 @@ namespace VoxelEngine.Fluids
             family = PipeFamily.Liquid;
             if (prefab == null) return false;
 
-            int key = prefab.GetInstanceID();
             PipeFamily? cached;
-            if (s_prefabFamily.TryGetValue(key, out cached))
+            if (s_prefabFamily.TryGetValue(prefab, out cached))
             {
                 if (!cached.HasValue) return false;
                 family = cached.Value;
@@ -68,7 +71,7 @@ namespace VoxelEngine.Fluids
             else if (prefab.GetComponentInChildren<VoxelEngine.Gas.GasPipe>(true) != null)
                 resolved = PipeFamily.Gas;
 
-            s_prefabFamily[key] = resolved;
+            s_prefabFamily[prefab] = resolved;
             if (!resolved.HasValue) return false;
             family = resolved.Value;
             return true;
