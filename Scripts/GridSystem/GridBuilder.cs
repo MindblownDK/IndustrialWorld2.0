@@ -41,6 +41,9 @@ namespace VoxelEngine.GridSystem
         private GridBlockItem _ghostItem;
         private Material _ghostMat;
         private bool _ghostIsShapeVariant;
+        private EngineWorksMeshBuilder.EngineWorksStationRig _ghostStationRig;
+        private EngineWorksRig _ghostEngineRig;
+        private int _ghostEngineSpecHash;
         // Which cockpit shell the preview was built with. A cockpit is one item with two
         // hulls, so the ghost has to rebuild when the wheel arms the other one.
         private int _ghostShell = -1;
@@ -171,6 +174,7 @@ namespace VoxelEngine.GridSystem
 
         private void OnDestroy()
         {
+            DisposeGhostProceduralRigs();
             if (_ghostPortRing != null) Destroy(_ghostPortRing.gameObject);
             for (int i = 0; i < _gridPatternGhostPool.Count; i++)
                 if (_gridPatternGhostPool[i] != null) Destroy(_gridPatternGhostPool[i]);
@@ -2934,9 +2938,13 @@ namespace VoxelEngine.GridSystem
                 && (_ghostWindowPaneStyle != GridWindowBlock.SelectedPaneStyle
                     || _ghostWindowShape != (int)GridWindowBlock.SelectedWindowShape))
                 needsRebuild = true;
+            if (!needsRebuild && _ghost != null && IsCustomEngineItem(item)
+                && ComputeHeldCustomEngineHash() != _ghostEngineSpecHash)
+                needsRebuild = true;
 
             if (needsRebuild)
             {
+                DisposeGhostProceduralRigs();
                 if (_ghost != null) Destroy(_ghost);
                 _ghost = null;
                 _ghostItem = item;
@@ -3003,6 +3011,18 @@ namespace VoxelEngine.GridSystem
                         _ghostShell = CockpitShellBuilder.SelectedStyle;
                         CockpitShellBuilder.ApplyShell(_ghost, _ghostShell);
                     }
+                    else if (IsEngineWorksItem(item))
+                    {
+                        // GridEngineWorks.OnEnable() disables the base cube and spawns its station rig,
+                        // which OnDisable() destroys when GridBlock is removed from the ghost.
+                        // Rebuild the procedural station directly on the ghost so placement shows the real silhouette.
+                        _ghostStationRig = EngineWorksMeshBuilder.BuildStation(
+                            _ghost.transform, _ghost.layer, item.gridSize.CellSize());
+                    }
+                    else if (IsCustomEngineItem(item))
+                    {
+                        BuildCustomEngineGhostVisual(_ghost, item);
+                    }
                 }
                 BuildGhostMaterial();
             }
@@ -3032,13 +3052,93 @@ namespace VoxelEngine.GridSystem
             => item != null && item.blockPrefab != null
                && item.blockPrefab.GetComponentInChildren<GridWindowBlock>(true) != null;
 
+        private static bool IsEngineWorksItem(GridBlockItem item)
+            => item != null && item.blockPrefab != null
+               && item.blockPrefab.GetComponentInChildren<GridEngineWorks>(true) != null;
+
+        private static bool IsCustomEngineItem(GridBlockItem item)
+            => item != null && item.blockPrefab != null
+               && item.blockPrefab.GetComponentInChildren<GridCustomEngine>(true) != null;
+
+        private int ComputeHeldCustomEngineHash()
+        {
+            var inv = inventory != null ? inventory : (VoxelEngine.UI.GameUIController.Instance != null ? VoxelEngine.UI.GameUIController.Instance.inventory : null);
+            var held = inv != null ? inv.ActiveStack : null;
+            EngineWorksSpec s = (held != null && held.payload is CustomEnginePayload cep)
+                ? cep.spec : EngineWorksSpec.Default;
+            unchecked
+            {
+                int h = 17;
+                h = h * 31 + (int)s.scale;
+                h = h * 31 + (int)s.config;
+                h = h * 31 + s.cylinders;
+                h = h * 31 + (int)s.cooling;
+                h = h * 31 + (int)s.boreStroke;
+                h = h * 31 + Mathf.RoundToInt(s.intakeLitres * 10f);
+                return h;
+            }
+        }
+
+        private void BuildCustomEngineGhostVisual(GameObject ghost, GridBlockItem item)
+        {
+            var inv = inventory != null ? inventory : (VoxelEngine.UI.GameUIController.Instance != null ? VoxelEngine.UI.GameUIController.Instance.inventory : null);
+            var held = inv != null ? inv.ActiveStack : null;
+            EngineWorksSpec s = (held != null && held.payload is CustomEnginePayload cep)
+                ? cep.spec : EngineWorksSpec.Default;
+            _ghostEngineSpecHash = ComputeHeldCustomEngineHash();
+            var air = VoxelEngine.Thermal.CombustionAir.Fail();
+            var sheet = GridEngineWorks.Evaluate(in s, in air);
+            float cs = item.gridSize.CellSize();
+            float visScale = GridEngineWorks.GetVisualScale(s.scale);
+            _ghostEngineRig = EngineWorksMeshBuilder.Build(
+                in s, in sheet, false, 0f, ghost.transform, ghost.layer,
+                uniformScale: visScale, restRootY: 0f, deckClearanceY: -cs * 0.48f);
+            if (_ghostEngineRig != null && _ghostEngineRig.Root != null)
+            {
+                float minY = float.PositiveInfinity;
+                var mrs = _ghostEngineRig.Root.GetComponentsInChildren<MeshRenderer>(true);
+                for (int i = 0; i < mrs.Length; i++)
+                {
+                    var mf = mrs[i].GetComponent<MeshFilter>();
+                    if (mf == null || mf.sharedMesh == null) continue;
+                    Bounds mb = mf.sharedMesh.bounds;
+                    Vector3 c = mb.center;
+                    Vector3 e = mb.extents;
+                    for (int sx = -1; sx <= 1; sx += 2)
+                    for (int sy = -1; sy <= 1; sy += 2)
+                    for (int sz = -1; sz <= 1; sz += 2)
+                    {
+                        Vector3 wp = mrs[i].transform.TransformPoint(c + Vector3.Scale(e, new Vector3(sx, sy, sz)));
+                        Vector3 lp = ghost.transform.InverseTransformPoint(wp);
+                        if (lp.y < minY) minY = lp.y;
+                    }
+                }
+                if (!float.IsInfinity(minY) && !float.IsNaN(minY))
+                {
+                    Vector3 p = _ghostEngineRig.Root.transform.localPosition;
+                    p.y += (-cs * 0.50f) - minY;
+                    _ghostEngineRig.Root.transform.localPosition = p;
+                }
+            }
+        }
+
+        private void DisposeGhostProceduralRigs()
+        {
+            _ghostStationRig?.Dispose();
+            _ghostStationRig = null;
+            _ghostEngineRig?.Dispose();
+            _ghostEngineRig = null;
+            _ghostEngineSpecHash = 0;
+        }
+
         /// <summary>Does this item's block have a face that has to point somewhere? Screens
         /// do; their glass is on -Z and the whole panel is unreadable from behind.</summary>
         private static bool HasFrontFace(GridBlockItem item)
         {
             if (item == null || item.blockPrefab == null) return false;
             return item.blockPrefab.GetComponent<GridScreenBlock>() != null
-                || item.blockPrefab.GetComponent<VoxelEngine.GridSystem.GridCockpit>() != null;
+                || item.blockPrefab.GetComponent<VoxelEngine.GridSystem.GridCockpit>() != null
+                || item.blockPrefab.GetComponent<GridEngineWorks>() != null;
         }
 
         private GameObject BuildShapeGhost(VoxelEngine.UI.GridShapeVariant shape, GridSize size)

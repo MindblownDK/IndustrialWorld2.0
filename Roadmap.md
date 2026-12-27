@@ -1,8 +1,8 @@
 # 🏭 IndustrialCrusaders — Factory-Forward Development Roadmap
 
 **Branch:** `Dev`  
-**Current Version:** `19.0.3`
-**Roadmap Version:** `19.0.3`
+**Current Version:** `19.0.4`
+**Roadmap Version:** `19.0.4`
 **Date:** 27-12-2026
 **Status:** Working dev version.
 **Release Notes:** [`Changelog.md`](Changelog.md)
@@ -30,6 +30,11 @@
 
 ## 0. Recently Done
 
+### 19.0.4 - Placement Ghosts for Engine Works & Custom Engines
+- Rebuilt EngineWorksMeshBuilder.BuildStation directly on GridEngineWorks ghosts and payload-scaled EngineWorksMeshBuilder.Build directly on GridCustomEngine ghosts inside GridBuilder.ShowGhost
+- Disposed procedural ghost rigs cleanly on ghost rebuild and OnDestroy, and auto-rebuilt custom engine ghosts when switching held CustomEnginePayload stacks
+- Added GridEngineWorks to HasFrontFace so the operator +Z side displays the FRONT orientation marker before placement
+
 ### 19.0.3 - Engine Works Content Registration, Icon & Tier 2 Research Unlock
 - Registered EngineWorks_Large (GridEngineWorks), MItem_EngineWorks (gitem_engine_works), and 256×256 Icon_EngineWorks.png sprite right alongside CustomEngine_Large
 - Added Recipe_MEngineWorks using real existing items (Steel Plate, Iron Plate, Iron Gear, Copper Wire, Electronic Circuit) plus item description
@@ -49,11 +54,6 @@
 - Added first-class EngineScale tiers (Small 1x1x1, Medium 1x1x2, Large 2x2x3, Massive 3x3x5) scaling visuals, colliders, multi-block GridEntity footprints, displacement, kW/Nm, cooling, heat, mass, BOM costs, and studio camera framing
 - Removed legacy standalone GridMaritimeEngine (Crude, HFO, MGO) and its recipes/callers while keeping GridHydrogenEngine, Gas/HydrogenEngine, GridSteamEngine, and EngineModuleItem; migrated shared thermal constants to GridCustomEngine
 - Added free studio TEST RUN, persisted 36-slot internal Parts Bay (bay-first consumption, Deposit Needed, output overflow), and gitem_custom_engine crafting with CustomEnginePayload persistence, dual propulsion/watts output, host-authoritative 0.2 s fuel burn, and one-shot dismantle return
-
-### 18.49.0 - Engine Works Material Costs, Rebuild Deltas & Fuel-Burning Power
-- Added pure ComputeBuildCost using five existing repo items (item_steelplate, iron_plate, iron_gear, copper_wire, item_circuit/item_advcircuit), starting placed blocks unbuilt while keeping the studio free to prototype
-- Wired atomic player + same-grid IGridItemStore consumption, persisted _paidSpec delta rebuilds, and one-shot Dismantle/OnRemoved refunds with a compact Bill of Materials card in GridBlockUI
-- Overrode GridBlock.PowerOutput in watts and added host-authoritative 0.2 s FixedUpdate() LiquidType fuel burn via GridLiquidNetwork / same-grid GridLiquidTank with OUT OF FUEL shutoff and HUD status reporting
 
 ### Locked Decisions
 - **Networking stack:** Fish-Net (free, MIT, actively maintained, better performance headroom than Mirror, cleaner API than NGO for this scale).

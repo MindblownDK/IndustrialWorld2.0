@@ -1,9 +1,21 @@
 # IndustrialCrusaders — Changelog
 
 **Branch:** `Dev`  
-**Current Version:** `19.0.3`
+**Current Version:** `19.0.4`
 
 All release notes are maintained here so `Roadmap.md` remains focused on planned work and execution status.
+
+### [19.0.4] Placement Ghosts for Engine Works & Custom Engines
+
+**Type:** PATCH (placement polish fix following `19.0.3`). Restores visible translucent placement ghosts for both `GridEngineWorks` fabrication stations and `GridCustomEngine` assemblies, and shows the `FRONT` orientation marker on `GridEngineWorks`.
+
+**GitHub title:** `[19.0.4] GridBuilder: visible placement ghosts for Engine Works & custom engines`
+
+#### Fixed
+
+- **Engine Works & Custom Engine placement ghosts** (`Scripts/GridSystem/GridBuilder.cs`) — instantiating either prefab triggered `OnEnable()` (which disabled the base placeholder cube and spawned its procedural rig), after which destroying `GridBlock` on the ghost invoked `OnDisable()` and destroyed that rig, leaving zero enabled renderers. `ShowGhost` now rebuilds `EngineWorksMeshBuilder.BuildStation` directly on `GridEngineWorks` ghosts and `EngineWorksMeshBuilder.Build` (scaled and grounded from the held `CustomEnginePayload`, rebuilding automatically when switching engine stacks) directly on `GridCustomEngine` ghosts, disposes both rigs cleanly on rebuild/`OnDestroy`, and marks `GridEngineWorks` in `HasFrontFace` so the operator `+Z` side displays its `FRONT` orientation marker before placement.
+
+---
 
 ### [19.0.3] Engine Works Content Registration, Icon & Tier 2 Research Unlock
 
