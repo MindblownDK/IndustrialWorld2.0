@@ -1,8 +1,8 @@
 # 🏭 IndustrialCrusaders — Factory-Forward Development Roadmap
 
 **Branch:** `Dev`  
-**Current Version:** `20.0.1`
-**Roadmap Version:** `20.0.1`
+**Current Version:** `20.0.2`
+**Roadmap Version:** `20.0.2`
 **Date:** 27-12-2026
 **Status:** Working dev version.
 **Release Notes:** [`Changelog.md`](Changelog.md)
@@ -30,6 +30,11 @@
 
 ## 0. Recently Done
 
+### 20.0.2 - Drivetrain Actually Turns & A Console That Fits Its Numbers
+- `RebuildGraph` books every cell from `AppendFootprintOffsets` in the block rotation, so a shaft on any engine face lands in the engine chain and receives `CurrentRPM`; engine sockets now sit at the rig's `CrankPivot` height
+- `GridDriveShaft` collar shrunk to shaft diameter (a Unity cylinder primitive is diameter, not radius) and the console nameplate formats its own mass with the invariant helper
+- Console tachometer keeps only RPM inside the ring with power and torque beneath, and the chassis is a responsive 40 percent of viewport clamped 560-760
+
 ### 20.0.1 - Pipe Snap Crash, Dead Drivetrain & A Console You Can Read
 - `MaritimePortPlanner.PlanPipe` resolves (and creates) `MaritimeVariablePorts` before resolving a service, so aiming or placing liquid and gas pipes on any engine tier no longer throws
 - `MaritimeMechanicalPorts` publishes one output boss per exterior face from the real footprint with an axis-aligned pairing tolerance, `GridCustomEngine` centres the rig on that footprint, and `GridDriveShaft` turns a cosmetic coupling from the reported RPM
@@ -45,20 +50,10 @@
 - Readouts tell the truth: OPEN LOOP vs SEALED from the cooling tier, IDLE 0 kW live vs rated peak heat, and the cooling band follows flow at 8 percent instead of scoring a partly filled buffer as dry
 - Placed panel rebuilt as a machined console: stamped nameplate, annunciator lamp, etched section indices, Painter2D tachometer / graduated thermometer / segmented manifold, two-column supply bay with sight glasses and a recessed switchgear footer
 
-### 19.0.5 - Live Cooling Loop, Coolant Types & Thermal Derate/Trip
-- One cooling authority in GridEngineWorks (TryGetCoolantLiquid, CoolantConsumptionLps, ApplyCoolingState): RawWater draws Water, ClosedLoop draws Marine Engine Coolant, Air stays fluid-free, and the buffer drains on the 0.2 s accumulator with a sealed-charge boil-off
-- coolingAvailKw collapses to an absolute DryLoopCoolingKw floor on a dry loop and air cooling scales with real airflow; mass-inertia casing temperature derates output above KnockBandC and hard-trips above TripBandC until RecoverTemperatureC
-- Dashboard, studio dial and the cached inspection StatusLine report the required liquid, live L/s draw, matching coolant tanks and NO COOLANT / DERATED / OVERHEAT / TRIPPED, with named StartRefusalReason refusals and saved ceCasingC / ceThermalTrip
-
 ### 19.0.3 - Engine Works Content Registration, Icon & Tier 2 Research Unlock
 - Registered EngineWorks_Large (GridEngineWorks), MItem_EngineWorks (gitem_engine_works), and 256×256 Icon_EngineWorks.png sprite right alongside CustomEngine_Large
 - Added Recipe_MEngineWorks using real existing items (Steel Plate, Iron Plate, Iron Gear, Copper Wire, Electronic Circuit) plus item description
 - Unlocked Engine Works in Tier 2 Steam & Internal Combustion (res_maritime_combustion) with EnsureResearchUnlock repair for existing nodes
-
-### 19.0.2 - Physical Engine Works Fabrication Station Mesh, Live Preview & Exact Hitbox
-- Replaced plain GridEngineWorks placeholder box with procedural EngineWorksStationRig reusing persistent static PBR caches, DetailBatch merging, outward winding checks, and Bishop-frame tubes (chamfered bolted plinth, dyno deck, A-frame hoist gantry, Parts Bay cabinet with copper/stainless manifold, angled +Z operator console, warm emissive work-lamp hood)
-- Added spec-hashed miniature engine preview on the central turntable cradle (rebuilt only on spec change) plus MPB-driven beacon strip, dome, and console screen tint (cyan/slate idle, amber fault/no air, emerald test-running) animated only on the 0.2 s FixedUpdate tick
-- Disabled placeholder prefab renderers/colliders, fitted tight compound BoxColliders directly to the station sub-assemblies, and cleanly disposed all per-instance meshes while preserving persistent PBR caches
 
 ### Locked Decisions
 - **Networking stack:** Fish-Net (free, MIT, actively maintained, better performance headroom than Mirror, cleaner API than NGO for this scale).
@@ -73,6 +68,8 @@
 
 ### Open Scope (named with the version that deferred it)
 
+- **Coiled clamp rings and exhaust collector collars (found in 20.0.2).** The stainless worm-gear clamp on the lower copper oil transfer pipe is rotated 90 degrees off its pipe axis, and the rear-most exhaust collector ring sits at a gapped pipe end where the last header tube pulls away. Owner is `Maritime/EngineWorksMeshBuilder`; needs the clamp tangent basis fixed and the collector capped past the last runner.
+- **Orphaned tank connector stub (found in 20.0.2).** Removing a pipe that fed a liquid or gas tank leaves a translucent round connector on the tank face. Needs a prune pass on the neighbour visual when a pipe is removed or dismantled, without clearing ports that still have a pipe.
 - **Pipe visuals (still open after 20.0.1).** Connection geometry for liquid and gas runs: cylindrical connector legs flush into the neighbour's exterior face, bolted mating flanges with dark gasket rings, machined end-caps on open ends, smooth constant-diameter elbows/T/crosses/union sleeves, type-strict ports, matte brushed-steel and gunmetal PBR with thin painted band collars (amber-ochre fuel, steel-blue water, desaturated teal coolant, slate gas), and bolted flange bosses on the procedural engine mesh itself. The mesh owner is `Networks/PipeVisualBuilder.RebuildFromScratch`; 20.0.1 published the engine's real face sockets for it to mate onto.
 - **Speed-unit display setting (18.41.0):** add a setting to toggle movement speed display between `m/s` and `km/s` (unimplemented; not started yet).
 - **Team locator runtime acceptance (18.17.0-dev):** confirm in Unity that in a two-player team each player sees the other's marker with their name and live distance, that the marker turns into a screen-edge arrow when the teammate leaves the frame, that it dims when they stand behind terrain or a base wall, that it disappears inside four metres and returns past it, that the health bar appears only once health drops below full and reads DOWN at zero, that a player in no team sees no markers at all, that a third player outside the team never sees one, and that Settings - Interface - World HUD - Team Locator switches the whole layer off and on without a reload.

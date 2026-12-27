@@ -1,9 +1,30 @@
 # IndustrialCrusaders — Changelog
 
 **Branch:** `Dev`  
-**Current Version:** `20.0.1`
+**Current Version:** `20.0.2`
 
 All release notes are maintained here so `Roadmap.md` remains focused on planned work and execution status.
+
+### [20.0.2] Drivetrain Actually Turns & A Console That Fits Its Numbers
+
+**Type:** PATCH (regressions and unfinished items from `20.0.1`; no rule change). The shaft coupling was drawn a cell wide, the shaft still reported zero RPM end to end, and the engine console overlapped its own instruments and still printed a comma in the mass.
+
+**GitHub title:** `[20.0.2] Drivetrain actually turns, no grey drum, console fit and invariant mass`
+
+#### Fixed
+
+- **The grey drum is gone** (`Scripts/Maritime/GridDriveShaft.cs`) — the coupling collar was scaled `1.12 x cs` across, but a Unity cylinder primitive is one unit of *diameter*, not radius, so the collar was wider than the whole shaft block and swallowed the flywheel. It is now `0.22 x cs` across and `0.32 x cs` long, hugging the shaft, still tilted onto the block's local Z shaft axis.
+- **A shaft on an engine now reports live RPM** (`Scripts/Maritime/MaritimePropulsionSystem.cs`) — the root cause of "it still does not spin". `RebuildGraph` booked mechanical adjacency from `_grid.OccupiedCells`, and that registry only holds the cells an entity explicitly booked: a multi-cell engine's extra cells were not reliably in it, so from the shaft's anchor cell the neighbour lookup found nothing, the two blocks landed in separate chains, and `MechanicalPropagationJob` zeroed the shaft through its "a chain without an engine is idle" branch before `ApplyResults` ever ran. The footprint is now derived from `GridEngineWorks.AppendFootprintOffsets` in the block's own rotation and every one of its cells is booked against the engine's node, so a shaft clamped to any exterior face joins the engine's chain and receives `CurrentRPM`.
+- **Shaft sockets sit on the hub, not the bounding box** (`Scripts/Maritime/MaritimeMechanicalPorts.cs`) — the published mechanical faces were placed at the geometric centre of the footprint, which is above the crankshaft, so a shaft appeared to mount on the top edge of the flywheel. The face height now comes from the rig's own `CrankPivot`, so the socket line follows the six-bolt hub on all four tiers.
+- **Console instruments no longer collide** (`Scripts/Maritime/MaritimeBlockUI.cs`) — only RPM stays inside the tachometer ring; power and torque moved to their own line under the dial, at a larger size, so no number can touch the load arc. Chassis width is now responsive (`40%` of viewport, clamped `560-760`) with a `520` floor, instead of a fixed 512 that could not use the empty right-hand space.
+- **Mass is invariant by construction on the nameplate** (`Scripts/Maritime/MaritimeBlockUI.cs`) — the spec strip assembled `98.8 L` through the invariant helper and the mass through `MassFormat`, which is how one line carried a dot and a comma at the same time. The strip now formats its own mass with the same invariant helper, so the console is dot-only regardless of what any shared formatter resolves to. `MassFormat.Format` itself was re-audited branch by branch and already trims with `InvariantCulture`; no `F2` or uncultured `ToString` call exists in the mass path.
+
+#### Notes
+
+- No save schema change.
+- Still open and tracked in `Roadmap.md`: the coiled clamp ring basis on the oil transfer pipe and the rear exhaust collector collar seating, the orphaned tank connector stub left behind on pipe removal, and the connector leg/flange geometry in `PipeVisualBuilder`.
+
+---
 
 ### [20.0.1] Pipe Snap Crash, Dead Drivetrain & A Console You Can Read
 

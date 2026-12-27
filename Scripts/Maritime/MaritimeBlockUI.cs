@@ -173,6 +173,18 @@ namespace VoxelEngine.Maritime
             Color airTint   = new(0.46f, 0.58f, 0.70f);
 
             static string F(float v, string fmt) => GridEngineWorks.Fmt(v, fmt);
+            // The nameplate formats its own mass. Every other number on this line already
+            // comes from the invariant helper above, so the mass must not borrow a
+            // general-purpose formatter that can answer with the machine's culture - that
+            // mismatch is exactly how one line read "98.8 L ... 9,98 t".
+            static string MassText(float kg)
+            {
+                float abs = kg < 0f ? -kg : kg;
+                if (abs < 1f)       return F(kg * 1000f, "0.##") + " g";
+                if (abs < 1000f)    return F(kg, "0.##") + " kg";
+                if (abs < 1000000f) return F(kg / 1000f, "0.##") + " t";
+                return F(kg / 1000000f, "0.##") + " kt";
+            }
 
             // ── Primitive builders ───────────────────────────────────────
             static void Border(VisualElement el, Color c, float w = 1f)
@@ -273,8 +285,10 @@ namespace VoxelEngine.Maritime
 
             // ── Chassis ─────────────────────────────────────────────────
             var root = new VisualElement { name = "CustomEngineConsole" };
-            root.style.width = 512;
-            root.style.minWidth = 452;
+            // Roughly two fifths of the viewport, held between a readable floor and a
+            // cap that still leaves the Inventory/Equipment dock untouched.
+            root.style.width = Mathf.Clamp(Screen.width * 0.40f, 560f, 760f);
+            root.style.minWidth = 520;
             root.style.flexGrow = 0;
             root.style.flexShrink = 0;
             root.style.alignSelf = Align.Center;
@@ -293,7 +307,7 @@ namespace VoxelEngine.Maritime
             title.style.letterSpacing = 0.6f;
             titleCol.Add(title);
             var specStrip = Text(
-                $"{GridEngineWorks.GetScaleDimsLabel(s.scale)} · {F(b.displacementL, "0.#")} L · {s.fuel.DisplayName().ToUpperInvariant()} · {MassFormat.Format(eng.TotalMass)}",
+                $"{GridEngineWorks.GetScaleDimsLabel(s.scale)} · {F(b.displacementL, "0.#")} L · {s.fuel.DisplayName().ToUpperInvariant()} · {MassText(eng.TotalMass)}",
                 11, txtDim);
             specStrip.style.letterSpacing = 0.5f;
             specStrip.style.marginTop = 3;
@@ -369,7 +383,6 @@ namespace VoxelEngine.Maritime
             dialWell.style.backgroundColor = well;
             Border(dialWell, hairLit, 1f);
             Square(dialWell, 2f);
-            dialWell.style.marginRight = 14;
             dialWell.style.justifyContent = Justify.Center;
             dialWell.style.alignItems = Align.Center;
             var dial = new VisualElement();
@@ -399,18 +412,24 @@ namespace VoxelEngine.Maritime
             var rpmSub = Text($"OF {F(rpmPeak, "0")} RPM", 11, txtDim);
             rpmSub.style.letterSpacing = 1.1f;
             dialText.Add(rpmSub);
-            var dialRule = new VisualElement();
-            dialRule.style.height = 1; dialRule.style.width = 58;
-            dialRule.style.backgroundColor = hair;
-            dialRule.style.marginTop = 7; dialRule.style.marginBottom = 7;
-            dialText.Add(dialRule);
-            var kwBig = Text($"{F(kwNow, "0")} kW", 16, eng.Running ? txt : txtDim, true);
-            dialText.Add(kwBig);
-            var kwSub = Text($"OF {F(kwRated, "0")} kW · {F(eng.CurrentTorque, "0")} N·m", 11, txtDim);
-            kwSub.style.letterSpacing = 0.4f;
-            dialText.Add(kwSub);
             dialWell.Add(dialText);
-            instruments.Add(dialWell);
+
+            // Only the RPM lives inside the ring now. Power and torque sit beneath the dial
+            // on their own line, so no number can touch the load arc.
+            var powerRow = new VisualElement { style = { flexDirection = FlexDirection.Row, alignItems = Align.Center } };
+            powerRow.style.marginTop = 8;
+            var kwBig = Text($"{F(kwNow, "0")} kW", 18, eng.Running ? txt : txtDim, true);
+            powerRow.Add(kwBig);
+            var kwSub = Text($"OF {F(kwRated, "0")} kW · {F(eng.CurrentTorque, "0")} N·m", 11, txtDim);
+            kwSub.style.marginLeft = 8;
+            kwSub.style.letterSpacing = 0.4f;
+            powerRow.Add(kwSub);
+
+            var dialCol = new VisualElement { style = { flexDirection = FlexDirection.Column, flexShrink = 0 } };
+            dialCol.style.marginRight = 14;
+            dialCol.Add(dialWell);
+            dialCol.Add(powerRow);
+            instruments.Add(dialCol);
 
             var stack = new VisualElement { style = { flexGrow = 1, flexShrink = 1 } };
 

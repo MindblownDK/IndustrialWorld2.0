@@ -61,8 +61,12 @@ namespace VoxelEngine.Maritime
             float cs = EffectiveCellSize > 0.0001f ? EffectiveCellSize : 0.5f;
             var t = go.transform;
             t.SetParent(transform, false);
-            t.localPosition = new Vector3(0f, 0f, cs * 0.34f);
-            t.localScale = new Vector3(cs * 1.12f, cs * 0.22f, cs * 1.12f);
+            // A Unity cylinder primitive is 1 unit of diameter and 2 units long, so the
+            // scale below is diameter/length, not a multiplier on the cell: at 1.12 * cs
+            // the collar was a cell-sized drum swallowing the whole hub. This hugs the
+            // shaft: roughly a fifth of a cell across, half a cell long.
+            t.localPosition = new Vector3(0f, 0f, cs * 0.30f);
+            t.localScale = new Vector3(cs * 0.22f, cs * 0.16f, cs * 0.22f);
             // A primitive cylinder runs along local Y; tilt it onto the block's local Z
             // shaft line once, then spin about its own axis in Update.
             _coupling = t;

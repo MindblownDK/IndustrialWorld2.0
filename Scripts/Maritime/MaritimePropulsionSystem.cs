@@ -87,6 +87,7 @@ namespace VoxelEngine.Maritime
 
         // node array index → live block (for per-frame refresh of dynamic fields)
         private readonly List<(int index, IMechanicalBlock block)> _liveMech = new(64);
+        private readonly List<Vector3Int> _footprintScratch = new(64);
 
         // Hull material blocks that can waterlog (tracked for the batched tick).
         private readonly List<(int index, GridHullBlock hull)> _waterlogHulls = new(128);
@@ -344,6 +345,22 @@ namespace VoxelEngine.Maritime
                 foreach (var cell in _grid.OccupiedCells)
                     if (cell.Value != null && mechanicalIndexByBlock.TryGetValue(cell.Value, out int footprintIndex))
                         posToMechIndex[cell.Key] = footprintIndex;
+
+                // The occupied-cell registry only lists cells the entity itself booked, and
+                // a multi-cell machine's extra cells were never guaranteed to be in it - so
+                // a shaft clamped to the rear face of a 3x3x5 still found an empty cell and
+                // the whole chain stayed dead. Derive the footprint from the same helper the
+                // placer used, in the block's own rotation, and book every one of its cells.
+                for (int i = 0; i < mechBlocks.Count; i++)
+                {
+                    if (!(mechBlocks[i] is GridCustomEngine engine)) continue;
+                    int index = mechanicalIndexByBlock[engine];
+                    _footprintScratch.Clear();
+                    GridEngineWorks.AppendFootprintOffsets(engine.Scale, engine.transform.localRotation, _footprintScratch);
+                    Vector3Int anchor = mechPositions[i];
+                    for (int k = 0; k < _footprintScratch.Count; k++)
+                        posToMechIndex[anchor + _footprintScratch[k]] = index;
+                }
             }
             var chains = BuildChains(mechNodes, mechPositions, mechBlocks, posToMechIndex, beltEdges);
 

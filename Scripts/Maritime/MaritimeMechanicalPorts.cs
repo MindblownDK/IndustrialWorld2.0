@@ -371,6 +371,13 @@ namespace VoxelEngine.Maritime
             float cx = (-sz.x / 2 + (sz.x - 1) * 0.5f) * cellSize;
             float cz = (-sz.z / 2 + (sz.z - 1) * 0.5f) * cellSize;
             float cy = (sz.y - 1) * 0.5f * cellSize;
+            // Mount the sockets on the crankshaft, not on the middle of the bounding box.
+            // The rig grounds itself on the deck, so the hub ends up wherever the model's
+            // own proportions put it; reading the crank group's height is what makes a
+            // shaft line up with the six-bolt hub on all four tiers instead of riding the
+            // top edge of the flywheel.
+            Transform crank = FindCrankPivot(root);
+            if (crank != null) cy = root.InverseTransformPoint(crank.position).y;
             float hx = sz.x * 0.5f * cellSize;
             float hz = sz.z * 0.5f * cellSize;
             float yTop = (sz.y - 0.5f) * cellSize;
@@ -380,6 +387,16 @@ namespace VoxelEngine.Maritime
             AddFallback(root, ports, new Vector3(cx + hx, cy, cz), Vector3.right, MechanicalPortRole.Output);
             AddFallback(root, ports, new Vector3(cx - hx, cy, cz), Vector3.left, MechanicalPortRole.Output);
             AddFallback(root, ports, new Vector3(cx, yTop, cz), Vector3.up, MechanicalPortRole.Output);
+        }
+
+        /// <summary>The engine rig's crankshaft group, or null on a rig that has none.</summary>
+        private static Transform FindCrankPivot(Transform root)
+        {
+            if (root == null) return null;
+            var all = root.GetComponentsInChildren<Transform>(true);
+            for (int i = 0; i < all.Length; i++)
+                if (all[i] != null && all[i].name == "CrankPivot") return all[i];
+            return null;
         }
 
         private static void AddFallback(Transform root, List<MechanicalPort> ports,
