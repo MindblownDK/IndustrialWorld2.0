@@ -1197,11 +1197,11 @@ namespace VoxelEngine.GridSystem.UI
         {
             if (block == null) return "Missing";
             if (!block.Enabled) return "Offline";
-            if (block is VoxelEngine.Maritime.GridMaritimeEngine eng)
+            if (block is VoxelEngine.Maritime.GridCustomEngine eng)
             {
-                if (eng.IsOverstressShutdown) return "OVERSTRESSED";
-                if (eng.CriticalFailure) return "CRITICAL HEAT";
-                return eng.IsRunning ? $"{eng.CurrentRPM:0} RPM" : eng.HasExhaust ? "Idle" : "NO EXHAUST";
+                if (eng.OutOfFuel) return "OUT OF FUEL";
+                if (eng.LastSheet.airStarved) return "NO AIR";
+                return eng.Running ? $"{eng.CurrentRPM:0} RPM · {eng.LastSheet.actualPowerKw:0} kW" : "Standby";
             }
             if (block is VoxelEngine.Maritime.GridMaritimeGenerator gen)
                 return PowerFormat.Watts(gen.GeneratedWatts);
@@ -1252,7 +1252,7 @@ namespace VoxelEngine.GridSystem.UI
 
         private static string CategoryName(GridBlock block)
         {
-            if (block is VoxelEngine.Maritime.GridMaritimeEngine) return "Maritime Engines";
+            if (block is VoxelEngine.Maritime.GridCustomEngine) return "Custom Engines";
             if (block is VoxelEngine.Maritime.GridMaritimeGenerator) return "Maritime Generators";
             if (block is VoxelEngine.Maritime.GridGearbox) return "Gearboxes";
             if (block is VoxelEngine.Maritime.GridPropeller) return "Propellers";

@@ -329,11 +329,11 @@ namespace VoxelEngine.Maritime
                 AddFallback(root, ports, new Vector3(0f, 0f, -cellSize * 0.50f), Vector3.back, MechanicalPortRole.Input);
                 return;
             }
-            if (owner is GridMaritimeEngine engine)
+            if (owner is GridCustomEngine engine)
             {
-                float z = engine.tier == EngineTier.Giant ? 2.04f : engine.tier == EngineTier.Medium ? 1.18f : 0.66f;
-                float engineY = engine.tier == EngineTier.Giant ? -0.34f : engine.tier == EngineTier.Medium ? -0.10f : -0.20f;
-                AddFallback(root, ports, new Vector3(0f, engineY * cellSize, z * cellSize), Vector3.forward, MechanicalPortRole.Output);
+                var fp = GridEngineWorks.GetFootprintSize(engine.Scale);
+                float z = (fp.z * 0.5f) * cellSize;
+                AddFallback(root, ports, new Vector3(0f, 0f, z), Vector3.forward, MechanicalPortRole.Output);
             }
         }
 

@@ -1,0 +1,37 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: e230da79876505a41b25678102c74c13, type: 3}
+  m_Name: MItem_CustomEngine
+  m_EditorClassIdentifier: VoxelEngine::VoxelEngine.GridSystem.GridBlockItem
+  itemId: gitem_custom_engine
+  displayName: Custom Engine Assembly
+  description: Custom Engine Assembly crafted in Engine Works. Carries its full scale
+    tier (Small 1x1x1, Medium 1x1x2, Large 2x2x3, or Massive 3x3x5), layout, cylinders,
+    displacement, fuel type, cooling, and rated kW/Nm. Burns matching liquid fuel
+    from connected grid tanks and delivers both shaft torque/RPM and grid electrical
+    power.
+  icon: {fileID: 21300000, guid: 64b1b5771ac607deb17c104e43544126, type: 3}
+  iconTint: {r: 0.24, g: 0.3, b: 0.36, a: 1}
+  maxStack: 20
+  massPerUnit: 1
+  category: Maritime
+  requiresContainment: 0
+  cannotBeCarried: 0
+  isPressurizedCanister: 0
+  viewmodelPrefab: {fileID: 0}
+  autoSizeViewmodel: 1
+  viewmodelMaxDimension: 0.75
+  gridSize: 1
+  blockPrefab: {fileID: 4368314018640153027, guid: 17764c69cfaef5c4792ef0b5717abf85, type: 3}
+  blockMass: 3600
+  blockHP: 2500
+  supportsShapeVariants: 0

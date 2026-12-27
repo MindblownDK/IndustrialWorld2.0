@@ -867,25 +867,28 @@ namespace VoxelEngine.GridSystem
                 // an intake welded shut before the shafts simply go quiet.
                 foreach (var block in grid.AllBlocks)
                 {
-                    if (block is not VoxelEngine.Maritime.GridMaritimeEngine eng || !eng.Enabled) continue;
-                    if (eng.AirIndependent) continue;
-                    if (eng.OxygenStarved)
+                    if (block is not VoxelEngine.Maritime.GridCustomEngine eng || !eng.Enabled) continue;
+                    if (eng.OutOfFuel)
                     {
-                        _environmentLabel.text += eng.DrawsAtmosphereAir
-                            ? " · ENGINE AIR INTAKE BLOCKED"
-                            : " · ENGINES OUT OF AIR";
+                        _environmentLabel.text += " · ENGINES OUT OF FUEL";
                         _environmentLabel.style.color = new StyleColor(T.AccentRed);
                         break;
                     }
-                    if (!eng.IsRunning) continue;
-                    if (eng.DrawsRoomAir)
+                    if (eng.LastSheet.airStarved)
+                    {
+                        _environmentLabel.text += " · ENGINES OUT OF AIR";
+                        _environmentLabel.style.color = new StyleColor(T.AccentRed);
+                        break;
+                    }
+                    if (!eng.Running) continue;
+                    if (eng.LastAir.Source == VoxelEngine.Thermal.AirSource.RoomAir)
                     {
                         _environmentLabel.text += " · ENGINE AIR: ROOM";
                         break;
                     }
-                    if (eng.DrawsAtmosphereAir && eng.AirQuality01 < 0.86f)
+                    if (eng.LastAir.Source == VoxelEngine.Thermal.AirSource.Atmosphere && eng.LastSheet.airQuality01 < 0.86f)
                     {
-                        _environmentLabel.text += $" · ENGINE AIR: THIN {eng.AirQuality01 * 100f:0}%";
+                        _environmentLabel.text += $" · ENGINE AIR: THIN {eng.LastSheet.airQuality01 * 100f:0}%";
                         break;
                     }
                 }

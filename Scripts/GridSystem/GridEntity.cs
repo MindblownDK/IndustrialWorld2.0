@@ -858,6 +858,10 @@ namespace VoxelEngine.GridSystem
             {
                 CockpitShellBuilder.AppendAdditionalFootprintOffsets(cockpit.shellStyle, localRotation, offsets);
             }
+            else if (block is VoxelEngine.Maritime.GridCustomEngine customEngine)
+            {
+                VoxelEngine.Maritime.GridEngineWorks.AppendFootprintOffsets(customEngine.Scale, localRotation, offsets);
+            }
         }
 
         /// <summary>Whether every cell in a proposed block footprint is clear.</summary>

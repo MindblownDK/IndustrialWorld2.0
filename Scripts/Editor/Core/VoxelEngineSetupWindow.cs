@@ -8215,23 +8215,6 @@ namespace VoxelEngine.EditorTools
             }
 
             // Fill heat-seizure repair parts ONLY when the prefab doesn't have any
-            // yet — never overwrites spare-part lists the user tuned by hand.
-            void EnsureEngineRepairCost(GameObject prefab, params (VoxelEngine.Items.ItemDefinition item, int count)[] parts)
-            {
-                if (prefab == null) return;
-                var engine = prefab.GetComponent<VoxelEngine.Maritime.GridMaritimeEngine>();
-                if (engine == null) return;
-                if (engine.repairCost != null && engine.repairCost.Length > 0) return;
-                var list = new System.Collections.Generic.List<VoxelEngine.Maritime.GridMaritimeEngine.RepairPart>();
-                foreach (var part in parts)
-                    if (part.item != null)
-                        list.Add(new VoxelEngine.Maritime.GridMaritimeEngine.RepairPart { item = part.item, count = part.count });
-                if (list.Count == 0) return;
-                engine.repairCost = list.ToArray();
-                EditorUtility.SetDirty(engine);
-                PrefabUtility.SavePrefabAsset(prefab);
-            }
-
             // ═══════════════════════════════════════════════════════════════
             //  HULL MATERIALS
             // ═══════════════════════════════════════════════════════════════
@@ -8314,28 +8297,17 @@ namespace VoxelEngine.EditorTools
             var itemExhaust = MakeMItem("MItem_ExhaustPipe", "Exhaust Pipe", new Color(0.30f,0.28f,0.25f), exhaustPref, SzL, 40, 200);
             AddMRecipe("Recipe_MExhaustPipe", "Exhaust Pipe", itemExhaust, (ironPlate, 2));
 
-            // Crude Engine (solid fuel)
-            var engSPref = MakeMPref<VoxelEngine.Maritime.GridMaritimeEngine>("Engine_Small_Large", new Color(0.50f,0.35f,0.18f), Vector3.one, SzL,
-                e => { e.tier = VoxelEngine.Maritime.EngineTier.Small; e.maxTorque = 18000f; e.maxRPM = 1500f; e.fuelKind = VoxelEngine.Maritime.MaritimeFuelKind.Solid; e.fuelBufferCapacity = 120f; e.fuelConsumptionRate = 1f; });
-            var itemEngS = MakeMItem("MItem_EngineSmall", "Crude Engine", new Color(0.50f,0.35f,0.18f), engSPref, SzL, 450, 1200);
-            AddMRecipe("Recipe_MEngineSmall", "Crude Engine", itemEngS, (ironIngot, 6), (ironGear, 4), (copperWire, 4));
-            // Heat-seizure spare parts (subset of the recipe) — fills only when the
-            // prefab has none yet; player edits to existing prefabs are preserved.
-            EnsureEngineRepairCost(engSPref, (ironIngot, 4), (ironGear, 2), (copperWire, 2));
-
-            // Heavy Fuel Oil Engine
-            var engMPref = MakeMPref<VoxelEngine.Maritime.GridMaritimeEngine>("Engine_Medium_Large", new Color(0.40f,0.38f,0.35f), Vector3.one, SzL,
-                e => { e.tier = VoxelEngine.Maritime.EngineTier.Medium; e.maxTorque = 125000f; e.maxRPM = 1800f; e.fuelKind = VoxelEngine.Maritime.MaritimeFuelKind.Liquid; e.liquidFuel = VoxelEngine.Items.LiquidType.HeavyFuelOil; e.fuelBufferCapacity = 240f; e.fuelConsumptionRate = 2f; e.liquidRefillRate = 28f; e.coolantCapacity = 180f; e.coolantRefillRate = 20f; });
-            var itemEngM = MakeMItem("MItem_EngineMedium", "Heavy Fuel Oil Engine", new Color(0.40f,0.38f,0.35f), engMPref, SzL, 2200, 4500);
-            AddMRecipe("Recipe_MEngineMedium", "Heavy Fuel Oil Engine", itemEngM, (ironPlate, 8), (steelPlate, 4), (ironGear, 6), (circuit, 2));
-            EnsureEngineRepairCost(engMPref, (ironPlate, 4), (steelPlate, 2), (ironGear, 3), (circuit, 1));
-
-            // MGO Engine — MASSIVE, expensive, colossal torque
-            var engGPref = MakeMPref<VoxelEngine.Maritime.GridMaritimeEngine>("Engine_Giant_Large", new Color(0.25f,0.25f,0.28f), new Vector3(1f,1.2f,1.2f), SzL,
-                e => { e.tier = VoxelEngine.Maritime.EngineTier.Giant; e.maxTorque = 950000f; e.maxRPM = 1200f; e.fuelKind = VoxelEngine.Maritime.MaritimeFuelKind.Liquid; e.liquidFuel = VoxelEngine.Items.LiquidType.MarineGasOil; e.fuelBufferCapacity = 1200f; e.fuelConsumptionRate = 12f; e.liquidRefillRate = 110f; e.coolantCapacity = 800f; e.coolantRefillRate = 60f; });
-            var itemEngG = MakeMItem("MItem_EngineGiant", "MGO Engine", new Color(0.25f,0.25f,0.28f), engGPref, SzL, 14000, 18000);
-            AddMRecipe("Recipe_MEngineGiant", "MGO Engine", itemEngG, (steelPlate, 48), (ironGear, 24), (advCircuit, 12), (copperWire, 32));
-            EnsureEngineRepairCost(engGPref, (steelPlate, 12), (ironGear, 6), (advCircuit, 3), (copperWire, 8));
+            // 19.0.0: Legacy standalone Crude/HFO/MGO engines replaced by Engine Works.
+            // Register the non-destructive Custom Engine Assembly prefab & GridBlockItem.
+            var customEngPref = MakeMPref<VoxelEngine.Maritime.GridCustomEngine>("CustomEngine_Large", new Color(0.24f, 0.30f, 0.36f), Vector3.one, SzL, null);
+            var itemCustomEng = MakeMItem("MItem_CustomEngine", "Custom Engine Assembly", new Color(0.24f, 0.30f, 0.36f), customEngPref, SzL, 450, 2500);
+            if (itemCustomEng != null)
+            {
+                itemCustomEng.itemId = VoxelEngine.Maritime.CustomEngineItems.ItemId;
+                var customIcon = AssetDatabase.LoadAssetAtPath<Sprite>("Assets/VoxelEngineAssets/Icons/Icon_CustomEngine.png");
+                if (customIcon != null) itemCustomEng.icon = customIcon;
+                EditorUtility.SetDirty(itemCustomEng);
+            }
 
             // Small Turbocharger (1×1×1)
             var turboSmallPref = MakeMPref<VoxelEngine.Maritime.GridTurbocharger>("Turbocharger_Small", new Color(0.85f,0.82f,0.70f), Vector3.one, SzL,
@@ -8491,9 +8463,7 @@ namespace VoxelEngine.EditorTools
             SetDesc(itemPropS, "3-blade cast bronze propeller (detail-scale). Low thrust but highly maneuverable. Consumes shaft torque through its movable Rotation input point 0 mount. Place below the waterline facing the direction you want to push.");
             SetDesc(itemPropL, "4-blade heavy steel industrial propeller. Extreme thrust with a movable Rotation input point 0 mount for shaft/chain-drive alignment. Built for big ship drivetrains and visible cavitation under load.");
             SetDesc(itemExhaust, "Exhaust venting pipe. EVERY engine requires at least one adjacent exhaust pipe or it chokes and produces zero torque. The pipe vents exhaust gas buildup and emits visible smoke particles while engines run.");
-            SetDesc(itemEngS, "Crude Inline-4 Engine (starter 1x1x1 large-grid block). FUEL: Wood Logs / Planks / Coal. Chipped blue-green cast-iron block with four open-air pistons, exposed pushrods and an open-frame crankshaft. Produces rotational force into a shaft - not direct electricity. Solid-fuel hopper, 1 Small Turbocharger socket, 2 upgrade-Module slots. Requires an adjacent Exhaust Pipe. Watch the temperature: knocking above 90°C, mechanical failure at 100°C.");
-            SetDesc(itemEngM, "Heavy Fuel Oil V8 Engine (~4x2x2 m). FUEL: Heavy Fuel Oil. Faded yellow V-block with glass-paneled inspection windows, a valley intake plenum and steam-heated fuel filters. 3 upgrade-Module slots, 2 turbo flanges. Requires coolant and an adjacent Exhaust Pipe. Watch the temperature: knocking above 90°C, mechanical failure at 100°C.");
-            SetDesc(itemEngG, "MGO Marine V12 Engine (~8x4x3 m flagship). FUEL: Marine Gas Oil / MGO. Anodized red/silver precision diesel with armored quartz viewports, gantry walkways, a belt-driven seawater pump and a massive splined PTO shaft. 4 upgrade-Module slots, 4 turbo mounts. Requires coolant and adjacent exhaust. Watch the temperature: knocking above 90°C, mechanical failure at 100°C.");
+            SetDesc(itemCustomEng, "Custom Engine Assembly crafted in Engine Works. Carries its full scale tier (Small 1x1x1, Medium 1x1x2, Large 2x2x3, or Massive 3x3x5), layout, cylinders, displacement, fuel type, cooling, and rated kW/Nm. Burns matching liquid fuel from connected grid tanks and delivers both shaft torque/RPM and grid electrical power.");
             SetDesc(itemTurboSmall, "Small Ship Turbocharger. Boosts an engine by +15% torque only when mounted on a named Turbo attachment point. Compact industrial compressor housing for crude and medium ship engines.");
             SetDesc(itemTurboLarge, "Large Ship Turbocharger. Boosts an engine by +25% torque only when mounted on a named Turbo attachment point. Huge industrial compressor for medium and giant ship engines.");
             SetDesc(itemGear, "Industrial 20-speed gearbox. Trades torque for RPM in ALL directions - power can enter from either side and the opposite side automatically becomes the output. 20 selectable ratios (0.25x torque gears to 6.00x speed gears), gear changes apply live. Speed is hard-clamped at 10000 RPM to prevent runaway gearing. Place between an engine and a propeller or shaft generator.");
@@ -8576,25 +8546,25 @@ namespace VoxelEngine.EditorTools
                 // Hydro-Mechanics, including projects whose node already existed.
                 EnsureResearchUnlock(t1, recipeMechanicalBelt);
 
-                // Tier 2: Steam & Internal Combustion (Small Engine, Exhaust, Tar Plank, Balsa, Gearbox)
+                // Tier 2: Steam & Internal Combustion (Exhaust, Tar Plank, Balsa, Gearbox)
                 var t2 = MakeMaritimeNode("res_maritime_combustion", "Steam & Internal Combustion",
-                    "Harness fire. Unlocks the Small Engine, Exhaust Pipe, Tar-Coated Plank, Balsa Wood, and Gearbox.",
+                    "Harness fire. Unlocks the Exhaust Pipe, Tar-Coated Plank, Balsa Wood, and Gearbox. Custom engines are crafted in Engine Works.",
                     2, 6, 80f, new[] { (sciT2, 20), (sciT3, 5) },
-                    recipes.FindAll(r => r != null && (r.name.Contains("EngineSmall") || r.name.Contains("Exhaust") || r.name.Contains("TarPlank") || r.name.Contains("Balsa") || r.name.Contains("Gearbox"))).ToArray(),
+                    recipes.FindAll(r => r != null && (r.name.Contains("Exhaust") || r.name.Contains("TarPlank") || r.name.Contains("Balsa") || r.name.Contains("Gearbox"))).ToArray(),
                     new[] { t1 });
 
-                // Tier 3: Heavy Industrial Maritime (Medium Engine, Iron Hull, Shipping Container, Bilge Pump, Generator, E-Propeller)
+                // Tier 3: Heavy Industrial Maritime (Iron Hull, Shipping Container, Bilge Pump, Generator, E-Propeller)
                 var t3 = MakeMaritimeNode("res_maritime_heavy", "Heavy Industrial Maritime",
-                    "Steel and steam. Unlocks the Medium Engine, Iron Hull, Shipping Container, Bilge Pump, Maritime Generator, and Electrical Propeller.",
+                    "Steel and steam. Unlocks the Iron Hull, Shipping Container, Bilge Pump, Maritime Generator, and Electrical Propeller.",
                     3, 6, 120f, new[] { (sciT2, 30), (sciT3, 15) },
-                    recipes.FindAll(r => r != null && (r.name.Contains("EngineMedium") || r.name.Contains("IronHull") || r.name.Contains("ShippingContainer") || r.name.Contains("Bilge") || r.name.Contains("Generator") || r.name.Contains("EPropeller"))).ToArray(),
+                    recipes.FindAll(r => r != null && (r.name.Contains("IronHull") || r.name.Contains("ShippingContainer") || r.name.Contains("Bilge") || r.name.Contains("Generator") || r.name.Contains("EPropeller"))).ToArray(),
                     new[] { t2 });
 
-                // Tier 4: MSC Loreto-class Propulsion (Giant Diesel, Turbocharger, Large Propeller)
+                // Tier 4: MSC Loreto-class Propulsion (Turbocharger, Large Propeller)
                 var t4 = MakeMaritimeNode("res_maritime_loreto", "MSC Loreto-class Propulsion",
-                    "The pinnacle of maritime engineering. Unlocks the Giant Diesel Engine, Turbocharger, and Large Propeller.",
+                    "The pinnacle of maritime engineering. Unlocks the Turbocharger and Large Propeller for custom engines.",
                     4, 6, 200f, new[] { (sciT3, 40) },
-                    recipes.FindAll(r => r != null && (r.name.Contains("EngineGiant") || r.name.Contains("Turbocharger") || r.name.Contains("PropLarge"))).ToArray(),
+                    recipes.FindAll(r => r != null && (r.name.Contains("Turbocharger") || r.name.Contains("PropLarge"))).ToArray(),
                     new[] { t3 });
 
                 // Tier 5: Maritime Performance Tuning (engine/generator upgrade modules)

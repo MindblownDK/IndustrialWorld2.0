@@ -1813,14 +1813,8 @@ namespace VoxelEngine.UI
             if (source == null || content == null || content.childCount == 0) return;
 
             PollutionEmitter.CollectForDisplay(source, _displayPollutionEmitters);
-            var routedEngine = source.GetComponent<VoxelEngine.Maritime.GridMaritimeEngine>()
-                ?? source.GetComponentInParent<VoxelEngine.Maritime.GridMaritimeEngine>();
-            float routedFallback = routedEngine != null && routedEngine.routedPollutionProfile != null
-                ? Mathf.Max(0f, routedEngine.routedPollutionProfile.perSecond.airborneSmog)
-                : 0f;
-            float routedRunoffFallback = routedEngine != null && routedEngine.routedPollutionProfile != null
-                ? Mathf.Max(0f, routedEngine.routedPollutionProfile.perSecond.runoff)
-                : 0f;
+            float routedFallback = 0f;
+            float routedRunoffFallback = 0f;
             if (_displayPollutionEmitters.Count == 0
                 && routedFallback <= 0f && routedRunoffFallback <= 0f) return;
 
@@ -8043,17 +8037,9 @@ else if (VoxelEngine.Items.HydrogenCanisterItem.IsPortableHydrogenTank(stack.ite
                     if (reactor.leuPelletItem != null && item == reactor.leuPelletItem) return reactor.fuelC;
                     if (reactor.iceItem != null && item == reactor.iceItem) return reactor.iceC;
                     return reactor.fuelC;
-                case VoxelEngine.Maritime.GridMaritimeEngine engine:
-                {
-                    // Upgrade modules route to the engine module slots (tier-filtered).
-                    if (item is VoxelEngine.Items.EngineModuleItem && engine.CanSocketModule(item))
-                        return engine.GetModuleSlots();
-                    // Burnable items (wood logs, planks, coal) route to the fuel hopper.
-                    // The hopper's own AcceptFilter keeps anything else out.
-                    if (engine.SolidFuelInput != null && item is VoxelEngine.Items.ResourceItem res && res.fuelSeconds > 0f)
-                        return engine.SolidFuelInput;
-                    return null;
-                }
+                case VoxelEngine.Maritime.GridEngineWorks ew:
+                    ew.EnsurePartsBay();
+                    return ew.partsBay;
                 case VoxelEngine.Maritime.GridMaritimeGenerator generator:
                     if (item is VoxelEngine.Items.EngineModuleItem && generator.CanSocketModule(item))
                         return generator.GetModuleSlots();

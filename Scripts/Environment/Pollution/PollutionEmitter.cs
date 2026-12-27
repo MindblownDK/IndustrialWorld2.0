@@ -154,8 +154,8 @@ namespace VoxelEngine.Environment
             var descendants = source.GetComponentsInChildren<PollutionEmitter>(true);
             for (int i = 0; i < descendants.Length; i++) AddUnique(results, descendants[i]);
 
-            var engine = source.GetComponent<GridMaritimeEngine>()
-                ?? source.GetComponentInParent<GridMaritimeEngine>();
+            var engine = source.GetComponent<GridCustomEngine>()
+                ?? source.GetComponentInParent<GridCustomEngine>();
             if (engine == null || engine.Grid == null) return;
 
             foreach (var block in engine.Grid.AllBlocks)

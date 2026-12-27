@@ -620,29 +620,14 @@ namespace VoxelEngine.EditorTools
                     routedEngine: false, ref repaired);
             }
 
-            // Engines route their emissions through an exhaust-pipe emitter. Their own
+            // Custom engines route their emissions through an exhaust-pipe emitter. Their own
             // placement item still advertises the same before-capture full-load rating.
             for (int i = 0; i < guids.Length; i++)
             {
                 string path = AssetDatabase.GUIDToAssetPath(guids[i]);
                 var asset = AssetDatabase.LoadAssetAtPath<GameObject>(path);
-                if (asset == null || asset.GetComponentInChildren<GridMaritimeEngine>(true) == null) continue;
-
-                var root = PrefabUtility.LoadPrefabContents(path);
-                var engine = root.GetComponentInChildren<GridMaritimeEngine>(true);
-                bool dirty = engine != null && engine.routedPollutionProfile == null;
-                if (dirty)
-                {
-                    engine.routedPollutionProfile = exhaust;
-                    EditorUtility.SetDirty(engine);
-                    PrefabUtility.SaveAsPrefabAsset(root, path);
-                    repaired++;
-                }
-                PollutionSourceProfile authoredProfile = engine != null
-                    ? engine.routedPollutionProfile
-                    : exhaust;
-                PrefabUtility.UnloadPrefabContents(root);
-                AppendRatedEmissionsToLinkedItems(asset, authoredProfile, 1f,
+                if (asset == null || asset.GetComponentInChildren<GridCustomEngine>(true) == null) continue;
+                AppendRatedEmissionsToLinkedItems(asset, exhaust, 1f,
                     routedEngine: true, ref repaired);
             }
             return audited;

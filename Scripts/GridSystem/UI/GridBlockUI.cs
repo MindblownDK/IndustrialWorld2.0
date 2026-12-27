@@ -4040,6 +4040,8 @@ namespace VoxelEngine.GridSystem.UI
             return T.TextMuted;
         }
 
+        private static int _ewTab; // 0 = SPEC, 1 = MATERIALS & BAY
+
         private static VisualElement EngineWorksPanel(VoxelEngine.Maritime.GridEngineWorks ew)
         {
             ew.RefreshAir();
@@ -4100,15 +4102,12 @@ namespace VoxelEngine.GridSystem.UI
             hdr.Add(subLbl);
 
             string badgeText = !b.IsMechanicallyValid ? "FAULT"
-                : ew.Running ? "RUNNING"
-                : ew.OutOfFuel ? "OUT OF FUEL"
-                : ew.Built && ew.HasUncommittedChanges ? "DELTA PENDING"
-                : ew.Built ? (b.airStarved ? "BUILT · NO AIR" : "BUILT · READY")
-                : (b.airStarved ? "NEEDS AIR" : "UNBUILT");
+                : ew.TestRunning ? "TEST RUNNING"
+                : ew.HasPendingCraftedEngine() ? "ENGINE IN BAY"
+                : (b.airStarved ? "NEEDS AIR" : "WORKBENCH");
             Color badgeCol = !b.IsMechanicallyValid ? new Color(0.95f, 0.34f, 0.28f)
-                : ew.Running ? new Color(0.18f, 0.82f, 0.56f)
-                : ew.OutOfFuel ? new Color(0.96f, 0.52f, 0.26f)
-                : ew.Built && ew.HasUncommittedChanges ? new Color(0.32f, 0.78f, 0.94f)
+                : ew.TestRunning ? new Color(0.18f, 0.82f, 0.56f)
+                : ew.HasPendingCraftedEngine() ? new Color(0.22f, 0.78f, 0.94f)
                 : b.airStarved ? new Color(0.96f, 0.68f, 0.20f)
                 : new Color(0.58f, 0.72f, 0.84f);
 
@@ -4228,6 +4227,37 @@ namespace VoxelEngine.GridSystem.UI
             }
             scroll.Add(hero);
 
+            // Clean SPEC | MATERIALS & BAY tab switcher inside the obsidian right rail
+            var tabBar = new VisualElement();
+            tabBar.style.flexDirection = FlexDirection.Row;
+            tabBar.style.marginBottom = 8;
+            Button TabBtn(string caption, int idx, bool highlight)
+            {
+                bool active = _ewTab == idx;
+                var tb = new Button(() => Mutate(() => _ewTab = idx)) { text = caption };
+                tb.style.flexGrow = 1;
+                tb.style.height = 28;
+                tb.style.fontSize = 10;
+                tb.style.unityFontStyleAndWeight = FontStyle.Bold;
+                tb.style.backgroundColor = active ? new Color(0.11f, 0.24f, 0.30f, 0.96f) : new Color(0.065f, 0.085f, 0.115f, 0.92f);
+                tb.style.color = active ? Color.white : (highlight ? new Color(0.32f, 0.86f, 0.98f) : new Color(0.60f, 0.69f, 0.78f));
+                tb.style.borderTopWidth = 1; tb.style.borderBottomWidth = active ? 2 : 1;
+                tb.style.borderLeftWidth = 1; tb.style.borderRightWidth = 1;
+                Color bc = active ? new Color(0.24f, 0.74f, 0.88f, 0.85f) : new Color(1f, 1f, 1f, 0.08f);
+                tb.style.borderTopColor = bc; tb.style.borderBottomColor = bc;
+                tb.style.borderLeftColor = bc; tb.style.borderRightColor = bc;
+                tb.style.borderTopLeftRadius = 4; tb.style.borderTopRightRadius = 4;
+                tb.style.borderBottomLeftRadius = 4; tb.style.borderBottomRightRadius = 4;
+                tb.style.marginTop = 0; tb.style.marginBottom = 0;
+                return tb;
+            }
+            var specTab = TabBtn("SPEC", 0, false);
+            specTab.style.marginRight = 6;
+            tabBar.Add(specTab);
+            bool pendingEng = ew.HasPendingCraftedEngine();
+            tabBar.Add(TabBtn(pendingEng ? "MATERIALS & BAY *" : "MATERIALS & BAY", 1, pendingEng));
+            scroll.Add(tabBar);
+
             // Spec card
             bool intakeBad = (b.mechRefusals & VoxelEngine.Maritime.EngineRefusalFlags.IntakeOversized) != 0;
             bool knockBad  = (b.mechRefusals & VoxelEngine.Maritime.EngineRefusalFlags.KnockLimitExceeded) != 0;
@@ -4335,6 +4365,9 @@ namespace VoxelEngine.GridSystem.UI
             }
 
             string layoutNote = VoxelEngine.Maritime.GridEngineWorks.GetLayoutNote(s.config, s.cylinders);
+            specCard.Add(DialRow("Scale Tier",
+                $"{VoxelEngine.Maritime.GridEngineWorks.GetScaleLabel(s.scale)} ({VoxelEngine.Maritime.GridEngineWorks.GetScaleDimsLabel(s.scale)})",
+                () => ew.CycleScale(-1), () => ew.CycleScale(+1)));
             specCard.Add(DialRow("Layout", $"{s.config} ({layoutNote})", () => ew.CycleConfig(-1), () => ew.CycleConfig(+1)));
             specCard.Add(DialRow("Cylinders", s.cylinders.ToString(), () => ew.AdjustCylinders(-1), () => ew.AdjustCylinders(+1)));
             specCard.Add(DialRow("Bore / Stroke", s.boreStroke.ToString(), () => ew.CycleBoreStroke(-1), () => ew.CycleBoreStroke(+1)));
@@ -4447,12 +4480,18 @@ namespace VoxelEngine.GridSystem.UI
                 b.airStarved ? new Color(0.96f, 0.68f, 0.20f) : new Color(0.18f, 0.82f, 0.56f), b.airQuality01));
             grid.Add(MetricCard("HEAT / COOLING", $"{F(b.heatRejectionKw, "0")} / {F(b.coolingCapKw, "0")} kW",
                 coolBad ? new Color(0.95f, 0.34f, 0.28f) : (heatPct > 0.82f ? new Color(0.96f, 0.68f, 0.20f) : new Color(0.18f, 0.82f, 0.56f)), heatPct));
+            specCard.style.display = _ewTab == 0 ? DisplayStyle.Flex : DisplayStyle.None;
+            grid.style.display = _ewTab == 0 ? DisplayStyle.Flex : DisplayStyle.None;
             grid.Add(MetricCard("MASS / SFC", $"{F(b.massKg, "0")} kg · {F(b.sfcKgPerKwh, "0.00")}", new Color(0.45f, 0.65f, 0.86f)));
             scroll.Add(grid);
 
-            // Bill of Materials card (real existing repo items, Have / Need & delta +/-)
+            // Bill of Materials & Internal Parts Bay (shown cleanly on MATERIALS & BAY tab)
+            ew.EnsurePartsBay();
             var costLines = new VoxelEngine.Maritime.EngineCostLine[VoxelEngine.Maritime.GridEngineWorks.CostSlotCount];
-            bool costOk = ew.BuildCostLines(costLines, out bool costResolved, out bool canAfford, out int totalPosDelta);
+            bool costOk = ew.BuildCostLines(costLines, out bool costResolved, out bool canAfford);
+
+            var matWrap = new VisualElement();
+            matWrap.style.display = _ewTab == 1 ? DisplayStyle.Flex : DisplayStyle.None;
 
             var bomCard = new VisualElement();
             bomCard.style.backgroundColor = new Color(0.075f, 0.095f, 0.125f, 0.94f);
@@ -4461,24 +4500,24 @@ namespace VoxelEngine.GridSystem.UI
             var bomBorder = new Color(1f, 1f, 1f, 0.07f);
             bomCard.style.borderTopColor = bomBorder; bomCard.style.borderBottomColor = bomBorder;
             bomCard.style.borderLeftColor = bomBorder; bomCard.style.borderRightColor = bomBorder;
-            bomCard.style.borderTopLeftRadius = 5; bomCard.style.borderTopRightRadius = 5;
-            bomCard.style.borderBottomLeftRadius = 5; bomCard.style.borderBottomRightRadius = 5;
+            bomCard.style.borderTopLeftRadius = 6; bomCard.style.borderTopRightRadius = 6;
+            bomCard.style.borderBottomLeftRadius = 6; bomCard.style.borderBottomRightRadius = 6;
             bomCard.style.paddingLeft = 10; bomCard.style.paddingRight = 10;
-            bomCard.style.paddingTop = 7; bomCard.style.paddingBottom = 6;
-            bomCard.style.marginBottom = 6;
+            bomCard.style.paddingTop = 8; bomCard.style.paddingBottom = 8;
+            bomCard.style.marginBottom = 8;
 
             var bomHdr = new VisualElement();
             bomHdr.style.flexDirection = FlexDirection.Row;
             bomHdr.style.justifyContent = Justify.SpaceBetween;
-            bomHdr.style.marginBottom = 5;
-            var bomTitle = new Label(ew.HasPaidSpec && ew.HasUncommittedChanges ? "BILL OF MATERIALS · REBUILD DELTA" : "BILL OF MATERIALS");
-            bomTitle.style.fontSize = 9;
+            bomHdr.style.marginBottom = 6;
+            var bomTitle = new Label($"BOM · {VoxelEngine.Maritime.GridEngineWorks.GetScaleLabel(s.scale)} ({VoxelEngine.Maritime.GridEngineWorks.GetScaleDimsLabel(s.scale)})");
+            bomTitle.style.fontSize = 10;
             bomTitle.style.unityFontStyleAndWeight = FontStyle.Bold;
-            bomTitle.style.color = new Color(0.62f, 0.72f, 0.82f);
+            bomTitle.style.color = new Color(0.68f, 0.78f, 0.88f);
             bomHdr.Add(bomTitle);
-            var fuelTag = new Label($"{s.fuel.DisplayName()}: {F(ew.FuelAvailableL, "0.#")} L · {F(b.fuelBurnLps * 60f, "0.0")} L/m");
+            var fuelTag = new Label($"{s.fuel.DisplayName()} · {F(b.fuelBurnLps * 60f, "0.0")} L/m");
             fuelTag.style.fontSize = 9;
-            fuelTag.style.color = ew.FuelAvailableL > 0.05f ? new Color(0.32f, 0.82f, 0.62f) : new Color(0.95f, 0.64f, 0.24f);
+            fuelTag.style.color = new Color(0.32f, 0.80f, 0.92f);
             bomHdr.Add(fuelTag);
             bomCard.Add(bomHdr);
 
@@ -4489,7 +4528,7 @@ namespace VoxelEngine.GridSystem.UI
                 row.style.flexDirection = FlexDirection.Row;
                 row.style.alignItems = Align.Center;
                 row.style.justifyContent = Justify.SpaceBetween;
-                row.style.paddingTop = 2; row.style.paddingBottom = 2;
+                row.style.paddingTop = 3; row.style.paddingBottom = 3;
 
                 var leftRow = new VisualElement();
                 leftRow.style.flexDirection = FlexDirection.Row;
@@ -4502,18 +4541,14 @@ namespace VoxelEngine.GridSystem.UI
                 ico.style.borderTopLeftRadius = 3; ico.style.borderTopRightRadius = 3;
                 ico.style.borderBottomLeftRadius = 3; ico.style.borderBottomRightRadius = 3;
                 if (line.item != null && line.item.icon != null)
-                {
                     ico.style.backgroundImage = new StyleBackground(line.item.icon);
-                }
                 else
-                {
                     ico.style.backgroundColor = new Color(0.18f, 0.24f, 0.30f, 0.9f);
-                }
                 leftRow.Add(ico);
 
                 var nm = new Label(line.label);
                 nm.style.fontSize = 11;
-                nm.style.color = new Color(0.86f, 0.91f, 0.95f);
+                nm.style.color = new Color(0.88f, 0.92f, 0.96f);
                 leftRow.Add(nm);
                 row.Add(leftRow);
 
@@ -4521,30 +4556,105 @@ namespace VoxelEngine.GridSystem.UI
                 rightRow.style.flexDirection = FlexDirection.Row;
                 rightRow.style.alignItems = Align.Center;
 
-                bool okLine = line.delta <= 0 || (line.item != null && line.have >= line.delta);
-                Color numCol = okLine ? new Color(0.22f, 0.84f, 0.58f) : new Color(0.96f, 0.52f, 0.30f);
+                var srcLbl = new Label($"({line.inBay} bay · {line.inPlayer} inv)");
+                srcLbl.style.fontSize = 9;
+                srcLbl.style.color = new Color(0.54f, 0.64f, 0.74f);
+                srcLbl.style.marginRight = 8;
+                rightRow.Add(srcLbl);
 
-                if (ew.HasPaidSpec && line.delta != 0)
-                {
-                    var dLbl = new Label(line.delta > 0 ? $"+{line.delta}" : $"{line.delta}");
-                    dLbl.style.fontSize = 10;
-                    dLbl.style.unityFontStyleAndWeight = FontStyle.Bold;
-                    dLbl.style.marginRight = 8;
-                    dLbl.style.color = line.delta > 0 ? numCol : new Color(0.32f, 0.80f, 0.94f);
-                    rightRow.Add(dLbl);
-                }
-
-                string qtyTxt = ew.HasPaidSpec ? $"{line.have} / {(line.delta > 0 ? line.delta : 0)}" : $"{line.have} / {line.need}";
-                if (ew.HasPaidSpec && line.delta <= 0) qtyTxt = $"paid {line.paid}";
-                var qty = new Label(qtyTxt);
+                bool okLine = line.item != null && line.have >= line.need;
+                var qty = new Label($"{line.have} / {line.need}");
                 qty.style.fontSize = 11;
                 qty.style.unityFontStyleAndWeight = FontStyle.Bold;
-                qty.style.color = ew.HasPaidSpec && line.delta < 0 ? new Color(0.32f, 0.80f, 0.94f) : numCol;
+                qty.style.color = okLine ? new Color(0.22f, 0.84f, 0.58f) : new Color(0.96f, 0.52f, 0.30f);
                 rightRow.Add(qty);
                 row.Add(rightRow);
                 bomCard.Add(row);
             }
-            scroll.Add(bomCard);
+
+            var depBtn = new Button(() => Mutate(() => ew.DepositNeededMaterials())) { text = "DEPOSIT NEEDED TO BAY" };
+            depBtn.style.height = 28;
+            depBtn.style.marginTop = 8;
+            depBtn.style.fontSize = 10;
+            depBtn.style.unityFontStyleAndWeight = FontStyle.Bold;
+            depBtn.style.backgroundColor = new Color(0.10f, 0.28f, 0.34f, 0.95f);
+            depBtn.style.color = new Color(0.84f, 0.95f, 1f);
+            depBtn.style.borderTopWidth = 1; depBtn.style.borderBottomWidth = 1;
+            depBtn.style.borderLeftWidth = 1; depBtn.style.borderRightWidth = 1;
+            var depBorder = new Color(0.24f, 0.72f, 0.86f, 0.45f);
+            depBtn.style.borderTopColor = depBorder; depBtn.style.borderBottomColor = depBorder;
+            depBtn.style.borderLeftColor = depBorder; depBtn.style.borderRightColor = depBorder;
+            depBtn.style.borderTopLeftRadius = 4; depBtn.style.borderTopRightRadius = 4;
+            depBtn.style.borderBottomLeftRadius = 4; depBtn.style.borderBottomRightRadius = 4;
+            bomCard.Add(depBtn);
+            matWrap.Add(bomCard);
+
+            // Persisted Parts Bay card (multi-trip stock & crafted Custom Engine outputs)
+            var bayCard = new VisualElement();
+            bayCard.style.backgroundColor = new Color(0.071f, 0.092f, 0.125f, 0.94f);
+            bayCard.style.borderTopWidth = 1; bayCard.style.borderBottomWidth = 1;
+            bayCard.style.borderLeftWidth = 1; bayCard.style.borderRightWidth = 1;
+            bayCard.style.borderTopColor = bomBorder; bayCard.style.borderBottomColor = bomBorder;
+            bayCard.style.borderLeftColor = bomBorder; bayCard.style.borderRightColor = bomBorder;
+            bayCard.style.borderTopLeftRadius = 6; bayCard.style.borderTopRightRadius = 6;
+            bayCard.style.borderBottomLeftRadius = 6; bayCard.style.borderBottomRightRadius = 6;
+            bayCard.style.paddingLeft = 10; bayCard.style.paddingRight = 10;
+            bayCard.style.paddingTop = 8; bayCard.style.paddingBottom = 8;
+
+            var bayHdr = new Label($"PARTS BAY ({ew.partsBay.CurrentWeightKg:0} / {VoxelEngine.Maritime.GridEngineWorks.BayMaxMassKg:0} kg) — click to collect");
+            bayHdr.style.fontSize = 9;
+            bayHdr.style.unityFontStyleAndWeight = FontStyle.Bold;
+            bayHdr.style.color = new Color(0.62f, 0.72f, 0.82f);
+            bayHdr.style.marginBottom = 6;
+            bayCard.Add(bayHdr);
+
+            int shown = 0;
+            for (int bi = 0; bi < ew.partsBay.Size; bi++)
+            {
+                var st = ew.partsBay.GetSlot(bi);
+                if (st == null || st.IsEmpty) continue;
+                shown++;
+                int capturedIdx = bi;
+                bool isEngine = st.payload is VoxelEngine.Maritime.CustomEnginePayload;
+                var slotBtn = new Button(() => Mutate(() => ew.WithdrawBaySlot(capturedIdx)));
+                slotBtn.style.flexDirection = FlexDirection.Row;
+                slotBtn.style.alignItems = Align.Center;
+                slotBtn.style.justifyContent = Justify.SpaceBetween;
+                slotBtn.style.paddingLeft = 8; slotBtn.style.paddingRight = 8;
+                slotBtn.style.paddingTop = 4; slotBtn.style.paddingBottom = 4;
+                slotBtn.style.marginBottom = 4;
+                slotBtn.style.backgroundColor = isEngine ? new Color(0.08f, 0.24f, 0.30f, 0.96f) : new Color(0.11f, 0.14f, 0.19f, 0.92f);
+                slotBtn.style.borderTopWidth = 1; slotBtn.style.borderBottomWidth = 1;
+                slotBtn.style.borderLeftWidth = isEngine ? 3 : 1; slotBtn.style.borderRightWidth = 1;
+                Color sc = isEngine ? new Color(0.24f, 0.78f, 0.94f, 0.85f) : new Color(1f, 1f, 1f, 0.08f);
+                slotBtn.style.borderTopColor = sc; slotBtn.style.borderBottomColor = sc;
+                slotBtn.style.borderLeftColor = sc; slotBtn.style.borderRightColor = sc;
+                slotBtn.style.borderTopLeftRadius = 4; slotBtn.style.borderTopRightRadius = 4;
+                slotBtn.style.borderBottomLeftRadius = 4; slotBtn.style.borderBottomRightRadius = 4;
+
+                var sl = new Label(VoxelEngine.Maritime.CustomEngineItems.DescribeStack(st));
+                sl.style.fontSize = 10;
+                sl.style.unityFontStyleAndWeight = isEngine ? FontStyle.Bold : FontStyle.Normal;
+                sl.style.color = isEngine ? new Color(0.86f, 0.97f, 1f) : new Color(0.84f, 0.89f, 0.94f);
+                slotBtn.Add(sl);
+
+                var cnt = new Label(isEngine ? "COLLECT" : $"×{st.count}");
+                cnt.style.fontSize = 10;
+                cnt.style.unityFontStyleAndWeight = FontStyle.Bold;
+                cnt.style.color = isEngine ? new Color(0.28f, 0.86f, 0.98f) : new Color(0.64f, 0.76f, 0.86f);
+                slotBtn.Add(cnt);
+                bayCard.Add(slotBtn);
+            }
+            if (shown == 0)
+            {
+                var emptyLbl = new Label("Bay empty — deposit parts for multi-trip crafting or collect finished engines here.");
+                emptyLbl.style.fontSize = 10;
+                emptyLbl.style.color = new Color(0.50f, 0.59f, 0.68f);
+                emptyLbl.style.whiteSpace = WhiteSpace.Normal;
+                bayCard.Add(emptyLbl);
+            }
+            matWrap.Add(bayCard);
+            scroll.Add(matWrap);
             right.Add(scroll);
 
             // Pinned non-overlapping status banner + primary actions footer
@@ -4558,8 +4668,7 @@ namespace VoxelEngine.GridSystem.UI
             banner.style.marginTop = 8;
             banner.style.marginBottom = 8;
             Color bAcc = !b.IsMechanicallyValid ? new Color(0.95f, 0.34f, 0.28f)
-                : (!costResolved || !canAfford) && (!ew.Built || ew.HasUncommittedChanges) ? new Color(0.96f, 0.52f, 0.30f)
-                : ew.OutOfFuel ? new Color(0.96f, 0.58f, 0.22f)
+                : (!costResolved || !canAfford) && _ewTab == 1 ? new Color(0.96f, 0.52f, 0.30f)
                 : b.airStarved ? new Color(0.96f, 0.68f, 0.20f)
                 : new Color(0.18f, 0.82f, 0.56f);
             banner.style.backgroundColor = new Color(bAcc.r * 0.24f, bAcc.g * 0.24f, bAcc.b * 0.24f, 0.90f);
@@ -4568,22 +4677,18 @@ namespace VoxelEngine.GridSystem.UI
             string bannerMsg;
             if (!b.IsMechanicallyValid)
                 bannerMsg = $"MECHANICAL FAULT: {b.primaryMechRefusal}";
+            else if (!string.IsNullOrEmpty(ew.LastCraftMessage) && _ewTab == 1)
+                bannerMsg = ew.LastCraftMessage;
             else if (!costResolved)
-                bannerMsg = "MISSING ITEM DEFINITIONS — verify world item registry";
-            else if ((!ew.Built || ew.HasUncommittedChanges) && !canAfford)
-                bannerMsg = ew.Built ? "MISSING MATERIALS for rebuild delta (current build stays mounted)" : "MISSING MATERIALS — gather items in inventory or grid cargo";
-            else if (ew.OutOfFuel)
-                bannerMsg = $"OUT OF FUEL — add {s.fuel.DisplayName()} to connected grid tank";
+                bannerMsg = "MISSING ITEM DEFINITIONS — verify persistence catalog";
+            else if (ew.TestRunning)
+                bannerMsg = "FREE TEST RUN — previewing spin, heat & balance sheet (no fuel consumed)";
             else if (b.airStarved)
-                bannerMsg = ew.Built ? "Built / Valid Spec — Needs Air/O2 to Run" : "Mechanically Valid — BUILD SPEC ready; needs Air/O2 to Run";
-            else if (ew.Running)
-                bannerMsg = $"RUNNING — {F(b.actualPowerKw, "0")} kW to grid · {F(ew.LiveFuelBurnLps * 60f, "0.0")} L/m {s.fuel.DisplayName()}";
-            else if (ew.HasUncommittedChanges)
-                bannerMsg = totalPosDelta > 0 ? "MODIFIED SPEC — click REBUILD (DELTA) to apply changes" : "MODIFIED SPEC — click REBUILD (DELTA) to refund surplus";
-            else if (ew.Built)
-                bannerMsg = ew.FuelAvailableL > 0.05f ? "SPEC BUILT — ready to run" : $"SPEC BUILT — needs {s.fuel.DisplayName()} in grid tank";
+                bannerMsg = "Valid Spec — Needs Air/O2 to Test Run (CRAFT ENGINE still available when stocked)";
+            else if (!canAfford)
+                bannerMsg = "TEST RUN is free · Gather materials in inventory or Parts Bay to craft";
             else
-                bannerMsg = "SPEC VALID — click BUILD SPEC to consume materials & mount";
+                bannerMsg = $"READY TO CRAFT — {VoxelEngine.Maritime.GridEngineWorks.GetScaleLabel(s.scale)} {VoxelEngine.Maritime.GridEngineWorks.GetLayoutNote(s.config, s.cylinders)}";
 
             var bannerLbl = new Label(bannerMsg);
             bannerLbl.style.fontSize = 11;
@@ -4617,40 +4722,24 @@ namespace VoxelEngine.GridSystem.UI
                 return btn;
             }
 
-            bool needsCommit = !ew.Built || ew.HasUncommittedChanges;
-            bool buildEnabled = b.IsMechanicallyValid && costOk && needsCommit;
-            string buildCaption = !b.IsMechanicallyValid ? "FAULT"
-                : !costOk && needsCommit ? "MISSING MATERIALS"
-                : ew.Built && ew.HasUncommittedChanges ? "REBUILD (DELTA)"
-                : ew.Built ? "SPEC MOUNTED"
-                : "BUILD SPEC";
-
-            var buildBtn = PrimaryBtn(buildCaption, buildEnabled,
-                new Color(0.08f, 0.42f, 0.52f), Color.white,
-                () => Mutate(() => ew.TryCommitBuild(out _)));
-            buildBtn.style.marginRight = 8;
-            actions.Add(buildBtn);
-
-            bool runEnabled = ew.Running || (ew.Built && b.CanRun && ew.FuelAvailableL > 0.01f);
-            string runCaption = ew.Running ? "STOP ENGINE"
-                : ew.OutOfFuel || (ew.Built && ew.FuelAvailableL <= 0.01f) ? "OUT OF FUEL"
-                : "RUN ENGINE";
-            var runBtn = PrimaryBtn(runCaption, runEnabled,
-                ew.Running ? new Color(0.64f, 0.16f, 0.15f) : new Color(0.08f, 0.48f, 0.34f),
+            // Free prototype dyno run (zero materials required)
+            bool runEnabled = ew.TestRunning || b.CanRun;
+            var runBtn = PrimaryBtn(ew.TestRunning ? "STOP TEST" : "TEST RUN",
+                runEnabled,
+                ew.TestRunning ? new Color(0.64f, 0.16f, 0.15f) : new Color(0.08f, 0.48f, 0.34f),
                 Color.white,
-                () => Mutate(() => ew.SetRunning(!ew.Running)));
+                () => Mutate(() => ew.SetRunning(!ew.TestRunning)));
+            runBtn.style.marginRight = 8;
             actions.Add(runBtn);
 
-            if (ew.HasPaidSpec)
-            {
-                var disBtn = PrimaryBtn("DISMANTLE", true,
-                    new Color(0.28f, 0.14f, 0.16f), new Color(0.95f, 0.68f, 0.64f),
-                    () => Mutate(() => ew.Dismantle()));
-                disBtn.style.flexGrow = 0;
-                disBtn.style.width = 96;
-                disBtn.style.marginLeft = 8;
-                actions.Add(disBtn);
-            }
+            bool craftEnabled = b.IsMechanicallyValid && costOk;
+            string craftCaption = !b.IsMechanicallyValid ? "FAULT"
+                : !costOk ? "MISSING MATERIALS"
+                : "CRAFT ENGINE";
+            var craftBtn = PrimaryBtn(craftCaption, craftEnabled,
+                new Color(0.08f, 0.42f, 0.52f), Color.white,
+                () => Mutate(() => { ew.TryCraftEngine(out _); _ewTab = 1; }));
+            actions.Add(craftBtn);
             right.Add(actions);
 
             body.Add(right);

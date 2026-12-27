@@ -1638,29 +1638,7 @@ namespace VoxelEngine.Persistence
         /// ports are recorded here.</summary>
         private static void CaptureMaritimePorts(GameObject go, SavedPlacedBlock entry)
         {
-            var engine = go.GetComponentInChildren<VoxelEngine.Maritime.GridMaritimeEngine>(true);
-            if (engine != null)
-            {
-                var records = engine.CaptureVariablePorts();
-                if (records == null || records.Count == 0) return;
-                var saved = new SavedMaritimePorts();
-                for (int i = 0; i < records.Count; i++)
-                {
-                    var r = records[i];
-                    if (r == null) continue;
-                    saved.ports.Add(new SavedVariablePort
-                    {
-                        service = r.service,
-                        localPos = r.localPos,
-                        localOutward = r.localOutward
-                    });
-                }
-                entry.maritimePorts = saved;
-                return;
-            }
-
             // Reuse the same additive port payload for grid tank variable ports.
-            // service stores GridTankPortFamily (0=Liquid, 1=Gas) for tank blocks.
             var tankPorts = go.GetComponentInChildren<VoxelEngine.GridSystem.GridTankVariablePorts>(true);
             if (tankPorts == null || !tankPorts.HasRecords) return;
             var tankRecords = tankPorts.CaptureRecords();
@@ -2129,17 +2107,6 @@ namespace VoxelEngine.Persistence
                 return sc;
             }
 
-            var maritimeEngine = go.GetComponentInChildren<VoxelEngine.Maritime.GridMaritimeEngine>();
-            if (maritimeEngine != null)
-            {
-                // Solid-fuel hopper FIRST, module sockets second — legacy saves
-                // (fuel-only, no containerSizes) line up with the first container.
-                var engineModules = maritimeEngine.GetModuleSlots();
-                if (maritimeEngine.SolidFuelInput != null || engineModules != null)
-                    return SerializeMulti(maritimeEngine.SolidFuelInput, engineModules);
-                return null;
-            }
-
             var maritimeGenerator = go.GetComponentInChildren<VoxelEngine.Maritime.GridMaritimeGenerator>();
             if (maritimeGenerator != null)
             {
@@ -2357,6 +2324,12 @@ namespace VoxelEngine.Persistence
                 }
                 else if (payload.upgrades != null && payload.upgrades.Count > 0)
                     Debug.LogWarning("[WorldState] Packed drawer upgrade nesting exceeded the safe save limit; deeper upgrades were skipped.");
+            }
+            // 19.0.0: custom engine assembly payload (full EngineWorksSpec + EngineScale).
+            if (s != null && s.payload is VoxelEngine.Maritime.CustomEnginePayload cePayload)
+            {
+                saved.hasCustomEnginePayload = true;
+                saved.customEngineJson = JsonUtility.ToJson(cePayload);
             }
             return saved;
         }
@@ -2812,13 +2785,6 @@ namespace VoxelEngine.Persistence
                 savedBlock.flareStackGasDumped = flareBlock.TotalGasBurned;
                 savedBlock.flareStackLiquidDumped = flareBlock.TotalLiquidBurned;
             }
-            else if (block is VoxelEngine.Maritime.GridMaritimeEngine airModeEngine)
-            {
-                // Which policy the engine follows when its plumbed line runs dry is a
-                // player decision, so it survives a reload like any other setting.
-                savedBlock.hasEngineAirModeState = true;
-                savedBlock.engineAirFallback = airModeEngine.allowAirFallbackOnStarvedLine;
-            }
 
             if (block is VoxelEngine.GridSystem.GridTrainScheduleBlock scheduleBlock)
             {
@@ -2858,8 +2824,8 @@ namespace VoxelEngine.Persistence
             if (block is VoxelEngine.Maritime.GridEngineWorks ewBlock)
             {
                 var s = ewBlock.Spec;
-                var ps = ewBlock.PaidSpec;
                 savedBlock.hasEngineWorksState = true;
+                savedBlock.ewScale = (int)s.scale;
                 savedBlock.ewConfig = (int)s.config;
                 savedBlock.ewCylinders = s.cylinders;
                 savedBlock.ewBoreStroke = (int)s.boreStroke;
@@ -2868,18 +2834,17 @@ namespace VoxelEngine.Persistence
                 savedBlock.ewCompression = s.compressionRatio;
                 savedBlock.ewCooling = (int)s.cooling;
                 savedBlock.ewAllowAirFallback = s.allowAirFallback;
-                savedBlock.ewBuilt = ewBlock.Built;
-                savedBlock.ewRunning = ewBlock.Running;
-                savedBlock.ewHasPaidSpec = ewBlock.HasPaidSpec;
-                savedBlock.ewPaidConfig = (int)ps.config;
-                savedBlock.ewPaidCylinders = ps.cylinders;
-                savedBlock.ewPaidBoreStroke = (int)ps.boreStroke;
-                savedBlock.ewPaidIntakeLitres = ps.intakeLitres;
-                savedBlock.ewPaidFuel = (int)ps.fuel;
-                savedBlock.ewPaidCompression = ps.compressionRatio;
-                savedBlock.ewPaidCooling = (int)ps.cooling;
-                savedBlock.ewPaidAllowAirFallback = ps.allowAirFallback;
-                savedBlock.ewOutOfFuel = ewBlock.OutOfFuel;
+                savedBlock.ewRunning = ewBlock.TestRunning;
+                ewBlock.EnsurePartsBay();
+                savedBlock.ewPartsBayJson = JsonUtility.ToJson(SerializeContainer(ewBlock.partsBay));
+            }
+            else if (block is VoxelEngine.Maritime.GridCustomEngine customEngBlock)
+            {
+                savedBlock.hasCustomEngineState = true;
+                savedBlock.ceSpecJson = JsonUtility.ToJson(customEngBlock.Spec);
+                savedBlock.ceInstanceId = customEngBlock.instanceId ?? "";
+                savedBlock.ceRunning = customEngBlock.Running;
+                savedBlock.ceOutOfFuel = customEngBlock.OutOfFuel;
             }
 
             if (block is VoxelEngine.GridSystem.GridSteamEngine engineBlock)
@@ -3052,9 +3017,6 @@ namespace VoxelEngine.Persistence
                 restoredPayload.SetDirective((ClimateDirective)saved.satelliteDirective);
                 restoredPayload.SetRelayUpgrade((SatelliteRelayUpgrade)saved.satelliteRelayUpgrade);
             }
-            else if (saved.hasEngineAirModeState
-                && block is VoxelEngine.Maritime.GridMaritimeEngine restoredEngine)
-                restoredEngine.allowAirFallbackOnStarvedLine = saved.engineAirFallback;
             else if (saved.hasGasVentState && block is VoxelEngine.Gas.GasVent restoredVent)
             {
                 restoredVent.open = saved.gasVentOpen;
@@ -3137,6 +3099,7 @@ namespace VoxelEngine.Persistence
             {
                 var s = new VoxelEngine.Maritime.EngineWorksSpec
                 {
+                    scale = (VoxelEngine.Maritime.EngineScale)saved.ewScale,
                     config = (VoxelEngine.Maritime.EngineConfiguration)saved.ewConfig,
                     cylinders = saved.ewCylinders,
                     boreStroke = (VoxelEngine.Maritime.EngineBoreStroke)saved.ewBoreStroke,
@@ -3146,20 +3109,27 @@ namespace VoxelEngine.Persistence
                     cooling = (VoxelEngine.Maritime.EngineCooling)saved.ewCooling,
                     allowAirFallback = saved.ewAllowAirFallback,
                 };
-                var ps = saved.ewHasPaidSpec
-                    ? new VoxelEngine.Maritime.EngineWorksSpec
+                restoredEw.EnsurePartsBay();
+                if (!string.IsNullOrEmpty(saved.ewPartsBayJson))
+                {
+                    try
                     {
-                        config = (VoxelEngine.Maritime.EngineConfiguration)saved.ewPaidConfig,
-                        cylinders = saved.ewPaidCylinders,
-                        boreStroke = (VoxelEngine.Maritime.EngineBoreStroke)saved.ewPaidBoreStroke,
-                        intakeLitres = saved.ewPaidIntakeLitres,
-                        fuel = (VoxelEngine.Items.LiquidType)saved.ewPaidFuel,
-                        compressionRatio = saved.ewPaidCompression,
-                        cooling = (VoxelEngine.Maritime.EngineCooling)saved.ewPaidCooling,
-                        allowAirFallback = saved.ewPaidAllowAirFallback,
+                        var sc = JsonUtility.FromJson<SavedContainer>(saved.ewPartsBayJson);
+                        if (sc != null) DeserializeInto(restoredEw.partsBay, sc);
                     }
-                    : s;
-                restoredEw.RestoreState(s, saved.ewBuilt, saved.ewRunning, saved.ewHasPaidSpec, ps, saved.ewOutOfFuel);
+                    catch { /* empty bay on corrupt JSON */ }
+                }
+                restoredEw.RestoreState(s, saved.ewRunning);
+            }
+            else if (saved.hasCustomEngineState && block is VoxelEngine.Maritime.GridCustomEngine restoredCe)
+            {
+                var s = VoxelEngine.Maritime.EngineWorksSpec.Default;
+                if (!string.IsNullOrEmpty(saved.ceSpecJson))
+                {
+                    try { s = JsonUtility.FromJson<VoxelEngine.Maritime.EngineWorksSpec>(saved.ceSpecJson); }
+                    catch { /* fall back to default */ }
+                }
+                restoredCe.RestoreState(s, saved.ceInstanceId, saved.ceRunning, saved.ceOutOfFuel);
             }
         }
 
@@ -5246,21 +5216,6 @@ namespace VoxelEngine.Persistence
         private static void RestoreMaritimePorts(GameObject go, SavedMaritimePorts saved)
         {
             if (saved == null || saved.ports == null || saved.ports.Count == 0) return;
-            var engine = go.GetComponentInChildren<VoxelEngine.Maritime.GridMaritimeEngine>(true);
-            if (engine != null)
-            {
-                var records = new List<VoxelEngine.Maritime.VariablePortRecord>(saved.ports.Count);
-                for (int i = 0; i < saved.ports.Count; i++)
-                {
-                    var p = saved.ports[i];
-                    if (p == null) continue;
-                    records.Add(new VoxelEngine.Maritime.VariablePortRecord(
-                        (VoxelEngine.Maritime.PortService)p.service, p.localPos, p.localOutward));
-                }
-                engine.RestoreVariablePorts(records);
-                return;
-            }
-
             var tankBlock = go.GetComponentInChildren<VoxelEngine.GridSystem.GridBlock>(true);
             if (tankBlock == null) return;
             bool isTank = tankBlock is VoxelEngine.GridSystem.GridLiquidTank
@@ -5849,17 +5804,6 @@ namespace VoxelEngine.Persistence
                 return;
             }
 
-            var maritimeEngine = go.GetComponentInChildren<VoxelEngine.Maritime.GridMaritimeEngine>();
-            if (maritimeEngine != null)
-            {
-                maritimeEngine.EnsureSolidFuelInput();
-                maritimeEngine.EnsureModuleSlots();
-                // Legacy saves hold only the fuel hopper (no containerSizes):
-                // they fill the first container and leave the module slots empty.
-                DeserializeMulti(sc, maritimeEngine.SolidFuelInput, maritimeEngine.ModuleSlots);
-                return;
-            }
-
             var maritimeGenerator = go.GetComponentInChildren<VoxelEngine.Maritime.GridMaritimeGenerator>();
             if (maritimeGenerator != null)
             {
@@ -6039,6 +5983,12 @@ namespace VoxelEngine.Persistence
             {
                 try { stack.payload = JsonUtility.FromJson<VoxelEngine.Storage.DiskData>(e.diskDataJson); }
                 catch { /* corrupt payload: the disk comes back empty, never crashes the load */ }
+            }
+            // 19.0.0: rebuild a Custom Engine Assembly payload from JSON.
+            if (e.hasCustomEnginePayload && !string.IsNullOrEmpty(e.customEngineJson))
+            {
+                try { stack.payload = JsonUtility.FromJson<VoxelEngine.Maritime.CustomEnginePayload>(e.customEngineJson); }
+                catch { /* corrupt payload: ignore cleanly */ }
             }
             return stack;
         }
@@ -6371,8 +6321,9 @@ namespace VoxelEngine.Persistence
             // Additive 18.45.1: GridPortableReactor partial pellet burn timer.
             public bool hasGridReactorState;
             public float gridReactorBurnTimer;
-            // Additive 18.47.0 / 18.49.0: GridEngineWorks spec, paid BOM snapshot & fuel state.
+            // 19.0.0: GridEngineWorks workbench spec + persisted Parts Bay + GridCustomEngine state.
             public bool hasEngineWorksState;
+            public int ewScale;
             public int ewConfig;
             public int ewCylinders;
             public int ewBoreStroke;
@@ -6381,18 +6332,13 @@ namespace VoxelEngine.Persistence
             public float ewCompression;
             public int ewCooling;
             public bool ewAllowAirFallback;
-            public bool ewBuilt;
             public bool ewRunning;
-            public bool ewHasPaidSpec;
-            public int ewPaidConfig;
-            public int ewPaidCylinders;
-            public int ewPaidBoreStroke;
-            public float ewPaidIntakeLitres;
-            public int ewPaidFuel;
-            public float ewPaidCompression;
-            public int ewPaidCooling;
-            public bool ewPaidAllowAirFallback;
-            public bool ewOutOfFuel;
+            public string ewPartsBayJson = "";
+            public bool hasCustomEngineState;
+            public string ceSpecJson = "";
+            public string ceInstanceId = "";
+            public bool ceRunning;
+            public bool ceOutOfFuel;
             public bool hasGridDisplayState;
             public int gridDisplayKind;
             public int gridDisplaySource;
@@ -6914,6 +6860,9 @@ namespace VoxelEngine.Persistence
             public bool hasPatternPayload;
             public string patternRecipeId = "";
             public string patternOutputItemId = "";
+            // 19.0.0: custom engine assembly payload (full EngineWorksSpec + EngineScale).
+            public bool hasCustomEnginePayload;
+            public string customEngineJson = "";
             public bool isPackedDrawer;
             public string packedOriginalItemId;
             public string drawerInstanceId;

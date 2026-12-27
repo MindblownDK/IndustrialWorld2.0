@@ -3884,6 +3884,23 @@ namespace VoxelEngine.Player
         {
             if (block == null) return;
             string blockName = block.blockName;
+
+            // 19.0.0: Custom Engine returns the exact CustomEnginePayload ItemStack once (zero dupes).
+            if (block is VoxelEngine.Maritime.GridCustomEngine customEngine)
+            {
+                var stack = customEngine.TryTakeReturnStack(block.SourceItem as VoxelEngine.GridSystem.GridBlockItem);
+                if (stack != null && !stack.IsEmpty)
+                {
+                    var left = inventory.container.Insert(stack);
+                    if (left != null && !left.IsEmpty)
+                        VoxelEngine.Items.DroppedItem.Spawn(left, block.transform.position + Vector3.up * 0.6f, Vector3.up);
+                    VoxelEngine.UI.BuildFeedbackHud.Show(
+                        $"{verb} {blockName}", $"+1 {VoxelEngine.Maritime.CustomEngineItems.DescribeStack(stack)}",
+                        stack.item != null ? stack.item.icon : null, VoxelEngine.UI.UITheme.AccentOrange);
+                }
+                return;
+            }
+
             VoxelEngine.GridSystem.GridBlockItem foundItem = block.SourceItem as VoxelEngine.GridSystem.GridBlockItem;
 
             if (foundItem == null)

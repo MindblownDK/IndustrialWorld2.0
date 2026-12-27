@@ -161,7 +161,7 @@ namespace VoxelEngine.EditorTools
             {
                 string engPath = AssetDatabase.GUIDToAssetPath(engGuid);
                 var engAsset = AssetDatabase.LoadAssetAtPath<GameObject>(engPath);
-                if (engAsset == null || engAsset.GetComponent<VoxelEngine.Maritime.GridMaritimeEngine>() == null) continue;
+                if (engAsset == null || engAsset.GetComponent<VoxelEngine.Maritime.GridCustomEngine>() == null) continue;
                 enginePanels++;
             }
 

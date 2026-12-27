@@ -64,7 +64,7 @@ namespace VoxelEngine.Fluids
                                  || block is VoxelEngine.GridSystem.GridAutoTreeFarm
                                  || block is VoxelEngine.GridSystem.GridRefinery
                                  || block is VoxelEngine.GridSystem.GridChemicalPlant
-                                 || block is VoxelEngine.Maritime.GridMaritimeEngine
+                                 || block is VoxelEngine.Maritime.GridCustomEngine
                                  || block is VoxelEngine.Maritime.GridMarineWaterPump;
                     bool connectedPipe = block.GetComponentInChildren<WaterPipe>(true) != null;
                     // Also treat world-side fluid nodes (WaterTank/WaterPump) as

@@ -158,7 +158,7 @@ namespace VoxelEngine.Maritime
         /// silently starves the engine. Priority is (1) the fitting the player actually
         /// aimed at, (2) what the run they are extending carries, (3) the oxygen feed.
         /// </summary>
-        public static PortService ResolveGasService(GridEntity grid, GridMaritimeEngine engine,
+        public static PortService ResolveGasService(GridEntity grid, GridCustomEngine engine,
             MaritimeVariablePorts vports, Vector3 hitPoint, float reach)
         {
             // 1 — a pipe dropped on this engine's own exhaust-output flange is a gas run
@@ -189,9 +189,9 @@ namespace VoxelEngine.Maritime
         }
 
         /// <summary>The nearest player-installed port of any service at a world point.</summary>
-        public static Transform FindInstalledPortNear(GridMaritimeEngine engine, Vector3 worldPoint, float maxDistance)
+        public static Transform FindInstalledPortNear(GridCustomEngine engine, Vector3 worldPoint, float maxDistance)
         {
-            var vports = engine != null ? engine.VariablePorts : null;
+            MaritimeVariablePorts vports = engine != null ? engine.GetComponent<MaritimeVariablePorts>() : null;
             return vports != null ? vports.FindExistingNear(worldPoint, maxDistance, PortService.None) : null;
         }
 
@@ -208,17 +208,18 @@ namespace VoxelEngine.Maritime
             return PortService.Oxygen;
         }
 
-        public static bool IsServiceAllowed(EngineTier tier, PortService s)
+        public static bool IsServiceAllowed(EngineScale tier, PortService s)
         {
             switch (tier)
             {
-                case EngineTier.Small:
+                case EngineScale.Small:
                     // The Crude engine takes no liquid feeds, but exhaust routing is not a
                     // feed: without it the smallest engine could never be plumbed into a
                     // disposal line, which is exactly what the gas vent is for.
                     return s == PortService.Oxygen || s == PortService.Item || s == PortService.Exhaust;
-                case EngineTier.Medium:
-                case EngineTier.Giant:
+                case EngineScale.Medium:
+                case EngineScale.Massive:
+                case EngineScale.Large:
                     return s == PortService.Fuel || s == PortService.Coolant
                         || s == PortService.Oxygen || s == PortService.Exhaust;
                 default:
@@ -463,21 +464,21 @@ namespace VoxelEngine.Maritime
         }
 
         /// <summary>Plan a liquid / gas / item pipe attachment onto an engine surface.</summary>
-        public static Plan PlanPipe(GridEntity grid, GridMaritimeEngine engine, PipeFamily family,
+        public static Plan PlanPipe(GridEntity grid, GridCustomEngine engine, PipeFamily family,
             Vector3 hitPointWorld, Vector3 hitNormalWorld, float detailCell)
         {
             var plan = new Plan();
             if (grid == null || engine == null) return plan;
 
-            var vports = engine.VariablePorts;
+            var vports = engine.GetComponent<MaritimeVariablePorts>();
             float reach = detailCell * 1.5f;
-            PortService service = ResolveService(family, grid, vports, engine.tier, hitPointWorld, engine, reach);
+            PortService service = ResolveService(family, grid, vports, engine.Scale, hitPointWorld, engine, reach);
             plan.service = service;
 
             // This engine tier doesn't offer that service (e.g. a liquid pipe on the
             // solid-fuel Crude engine) — decline so placement falls through to a normal
             // detail-lattice pipe instead of forcing an unsupported port.
-            if (!MaritimeVariablePorts.IsServiceAllowed(engine.tier, service)) return plan;
+            if (!MaritimeVariablePorts.IsServiceAllowed(engine.Scale, service)) return plan;
 
             // A player-installed variable port is a single-pipe service socket.
             // Do NOT re-snap additional pipes to it: that made multiple pipes try to
@@ -524,7 +525,7 @@ namespace VoxelEngine.Maritime
         // as bolted to the engine — never floating off the collider). The pipe hub
         // claims the detail cell just OUTSIDE the surface; the caller snaps the hub
         // onto that lattice cell so placement is fine-grid aligned.
-        private static void FillSeatFromSurface(GridEntity grid, GridMaritimeEngine engine,
+        private static void FillSeatFromSurface(GridEntity grid, GridCustomEngine engine,
             Vector3 hitPointWorld, Vector3 hitNormalWorld, float detailCell, ref Plan plan)
         {
             Vector3 outWorld = SnapOutwardToWorld(grid, hitNormalWorld);
@@ -552,7 +553,7 @@ namespace VoxelEngine.Maritime
 
         // When reusing an existing dynamic port, seat the pipe one stub-distance beyond
         // the port along its authored outward (identical look to a fresh port).
-        private static void FillSeatFromPort(GridEntity grid, GridMaritimeEngine engine,
+        private static void FillSeatFromPort(GridEntity grid, GridCustomEngine engine,
             Transform port, float detailCell, ref Plan plan)
         {
             Vector3 outWorld = MaritimePorts.PortOutwardWorld(port, engine.transform.up);
@@ -582,8 +583,8 @@ namespace VoxelEngine.Maritime
 
         // ── Service resolution ────────────────────────────────────────
         private static PortService ResolveService(PipeFamily family, GridEntity grid,
-            MaritimeVariablePorts vports, EngineTier tier, Vector3 hitPoint,
-            GridMaritimeEngine engine, float reach)
+            MaritimeVariablePorts vports, EngineScale tier, Vector3 hitPoint,
+            GridCustomEngine engine, float reach)
         {
             switch (family)
             {

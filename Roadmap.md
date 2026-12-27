@@ -1,8 +1,8 @@
 # 🏭 IndustrialCrusaders — Factory-Forward Development Roadmap
 
 **Branch:** `Dev`  
-**Current Version:** `18.49.0`
-**Roadmap Version:** `18.49.0`
+**Current Version:** `19.0.0`
+**Roadmap Version:** `19.0.0`
 **Date:** 26-12-2026
 **Status:** Working dev version.
 **Release Notes:** [`Changelog.md`](Changelog.md)
@@ -30,6 +30,11 @@
 
 ## 0. Recently Done
 
+### 19.0.0 - Engine Works Sole Engine Factory, Scale Tiers & Custom Engine Items
+- Added first-class EngineScale tiers (Small 1x1x1, Medium 1x1x2, Large 2x2x3, Massive 3x3x5) scaling visuals, colliders, multi-block GridEntity footprints, displacement, kW/Nm, cooling, heat, mass, BOM costs, and studio camera framing
+- Removed legacy standalone GridMaritimeEngine (Crude, HFO, MGO) and its recipes/callers while keeping GridHydrogenEngine, Gas/HydrogenEngine, GridSteamEngine, and EngineModuleItem; migrated shared thermal constants to GridCustomEngine
+- Added free studio TEST RUN, persisted 36-slot internal Parts Bay (bay-first consumption, Deposit Needed, output overflow), and gitem_custom_engine crafting with CustomEnginePayload persistence, dual propulsion/watts output, host-authoritative 0.2 s fuel burn, and one-shot dismantle return
+
 ### 18.49.0 - Engine Works Material Costs, Rebuild Deltas & Fuel-Burning Power
 - Added pure ComputeBuildCost using five existing repo items (item_steelplate, iron_plate, iron_gear, copper_wire, item_circuit/item_advcircuit), starting placed blocks unbuilt while keeping the studio free to prototype
 - Wired atomic player + same-grid IGridItemStore consumption, persisted _paidSpec delta rebuilds, and one-shot Dismantle/OnRemoved refunds with a compact Bill of Materials card in GridBlockUI
@@ -49,11 +54,6 @@
 - Fixed camera-basis RMB/MMB pan sign and Y-down PointerMoveEvent fallback parity in EngineWorksStudioView
 - Baked exact per-renderer MinY bounds to lift exploded sub-assemblies clear of the plinth and block floor with camera tracking and soft fading contact shadow
 - Centered CrankPivot and AuxPulleys on local Z axes, constrained piston/rod kinematics to bank-local bores, capped tubes/fuel rails/plenum, added rear bellhousing collar, and built a closed tangent-arc serpentine belt loop
-
-### 18.48.2 - Engine Works Root-Cause Fixes & Obsidian Studio UI
-- Excluded GridEngineWorks from GameUIController 4 Hz rebuilds and added ~60 Hz Mouse.current drag latch with dynamic RenderTexture sizing
-- Fixed procedural mesh winding (EnsureOutwardClosed/EnsureOutwardRadial), forced opaque URP Lit materials, and tightened high-cylinder proportions
-- Fixed unmounted Grid == null air check via PressureRules.SampleAmbient, decoupled BUILD SPEC from live air, added rated vs actual output, and upgraded to responsive 94%x92% obsidian studio UI
 
 ### Locked Decisions
 - **Networking stack:** Fish-Net (free, MIT, actively maintained, better performance headroom than Mirror, cleaner API than NGO for this scale).

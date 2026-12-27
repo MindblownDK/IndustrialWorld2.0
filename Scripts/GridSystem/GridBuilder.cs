@@ -1523,6 +1523,15 @@ namespace VoxelEngine.GridSystem
                 CockpitShellBuilder.AppendAdditionalFootprintOffsets(
                     CockpitShellBuilder.SelectedStyle, localRotation, offsets);
             }
+            else if (item.itemId == VoxelEngine.Maritime.CustomEngineItems.ItemId)
+            {
+                var scale = VoxelEngine.Maritime.EngineScale.Small;
+                var inv = VoxelEngine.UI.GameUIController.Instance != null ? VoxelEngine.UI.GameUIController.Instance.inventory : null;
+                var held = inv != null ? inv.ActiveStack : null;
+                if (held != null && held.payload is VoxelEngine.Maritime.CustomEnginePayload cep)
+                    scale = cep.spec.scale;
+                VoxelEngine.Maritime.GridEngineWorks.AppendFootprintOffsets(scale, localRotation, offsets);
+            }
         }
 
         private static bool HasPrecisionFootprintConflict(
@@ -1678,87 +1687,10 @@ namespace VoxelEngine.GridSystem
                     return;
                 }
 
-                if (hitBlock is GridMaritimeEngine)
+                if (hitBlock is GridCustomEngine)
                 {
-                    bool snapped = TryGetGridVariablePortSnap(grid, hitBlock, family, hit, false,
-                        out string feedback,
-                        out Vector3Int precisionPos, out Vector3Int hostStructuralPos, out Vector3Int faceAxis,
-                        out Vector3 anchorLocal,
-                        out Vector3 portLocalPos, out Vector3 portOutLocal, out bool portIsNew, out int portService);
-
-                    // Over-cap case: show red ghost + feedback, don't fall through to free placement
-                    if (s_portCapBlocked)
-                    {
-                        ShowPrecisionLattice(grid, hostStructuralPos != default ? hostStructuralPos : grid.WorldToGrid(hit.point), faceAxis != default ? faceAxis : SnapMountAxis(grid, hit.normal));
-                        float cs = GridSize.Small.CellSize();
-                        Vector3 local = grid.transform.InverseTransformPoint(hit.point);
-                        Vector3Int fallbackPrec = new(
-                            Mathf.RoundToInt(local.x / cs),
-                            Mathf.RoundToInt(local.y / cs),
-                            Mathf.RoundToInt(local.z / cs));
-                        Vector3 worldPosFallback = grid.transform.TransformPoint((Vector3)fallbackPrec * cs);
-                        Quaternion rotFallback = grid.transform.rotation * Quaternion.Euler(_rotSteps.x * 90f, _rotSteps.y * 90f, _rotSteps.z * 90f);
-                        ShowGhost(item, worldPosFallback, rotFallback, valid: false);
-                        ShowGhostPortRingForBlock(hitBlock, portLocalPos, portOutLocal, isBlocked: true);
-                        if (GameSettings.WasPressed(InputAction.Build) && Time.unscaledTime - _portCapFeedbackAt >= PortCapFeedbackInterval)
-                        {
-                            _portCapFeedbackAt = Time.unscaledTime;
-                            VoxelEngine.UI.BuildFeedbackHud.Show(
-                                $"{s_portCapPipeFamily} pipe reached",
-                                s_portCapReason ?? "Port already connected",
-                                item.icon,
-                                new Color(0.90f, 0.30f, 0.20f));
-                        }
-                        return;
-                    }
-
-                    if (snapped)
-                    {
-                        ShowPrecisionLattice(grid, hostStructuralPos, faceAxis);
-                        Vector3 worldPos = grid.transform.TransformPoint(anchorLocal);
-                        Quaternion rotation = grid.transform.rotation * Quaternion.Euler(_rotSteps.x * 90f, _rotSteps.y * 90f, _rotSteps.z * 90f);
-                        ShowGhost(item, worldPos, rotation, valid: true);
-                        // Port ghost follows pipe ghost - anchored to engine chassis, not rigidbody root
-                        ShowGhostPortRingForBlock(hitBlock, portLocalPos, portOutLocal, isBlocked: false, service: portService);
-
-                        if (GameSettings.WasPressed(InputAction.Build))
-                        {
-                            // Commit path
-                            bool commitSnapped = TryGetGridVariablePortSnap(grid, hitBlock, family, hit, true,
-                                out string commitFeedback,
-                                out Vector3Int cPrec, out Vector3Int cHost, out Vector3Int cFace,
-                                out Vector3 cAnchor,
-                                out Vector3 cPortLocal, out Vector3 cPortOut, out bool cIsNew, out int cService);
-                            if (!commitSnapped) return;
-                            var layer = grid.GetComponent<GridPrecisionAttachmentLayer>();
-                            if (layer == null) layer = grid.gameObject.AddComponent<GridPrecisionAttachmentLayer>();
-                            if (!layer.CanPlace(cPrec))
-                            {
-                                VoxelEngine.UI.BuildFeedbackHud.Show("Placement Blocked", "Detail cell occupied", item.icon, Color.red);
-                                return;
-                            }
-                            var block = CreatePrecisionBlock(item);
-                            Quaternion localRot = Quaternion.Inverse(grid.transform.rotation) * rotation;
-                            if (!layer.AddBlock(cPrec, cHost, block, localRot))
-                            {
-                                Destroy(block.gameObject);
-                                return;
-                            }
-                            // Seat exactly on port anchor (grid-bound)
-                            block.transform.localPosition = cAnchor;
-                            // Refresh pipe visuals + networks
-                            var pv = block.GetComponentInChildren<VoxelEngine.Networks.PipeVisualBuilder>(true);
-                            if (pv != null) { pv.gridSize = GridSize.Small.CellSize(); pv.ForceRebuild(); }
-                            Vector3 topologyPosition = block.transform.position;
-                            GridLiquidNetwork.Instance?.SetDirty();
-                            GridGasNetwork.Instance?.SetDirty();
-                            VoxelEngine.Networks.PipeVisualBuilder.NotifyTopologyChanged(
-                            topologyPosition, GridSize.Small.CellSize() * 5.15f + 0.25f);
-                            inventory.container.Remove(item, 1);
-                            VoxelEngine.UI.BuildFeedbackHud.Show("Pipe Attached", commitFeedback ?? $"{item.displayName} · {MaritimeVariablePorts.LabelFor((PortService)cService)}", item.icon, item.iconTint);
-                        }
-                        return;
-                    }
+                    HideGhostPortRing();
+                    return;
                 }
             }
 
@@ -1962,7 +1894,7 @@ namespace VoxelEngine.GridSystem
             portIsNew = false;
             portService = 0;
 
-            var engine = targetBlock as GridMaritimeEngine;
+            var engine = targetBlock as GridCustomEngine;
             if (engine == null || engine.Grid != grid) return false;
 
             float small = GridSize.Small.CellSize();
@@ -2003,7 +1935,11 @@ namespace VoxelEngine.GridSystem
             if (layer != null && !layer.CanPlace(precisionPos)) return false;
 
             if (commit && !plan.reusesExisting)
-                engine.VariablePorts.AddPort(plan.service, plan.portLocal, plan.outLocal);
+            {
+                var vports = engine.GetComponent<MaritimeVariablePorts>();
+                if (vports == null) vports = engine.gameObject.AddComponent<MaritimeVariablePorts>();
+                vports.AddPort(plan.service, plan.portLocal, plan.outLocal);
+            }
 
             feedback = plan.reusesExisting
                 ? $"Connected to {MaritimeVariablePorts.LabelFor(plan.service)}"
@@ -2218,7 +2154,7 @@ namespace VoxelEngine.GridSystem
                 }
             }
 
-            if (grid != null && item != null && (IsGridWindowItem(item) || IsCockpitItem(item)))
+            if (grid != null && item != null && (IsGridWindowItem(item) || IsCockpitItem(item) || item.itemId == VoxelEngine.Maritime.CustomEngineItems.ItemId))
             {
                 Quaternion localRotation = Quaternion.Inverse(grid.transform.rotation) * rotation;
                 CollectSelectedMultiCellOffsets(item, localRotation, _multiCellOffsets);
@@ -2227,7 +2163,9 @@ namespace VoxelEngine.GridSystem
                 {
                     if (showFeedback)
                     {
-                        string title = IsCockpitItem(item) ? "Cockpit Footprint Blocked" : "Window Footprint Blocked";
+                        string title = IsCockpitItem(item) ? "Cockpit Footprint Blocked"
+                            : item.itemId == VoxelEngine.Maritime.CustomEngineItems.ItemId ? "Engine Footprint Blocked"
+                            : "Window Footprint Blocked";
                         VoxelEngine.UI.BuildFeedbackHud.Show(title,
                             "The block footprint is occupied or does not touch the grid",
                             item.icon, Color.red);
@@ -2295,6 +2233,17 @@ namespace VoxelEngine.GridSystem
                 var shapeVisual = block.GetComponent<GridShapeVariantBlock>();
                 if (shapeVisual == null) shapeVisual = block.gameObject.AddComponent<GridShapeVariantBlock>();
                 shapeVisual.Configure(VoxelEngine.UI.GridShapeWheel.CurrentShape, item.gridSize);
+            }
+
+            // 19.0.0: Apply CustomEnginePayload from the held ItemStack BEFORE Grid.TryAddBlock
+            // so multi-block footprint registration matches the engine's real EngineScale!
+            if (block is VoxelEngine.Maritime.GridCustomEngine customEng)
+            {
+                var heldStack = inventory != null ? inventory.ActiveStack : null;
+                if (heldStack != null && heldStack.payload is VoxelEngine.Maritime.CustomEnginePayload cePayload)
+                    customEng.ApplyPayload(cePayload);
+                else
+                    customEng.ApplyPayload(new VoxelEngine.Maritime.CustomEnginePayload { spec = VoxelEngine.Maritime.EngineWorksSpec.Default });
             }
 
             if (creatingUnifiedDetailRoot)
@@ -2700,7 +2649,7 @@ namespace VoxelEngine.GridSystem
             if (item == null || item.blockPrefab == null) return MaritimePortSnapKind.None;
             if (item.blockPrefab.GetComponentInChildren<GridExhaustPipe>(true) != null)
                 return MaritimePortSnapKind.Exhaust;
-            if (item.blockPrefab.GetComponentInChildren<GridMaritimeEngine>(true) != null
+            if (item.blockPrefab.GetComponentInChildren<GridCustomEngine>(true) != null
                 || item.blockPrefab.GetComponentInChildren<GridDriveShaft>(true) != null
                 || item.blockPrefab.GetComponentInChildren<GridShaftHousing>(true) != null
                 || item.blockPrefab.GetComponentInChildren<GridRotationTransfer>(true) != null
@@ -2832,55 +2781,31 @@ namespace VoxelEngine.GridSystem
         }
 
         private bool TryFindTurboAttachment(GridEntity grid, Vector3Int gridPos,
-            TurboTier turboTier, out GridMaritimeEngine engine)
+            TurboTier turboTier, out GridCustomEngine engine)
         {
             engine = null;
             if (grid == null || !grid.CanPlace(gridPos)) return false;
-            foreach (var kv in grid.Blocks)
-                if (kv.Value is GridMaritimeEngine candidate && candidate.CanAttachTurboAt(gridPos, turboTier))
+            foreach (var off in Neighbours6)
+            {
+                if (grid.GetBlock(gridPos + off) is GridCustomEngine candidate)
                 { engine = candidate; return true; }
+            }
             return false;
         }
 
         private bool TrySnapTurboToEngine(GridBlockItem item, GridEntity grid, RaycastHit hit,
-            out Vector3Int turboGridPos, out GridMaritimeEngine engine)
+            out Vector3Int turboGridPos, out GridCustomEngine engine)
         {
             turboGridPos = default;
             engine = null;
             if (item == null || grid == null || hit.collider == null) return false;
-            if (!IsTurbochargerItem(item, out var turboTier)) return false;
+            if (!IsTurbochargerItem(item, out _)) return false;
             var hitBlock = hit.collider.GetComponentInParent<GridBlock>();
-            if (hitBlock == null || hitBlock.Grid != grid) return false;
-
-            GridMaritimeEngine targetEngine = null;
-            if (hitBlock is GridMaritimeEngine eng)
-                targetEngine = eng;
-            else
+            if (hitBlock is not GridCustomEngine targetEngine || targetEngine.Grid != grid) return false;
+            foreach (var off in Neighbours6)
             {
-                foreach (var off in Neighbours6)
-                {
-                    var nb = grid.GetBlock(hitBlock.GridPos + off);
-                    if (nb is GridMaritimeEngine candidate)
-                    { targetEngine = candidate; break; }
-                }
-            }
-
-            if (targetEngine == null) return false;
-            if (!GridMaritimeEngine.IsTurboTierCompatible(targetEngine.tier, turboTier))
-                return false;
-
-            int maxSlots = targetEngine.MaxTurboSlots;
-            for (int i = 0; i < maxSlots; i++)
-            {
-                var localOffset = targetEngine.GetTurboAttachmentLocalOffset(i);
-                var worldOffset = targetEngine.TransformLocalSlotOffsetToGrid(localOffset);
-                var slotPos = targetEngine.GridPos + worldOffset;
-                if (grid.CanPlace(slotPos))
-                {
-                    turboGridPos = slotPos;
-                    engine = targetEngine;
-                    return true;
-                }
+                var slotPos = targetEngine.GridPos + off;
+                if (grid.CanPlace(slotPos)) { turboGridPos = slotPos; engine = targetEngine; return true; }
             }
             return false;
         }
@@ -2893,7 +2818,7 @@ namespace VoxelEngine.GridSystem
         };
 
         private Quaternion GetTurboAttachmentRotation(GridEntity grid, Vector3Int turboGridPos,
-            GridMaritimeEngine engine)
+            GridCustomEngine engine)
         {
             if (grid == null || engine == null) return Quaternion.identity;
             Vector3 engineWorld = grid.GridToWorld(engine.GridPos);

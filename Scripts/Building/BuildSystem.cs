@@ -1317,7 +1317,7 @@ namespace VoxelEngine.Building
             portIsNew = false;
             portService = 0;
 
-            var engine = targetBlock as VoxelEngine.Maritime.GridMaritimeEngine;
+            var engine = targetBlock as VoxelEngine.Maritime.GridCustomEngine;
             if (engine == null || engine.Grid != grid) return false;
 
             float small = GridSize.Small.CellSize();
@@ -1354,7 +1354,11 @@ namespace VoxelEngine.Building
             if (layer != null && !layer.CanPlace(precisionPos)) return false;
 
             if (commit && !plan.reusesExisting)
-                engine.VariablePorts.AddPort(plan.service, plan.portLocal, plan.outLocal);
+            {
+                var vports = engine.GetComponent<VoxelEngine.Maritime.MaritimeVariablePorts>();
+                if (vports == null) vports = engine.gameObject.AddComponent<VoxelEngine.Maritime.MaritimeVariablePorts>();
+                vports.AddPort(plan.service, plan.portLocal, plan.outLocal);
+            }
 
             feedback = plan.reusesExisting
                 ? $"Connected to {VoxelEngine.Maritime.MaritimeVariablePorts.LabelFor(plan.service)}"

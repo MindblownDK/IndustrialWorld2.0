@@ -1012,8 +1012,8 @@ namespace VoxelEngine.UI
         {
             if (block is GridBattery battery)
                 status = AppendStatus(status, $"Battery {battery.storedWh:0}/{battery.capacityWh:0} Wh · {battery.TransferState}");
-            if (block is VoxelEngine.Maritime.GridMaritimeEngine engine && engine.fuelKind == VoxelEngine.Maritime.MaritimeFuelKind.Liquid)
-                status = AppendStatus(status, $"Fuel {engine.liquidFuel.DisplayName()} · grade match {engine.FuelGradeEfficiency01 * 100f:0}%");
+            if (block is VoxelEngine.Maritime.GridCustomEngine customEngine)
+                status = AppendStatus(status, customEngine.StatusLine);
             if (block is VoxelEngine.Maritime.GridEngineWorks ew)
                 status = AppendStatus(status, ew.StatusLine);
             if (block is VoxelEngine.Gas.GridFlareStack flare)

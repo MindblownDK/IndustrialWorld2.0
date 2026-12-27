@@ -153,9 +153,6 @@ namespace VoxelEngine.Maritime
                 case GridTurbocharger tc:
                     AnimateTurbo(tc, dt);
                     break;
-                case GridMaritimeEngine eng:
-                    AnimateEngine(eng, dt);
-                    break;
                 case GridHelm helm:
                     AnimateHelm(helm, dt);
                     break;
@@ -205,56 +202,6 @@ namespace VoxelEngine.Maritime
             if (_turboSpin == null) return;
             if (tc.TurboRPM > 1f) SpinZ(_turboSpin, tc.TurboRPM, dt);
         }
-
-        private void AnimateEngine(GridMaritimeEngine eng, float dt)
-        {
-            // Only animate when the engine is actually running (fuel + enabled + exhaust).
-            if (!eng.IsRunning) return;
-
-            // engine_speed (0..1) is the single normalized driver: it controls the
-            // crankshaft RPM and the piston playback rate simultaneously.
-            float engineSpeed = eng.EngineSpeed01;
-            float visualRpm = engineSpeed * eng.maxRPM * eng.ModuleSpeedCapMultiplier;
-            if (visualRpm <= 0.5f) return;
-
-            // Advance the shared crank angle — one accumulator for crank, shaft,
-            // pump and pistons so the whole drivetrain visual stays in lock-step.
-            _crankAngleDeg = (_crankAngleDeg + visualRpm * 6f * dt) % 720f;
-
-            // Crankshaft + output shaft rotate from the SAME deterministic angle.
-            if (_crankshaft != null)
-                _crankshaft.localRotation = _crankBaseRot * Quaternion.Euler(0f, 0f, -_crankAngleDeg);
-            if (_shaftSpin != null)
-                _shaftSpin.localRotation = _shaftBaseRot * Quaternion.Euler(0f, 0f, -_crankAngleDeg);
-            // MGO seawater pump pulley — belt-driven off the front accessory drive.
-            if (_seaPump != null)
-                _seaPump.localRotation = _pumpBaseRot * Quaternion.Euler(0f, 0f, -_crankAngleDeg * 1.6f);
-
-            // Pistons pump at their firing-order phase, sliding along the cached
-            // bore axis so V-bank tilt animates correctly.
-            if (_pistons != null && _pistons.Length > 0)
-            {
-                float[] phases = FiringPhasesFor(_pistons.Length);
-                for (int i = 0; i < _pistons.Length; i++)
-                {
-                    float phase = phases != null && i < phases.Length
-                        ? phases[i]
-                        : i * (720f / Mathf.Max(1, _pistons.Length));
-                    // Slider-crank approximation: position follows cos(crank+phase).
-                    float bob = Mathf.Cos((_crankAngleDeg + phase) * Mathf.Deg2Rad) * 0.018f;
-                    _pistons[i].localPosition = _pistonBase[i] + _pistonAxis[i] * bob;
-                }
-            }
-        }
-
-        /// <summary>Firing-order crank phases for the discovered piston count.</summary>
-        private static float[] FiringPhasesFor(int pistonCount) => pistonCount switch
-        {
-            4 => Inline4FiringPhases,   // Crude Inline-4  (1-3-4-2)
-            8 => V8FiringPhases,        // HFO V8          (1-8-4-3-6-5-7-2)
-            12 => V12FiringPhases,      // MGO V12         (1-12-5-8-3-10-6-7-2-11-4-9)
-            _ => null,
-        };
 
         private void AnimateDriveShaft(GridDriveShaft ds, float dt)
         {

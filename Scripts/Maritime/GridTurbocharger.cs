@@ -64,13 +64,13 @@ namespace VoxelEngine.Maritime
 
         public override void RefreshMaritimeNode(ref MechanicalNode node, float throttle)
         {
-            GridMaritimeEngine attachedEngine = FindAttachedEngine();
+            GridCustomEngine attachedEngine = FindAttachedEngine();
             IsConnected = attachedEngine != null;
 
             if (IsConnected)
             {
-                ConnectedTurboCount = attachedEngine.ConnectedTurboCount;
-                float engineRPM = attachedEngine.IsRunning ? attachedEngine.CurrentRPM : 0f;
+                ConnectedTurboCount = 1;
+                float engineRPM = attachedEngine.Running ? attachedEngine.CurrentRPM : 0f;
 
                 // Turbo spins much faster than the engine (typical ratio ~20:1).
                 TurboRPM = engineRPM * 20f * EffectiveBoost;
@@ -86,8 +86,8 @@ namespace VoxelEngine.Maritime
             }
         }
 
-        /// <summary>Find the engine whose named turbo attachment point this block occupies.</summary>
-        private GridMaritimeEngine FindAttachedEngine()
+        /// <summary>Find an adjacent Custom Engine block.</summary>
+        private GridCustomEngine FindAttachedEngine()
         {
             if (Grid == null) return null;
 
@@ -100,7 +100,7 @@ namespace VoxelEngine.Maritime
 
             foreach (var off in faces)
             {
-                if (Grid.GetBlock(GridPos + off) is GridMaritimeEngine eng && eng.CanAttachTurboAt(GridPos, tier))
+                if (Grid.GetBlock(GridPos + off) is GridCustomEngine eng)
                     return eng;
             }
 

@@ -68,12 +68,13 @@ namespace VoxelEngine.Items
         [Tooltip("If true, the host engine no longer requires an external oxygen supply via its Port_OxygenInput (closed-loop air-independent propulsion).")]
         public bool removesOxygenRequirement = false;
 
-        /// <summary>True when this module may be socketed into the given engine tier.</summary>
-        public bool IsCompatibleWithTier(Maritime.EngineTier tier) => tier switch
+        /// <summary>True when this module may be socketed into the given engine scale tier.</summary>
+        public bool IsCompatibleWithTier(Maritime.EngineScale tier) => tier switch
         {
-            Maritime.EngineTier.Small  => worksOnTier1,
-            Maritime.EngineTier.Medium => worksOnTier2,
-            Maritime.EngineTier.Giant  => worksOnTier3,
+            Maritime.EngineScale.Small   => worksOnTier1,
+            Maritime.EngineScale.Medium  => worksOnTier2,
+            Maritime.EngineScale.Large   => worksOnTier3,
+            Maritime.EngineScale.Massive => worksOnTier3,
             _ => false,
         };
     }

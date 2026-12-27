@@ -16,7 +16,7 @@
 //   • Engine upgrade modules reshape the plume: High-Flow Turbochargers raise
 //     exhaust velocity, Overclocked Fuel Injectors dirty the smoke, and a
 //     critical-overheat engine belches heavy black smoke at an increased rate.
-//   • The actual vent RATE is handled inside GridMaritimeEngine.RefreshMaritimeNode
+//   • The actual vent RATE is handled inside GridCustomEngine.RefreshMaritimeNode
 //     (it checks HasExhaust = adjacent pipe exists → reduces ExhaustGas).
 
 using UnityEngine;
@@ -102,10 +102,10 @@ namespace VoxelEngine.Maritime
             new( 0,0,1), new( 0,0,-1),
         };
         private static readonly Collider[] s_engineProbe = new Collider[16];
-        private readonly System.Collections.Generic.HashSet<GridMaritimeEngine> _foundEngines = new();
+        private readonly System.Collections.Generic.HashSet<GridCustomEngine> _foundEngines = new();
 
         /// <summary>True when this pipe's adjacency/proximity scan identifies the given engine.</summary>
-        public bool ServesEngine(GridMaritimeEngine engine) => engine != null && _foundEngines.Contains(engine);
+        public bool ServesEngine(GridCustomEngine engine) => engine != null && _foundEngines.Contains(engine);
 
         public override void OnPlaced()
         {
@@ -147,7 +147,7 @@ namespace VoxelEngine.Maritime
             _needsOrient = false;
 
             float cs = Grid.gridSize.CellSize();
-            GridMaritimeEngine engine = null;
+            GridCustomEngine engine = null;
             float bestSq = float.MaxValue;
             int hitCount = Physics.OverlapSphereNonAlloc(
                 transform.position, cs * 1.8f, s_engineProbe, ~0, QueryTriggerInteraction.Collide);
@@ -155,7 +155,7 @@ namespace VoxelEngine.Maritime
             {
                 var col = s_engineProbe[i];
                 if (col == null) continue;
-                var e = col.GetComponentInParent<GridMaritimeEngine>();
+                var e = col.GetComponentInParent<GridCustomEngine>();
                 if (e == null || e.Grid != Grid) continue;
                 float d = (e.transform.position - transform.position).sqrMagnitude;
                 if (d < bestSq) { bestSq = d; engine = e; }
@@ -246,7 +246,7 @@ namespace VoxelEngine.Maritime
             // Scan adjacent engines, keeping the strongest exhaust source as the
             // profile anchor while aggregating module modifiers across all of them.
             _venting = false;
-            GridMaritimeEngine anchor = null;
+            GridCustomEngine anchor = null;
             float maxExhaust = 0f;
             float smokeSpeedMul = 1f;
             bool anyDirty = false;
@@ -261,7 +261,7 @@ namespace VoxelEngine.Maritime
             {
                 foreach (var off in Faces)
                 {
-                    if (Grid.GetBlock(GridPos + off) is GridMaritimeEngine eng)
+                    if (Grid.GetBlock(GridPos + off) is GridCustomEngine eng)
                         _foundEngines.Add(eng);
                 }
                 float cs = Grid.gridSize.CellSize();
@@ -271,7 +271,7 @@ namespace VoxelEngine.Maritime
                 {
                     var col = s_engineProbe[i];
                     if (col == null) continue;
-                    var eng = col.GetComponentInParent<GridMaritimeEngine>();
+                    var eng = col.GetComponentInParent<GridCustomEngine>();
                     if (eng != null && eng.Grid == Grid) _foundEngines.Add(eng);
                 }
             }
@@ -281,13 +281,14 @@ namespace VoxelEngine.Maritime
 
             foreach (var eng in _foundEngines)
             {
-                if (!eng.IsRunning || eng.ExhaustGas <= 0.5f) continue;
+                if (!eng.Running) continue;
 
                 _venting = true;
-                if (eng.ExhaustGas > maxExhaust) { maxExhaust = eng.ExhaustGas; anchor = eng; }
-                smokeSpeedMul = Mathf.Max(smokeSpeedMul, eng.SmokeSpeedMultiplier);
-                anyDirty |= eng.SmokeDirty;
-                anyCritical |= eng.IsCriticalHeat;
+                float exhaustProxy = Mathf.Clamp(eng.LiveFuelBurnLps * 35f, 10f, 100f);
+                if (exhaustProxy > maxExhaust) { maxExhaust = exhaustProxy; anchor = eng; }
+                smokeSpeedMul = Mathf.Max(smokeSpeedMul, 1f + (int)eng.Scale * 0.15f);
+                anyDirty |= eng.Spec.fuel == VoxelEngine.Items.LiquidType.HeavyFuelOil;
+                anyCritical |= eng.LastSheet.heatRejectionKw > eng.LastSheet.coolingCapKw;
             }
 
             var emission = _smokeFX.emission;
@@ -312,9 +313,9 @@ namespace VoxelEngine.Maritime
             // ── Tier profile ────────────────────────────────────────
             Color baseColor;
             float rate = smokeRate * intensity;
-            switch (anchor.tier)
+            switch (anchor.Scale)
             {
-                case EngineTier.Medium:
+                case EngineScale.Medium:
                     // HFO V8 — steady, thick dark-grey column.
                     baseColor = hfoColumnSmoke;
                     rate *= 1.15f;
@@ -322,7 +323,8 @@ namespace VoxelEngine.Maritime
                     main.startSize = new ParticleSystem.MinMaxCurve(0.5f, 1.2f);
                     break;
 
-                case EngineTier.Giant:
+                case EngineScale.Large:
+                case EngineScale.Massive:
                     // MGO V12 — clean, lightly visible blueish-white fast stream.
                     baseColor = mgoStreamSmoke;
                     rate *= 1.35f;
@@ -428,7 +430,7 @@ namespace VoxelEngine.Maritime
             foreach (var eng in _foundEngines)
             {
                 if (eng == null || eng.Grid != Grid) continue;
-                eng.SetThermalExposure(trappedScale, load01 > 0.001f ? exposure : 0f);
+                // Custom engines manage heat rejection internally via EngineBalanceSheet.
             }
         }
 
@@ -437,7 +439,7 @@ namespace VoxelEngine.Maritime
         // onto a cold stack was invisible: no pipes, no tank, and no way to build the
         // disposal run before starting the engine. It now scans on its own clock,
         // whether or not anything is venting, and it feeds whenever a sink answers.
-        private void TickGasTap(GridMaritimeEngine anchor)
+        private void TickGasTap(GridCustomEngine anchor)
         {
             ScanGasTap();
             if (!IsCapturingGas || anchor == null) { CapturedShare01 = 0f; return; }

@@ -1,9 +1,26 @@
 # IndustrialCrusaders — Changelog
 
 **Branch:** `Dev`  
-**Current Version:** `18.49.0`
+**Current Version:** `19.0.0`
 
 All release notes are maintained here so `Roadmap.md` remains focused on planned work and execution status.
+
+### [19.0.0] Engine Works Sole Engine Factory, Scale Tiers, Custom Engine Items & Parts Bay
+
+**Type:** MAJOR (breaking change — legacy standalone `GridMaritimeEngine` Small/Medium/Giant engines removed; **fresh save required**). Replaces standalone combustion propulsion engines with Engine Works as the sole custom engine factory. Introduces four first-class `EngineScale` tiers (`Small`, `Medium`, `Large`, `Massive`) scaling physical size, multi-block grid occupancy, displacement, kW/Nm output, fuel burn, air demand, cooling, heat rejection, mass, and BOM costs; keeps studio prototyping and test runs completely free; adds a persisted 36-slot internal Parts Bay for multi-trip crafting; and crafts specs into real buildable/placeable `gitem_custom_engine` items carrying full `CustomEnginePayload` metadata through inventory, drops, cargo, storage, save/load, placement, and dismantling. Keeps `GridHydrogenEngine`, `Gas/HydrogenEngine`, `GridSteamEngine`, and `EngineModuleItem` intact.
+
+**GitHub title:** `[19.0.0] Engine Works: sole engine factory, scale tiers, custom engine items & parts bay`
+
+#### Breaking Changes
+
+- **Removed legacy standalone maritime engines** (`Scripts/Maritime/GridMaritimeEngine.cs` removed; callers migrated in `GridBuilder.cs`, `WorldStatePersistence.cs`, `GameUIController.cs`, `WorldInspectionHud.cs`, `MaritimeBlockUI.cs`, `MaritimeAnimator.cs`, `GridExhaustPipe.cs`, `GridMaritimeGenerator.cs`, `GridTurbocharger.cs`, `MaritimeMechanicalPorts.cs`, `MaritimeVariablePorts.cs`, `VoxelEngineSetupWindow.cs`, `EngineRoomAtmosphereSetup.cs`) — Crude, Heavy Fuel Oil, and MGO standalone engines and their crafting recipes are replaced by Engine Works custom engines. Shared thermal constants migrated cleanly to `GridCustomEngine`.
+
+#### Added
+
+- **First-class `EngineScale` tier system** (`Scripts/Maritime/GridEngineWorks.cs`, `Scripts/GridSystem/UI/EngineWorksStudioView.cs`) — added `Small` (`1×1×1`, `1.15×`), `Medium` (`1×1×2`, `1.85×`), `Large` (`2×2×3`, `3.10×`), and `Massive` (`3×3×5`, `5.00×`) scaling dimensions, multi-block `GridEntity` footprint, displacement, kW/Nm, fuel burn, air demand, cooling capacity, heat rejection, mass, and BOM costs. Studio camera framing and diagnostic readout scale cleanly across all four tiers while keeping all `18.48.5` persistent caches and seamless deck visuals intact.
+- **Placeable Custom Engine Assembly item & live runtime block** (`Scripts/Maritime/GridCustomEngine.cs`, `Scripts/GridSystem/GridEntity.cs`, `Scripts/GridSystem/GridBuilder.cs`, `Scripts/Player/PlayerInteractionTool.cs`, `Scripts/Persistence/WorldStatePersistence.cs`, `VoxelEngineAssets/Icons/Icon_CustomEngine.png`) — crafting emits a `gitem_custom_engine` `ItemStack` carrying `CustomEnginePayload` (full `EngineWorksSpec`, `EngineScale`, display name, rated kW/Nm, mass, instance ID). Placing spawns `GridCustomEngine` with the exact `EngineWorksMeshBuilder` mesh scaled to tier size, matching collider and rotated multi-block footprint, dual output contract (`MaritimeBlockBase` / `MechanicalNodeType.Engine` torque/RPM and `GridBlock.PowerOutput` in watts), and host-authoritative `0.2 s` `FixedUpdate()` `LiquidType` fuel burn with `OUT OF FUEL` shutoff. Dismantling returns the exact custom engine stack once with zero duplication exploits.
+- **Free prototype test runs & persisted multi-trip Parts Bay** (`Scripts/Maritime/GridEngineWorks.cs`, `Scripts/GridSystem/UI/GridBlockUI.cs`) — `TEST RUN` works directly inside Engine Works with zero materials or fuel required. Added a persisted 36-slot (`500 000 kg`) internal Parts Bay accepting multi-trip ingredient deposits (`DEPOSIT NEEDED TO BAY`) and crafted engine output overflow. Crafting consumes Parts Bay stock first, then player inventory, using five real existing repo items (`item_steelplate`, `iron_plate`, `iron_gear`, `copper_wire`, `item_circuit`/`item_advcircuit`).
+- **Tabbed obsidian UI & HUD telemetry** (`Scripts/GridSystem/UI/GridBlockUI.cs`, `Scripts/Maritime/MaritimeBlockUI.cs`, `Scripts/UI/WorldInspectionHud.cs`) — added prominent `Scale Tier` selector, `SPEC` | `MATERIALS & BAY` tabs, clickable Parts Bay withdraw/collect rows, free `TEST RUN` / `STOP TEST`, gated `CRAFT ENGINE`, and live Scale/Fuel/Burn/Output/Air/`OUT OF FUEL` status lines on placed custom engines.
 
 ### [18.49.0] Engine Works Material Costs, Rebuild Deltas, Fuel Burn & Grid Power Output
 

@@ -412,7 +412,7 @@ namespace VoxelEngine.GridSystem.UI
             if (_rt != null && _rtW == w && _rtH == h) return;
 
             ReleaseRt();
-            int aa = SystemInfo.graphicsDeviceType == GraphicsDeviceType.OpenGLES2 ? 1 : 4;
+            const int aa = 4;
             _rt = new RenderTexture(w, h, 24, RenderTextureFormat.ARGB32)
             {
                 name = "EngineWorksPreviewRT",
@@ -765,6 +765,7 @@ namespace VoxelEngine.GridSystem.UI
             var sheet = ew.LastSheet;
 
             bool rebuild = _rig == null || !_hasSpec
+                || _lastSpec.scale != spec.scale
                 || _lastSpec.config != spec.config
                 || _lastSpec.cylinders != spec.cylinders
                 || _lastSpec.boreStroke != spec.boreStroke
@@ -774,11 +775,33 @@ namespace VoxelEngine.GridSystem.UI
             if (rebuild)
             {
                 _rig?.Dispose();
+                float previewScale = spec.scale switch
+                {
+                    EngineScale.Small   => 0.88f,
+                    EngineScale.Medium  => 1.00f,
+                    EngineScale.Large   => 1.16f,
+                    EngineScale.Massive => 1.32f,
+                    _                   => 1.00f,
+                };
                 _rig = EngineWorksMeshBuilder.Build(in spec, in sheet, ew.Running, _explodeCur,
-                    _modelPivot, PreviewLayer, 1f, 0f, DeckClearanceY);
+                    _modelPivot, PreviewLayer, previewScale, 0f, DeckClearanceY);
                 _lastSpec = spec;
                 _hasSpec = true;
-                _targetDist = Mathf.Max(2.35f, _rig.BoundsRadius * 2.08f);
+                // Monumental framing for Large / Massive while keeping Small crisp & detailed.
+                float distBias = spec.scale switch
+                {
+                    EngineScale.Small   => 1.98f,
+                    EngineScale.Medium  => 2.08f,
+                    EngineScale.Large   => 2.18f,
+                    EngineScale.Massive => 2.28f,
+                    _                   => 2.08f,
+                };
+                _targetDist = Mathf.Max(2.20f, _rig.BoundsRadius * distBias);
+                if (_diagLabel != null)
+                {
+                    string dims = GridEngineWorks.GetScaleDimsLabel(spec.scale);
+                    _diagLabel.text = $"{GridEngineWorks.GetScaleLabel(spec.scale)}  {dims}  ·  {GridEngineWorks.GetLayoutNote(spec.config, spec.cylinders)}  ·  {GridEngineWorks.Fmt(sheet.displacementL, "0.#")} L  ·  {GridEngineWorks.Fmt(sheet.ratedPowerKw, "0")} kW";
+                }
             }
             else
             {

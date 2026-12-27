@@ -91,7 +91,7 @@ namespace VoxelEngine.Gas
                                  || block is VoxelEngine.GridSystem.GridThruster
                                  || block is VoxelEngine.GridSystem.GridCryobed
                                  || block is VoxelEngine.Maritime.GridExhaustPipe
-                                 || block is VoxelEngine.Maritime.GridMaritimeEngine;
+                                 || block is VoxelEngine.Maritime.GridCustomEngine;
                     bool connectedPipe = block.GetComponentInChildren<GasPipe>(true) != null;
                     // World-side gas tanks/electrolysers placed adjacent to a grid
                     // pipe should also draw an arm — same bridging rule as liquid pipes.

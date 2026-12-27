@@ -69,10 +69,10 @@ namespace IndustrialWorld.Navigation
             if (grid == null) return (0f, 0f, 0, 0, 0f, 0f);
             foreach (var block in grid.AllBlocks)
             {
-                if (block is GridMaritimeEngine eng && eng.Enabled)
+                if (block is GridCustomEngine eng && eng.Enabled)
                 {
                     engines++;
-                    torque += Mathf.Max(0f, eng.maxTorque) * eng.TurboBoostTotal * eng.ModuleOutputMultiplier;
+                    torque += Mathf.Max(0f, eng.LastSheet.actualTorqueNm);
                 }
                 else if (block is GridMaritimeGenerator gen && gen.Enabled)
                 {

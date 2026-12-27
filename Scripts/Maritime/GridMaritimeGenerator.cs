@@ -65,11 +65,11 @@ namespace VoxelEngine.Maritime
         [Tooltip("Extra dissipation per second (°C/s) while coolant is flowing.")]
         public float coolantDissipationRate = 2.2f;
         /// <summary>Generator temperature in °C.</summary>
-        public float TemperatureC { get; private set; } = GridMaritimeEngine.AmbientTemperatureC;
+        public float TemperatureC { get; private set; } = GridCustomEngine.AmbientTemperatureC;
         /// <summary>Anchored thermal shutdown — clears below 80°C.</summary>
         public bool CriticalFailure { get; private set; }
         /// <summary>0..1 heat normalized against the critical point (UI bars).</summary>
-        public float Heat01 => Mathf.Clamp01(TemperatureC / GridMaritimeEngine.CriticalTemperatureC);
+        public float Heat01 => Mathf.Clamp01(TemperatureC / GridCustomEngine.CriticalTemperatureC);
 
         // ── Grid heat source (9.31.0) ────────────────────────────────────────
         // Casing heat follows electrical load; a tripped generator radiates what its
@@ -148,8 +148,8 @@ namespace VoxelEngine.Maritime
             if (Mathf.Approximately(maxRPM, 1800f)) maxRPM = 2400f;
             if (Mathf.Approximately(maxWattOutput, 50000f)) maxWattOutput = 500000f;
             if (Mathf.Approximately(bufferCapacityWh, 2000f)) bufferCapacityWh = 20000f;
-            if (TemperatureC < GridMaritimeEngine.AmbientTemperatureC)
-                TemperatureC = GridMaritimeEngine.AmbientTemperatureC;
+            if (TemperatureC < GridCustomEngine.AmbientTemperatureC)
+                TemperatureC = GridCustomEngine.AmbientTemperatureC;
             EnsureModuleSlots();
         }
 
@@ -269,7 +269,7 @@ namespace VoxelEngine.Maritime
             RadiatorCoolingActive = false;
             if (RadiatorModuleCount > 0 && load01 > 0.01f)
             {
-                float want = GridMaritimeEngine.RadiatorWaterDrawPerModule * RadiatorModuleCount * dt;
+                float want = GridCustomEngine.RadiatorWaterDrawPerModule * RadiatorModuleCount * dt;
                 float got = want > 0.0001f ? DrawLiquidFuel(LiquidType.Water, want) : 0f;
                 RadiatorWaterFill01 = want > 0.0001f ? Mathf.Clamp01(got / want) : 1f;
                 RadiatorCoolingActive = RadiatorWaterFill01 > 0.5f;
@@ -296,14 +296,14 @@ namespace VoxelEngine.Maritime
 
             // Efficiency chip without an active coolant flow → overheat in ~15 s.
             if (load01 > 0.01f && RequiresActiveCoolantFlow && !HasCoolant)
-                net += GridMaritimeEngine.EfficiencyChipDryHeatRate;
+                net += GridCustomEngine.EfficiencyChipDryHeatRate;
 
             TemperatureC = Mathf.Clamp(TemperatureC + net * dt,
-                GridMaritimeEngine.AmbientTemperatureC, GridMaritimeEngine.MaxTemperatureC);
+                GridCustomEngine.AmbientTemperatureC, GridCustomEngine.MaxTemperatureC);
 
-            if (TemperatureC >= GridMaritimeEngine.CriticalTemperatureC)
+            if (TemperatureC >= GridCustomEngine.CriticalTemperatureC)
                 CriticalFailure = true;
-            else if (CriticalFailure && TemperatureC <= GridMaritimeEngine.RecoverTemperatureC)
+            else if (CriticalFailure && TemperatureC <= GridCustomEngine.RecoverTemperatureC)
                 CriticalFailure = false;
         }
 

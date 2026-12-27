@@ -67,44 +67,6 @@ namespace VoxelEngine.Maritime
         /// open sky: a machine that can shed its heat into the planet has no engine room
         /// problem, and the panel should not pretend otherwise.
         /// </summary>
-        private static void AddEngineRoomRows(VisualElement p, GridMaritimeEngine eng)
-        {
-            if (p == null || eng == null) return;
-            var room = VoxelEngine.Pressure.GridPressureSystem.ConcealedRoom(eng);
-            if (room == null) return;
-
-            p.Add(T.Spacer(4));
-            p.Add(GridUIHelpers.SectionTitle("Engine Room"));
-
-            var band = room.Band;
-            p.Add(T.StatRow("🏠", "Compartment Air",
-                $"room air {room.AirTemperatureC:0}°C  ·  {VoxelEngine.Thermal.ThermalRules.RoomBandLabel(band)}",
-                VoxelEngine.Thermal.ThermalRules.BandColor(band)));
-            p.Add(T.StatRow("🫁", "Combustion Air", eng.AirSourceLabel,
-                eng.OxygenStarved ? T.AccentRed : eng.DrawsRoomAir ? T.AccentAmber : T.AccentCyan));
-
-            if (!eng.AirIndependent)
-            {
-                float perSecond = eng.RoomOxygenDemandPerSecond * GridMaritimeEngine.ThermalRoomOxygenDebit;
-                string burn = perSecond > 0.001f
-                    ? $"{perSecond:0.0} L/s of room air"
-                    : "not drinking the room";
-                p.Add(T.StatRow("O₂", "Room Draw", burn,
-                    eng.DrawsRoomAir ? T.AccentAmber : T.TextSecondary));
-            }
-
-            if (eng.ConcealedVent01 > 0.02f)
-                p.Add(T.StatRow("💨", "Trapped Exhaust",
-                    $"{eng.ConcealedVent01 * 100f:0}% of the stack's gas stays in this volume  ·  back-pressure −{eng.ConcealedVent01 * 25f:0}%",
-                    T.AccentRed));
-
-            if (room.IsOverheating)
-                p.Add(T.Muted("This volume is cooking. The space destroys what is inside it: clear it with an Exhaust Scrubber, open a hatch, or shut the engine down before the plates around it fail."));
-            else if (eng.DrawsRoomAir)
-                p.Add(T.Muted("Feeding on the room's own air. It works — until the room does not. Pipe oxygen in, fit a Closed-Cycle AIP module, or ventilate."));
-        }
-
-        /// <summary>Compartment readout for machinery with no combustion air of its own.</summary>
         private static void AddEngineRoomRows(VisualElement p, GridBlock block)
         {
             if (p == null || block == null) return;
@@ -129,7 +91,7 @@ namespace VoxelEngine.Maritime
         {
             return block switch
             {
-                GridMaritimeEngine eng      => MakeScrollable(EnginePanel(eng, slot)),
+                GridCustomEngine eng        => MakeScrollable(CustomEnginePanel(eng)),
                 GridMaritimeGenerator gen   => MakeScrollable(GeneratorPanel(gen, slot)),
                 GridGearbox gb              => GearboxPanel(gb),
                 GridBilgePump bp            => BilgePumpPanel(bp),
@@ -179,341 +141,40 @@ namespace VoxelEngine.Maritime
         // ════════════════════════════════════════════════════════════════
         //  ENGINE — fuel tank / burn rate, exhaust, usage, torque, stress
         // ════════════════════════════════════════════════════════════════
-        private static VisualElement EnginePanel(GridMaritimeEngine eng, MachineUIs.SlotBuilder slot)
+        private static VisualElement CustomEnginePanel(GridCustomEngine eng)
         {
             var p = T.MachinePanel();
-
-            // ── Status determination ──────────────────────────────────
-            string status;
-            Color statusColor;
-            if (eng.CriticalFailure)            { status = "⛔ CRITICAL HEAT"; statusColor = T.AccentRed; }
-            else if (eng.IsOverstressShutdown)  { status = "⛔ OVERSTRESSED — STOPPED"; statusColor = T.AccentRed; }
-            else if (eng.IsOverheating)         { status = "⚠ OVERHEATING"; statusColor = T.AccentAmber; }
-            else if (eng.IsOverstressed)        { status = "⚠ HIGH MECHANICAL LOAD"; statusColor = T.AccentAmber; }
-            else if (!eng.HasExhaust)    { status = "⚠ NO EXHAUST";  statusColor = T.AccentRed; }
-            else if (eng.OxygenStarved)  { status = "⚠ NO OXYGEN";  statusColor = T.AccentRed; }
-            else if (eng.ExhaustFill01 >= 0.99f) { status = "⛔ CHOKED"; statusColor = T.AccentRed; }
-            else if (eng.IsChoked)       { status = "⚠ BACK-PRESSURE"; statusColor = T.AccentAmber; }
-            else if (eng.IsRunning)      { status = "● RUNNING";      statusColor = T.AccentGreen; }
-            else                          { status = "○ IDLE";        statusColor = T.AccentDim; }
-
-            var (hdr, _, _, _) = T.HeaderRow($"⚙ {eng.blockName}", status, statusColor);
+            var b = eng.LastSheet;
+            var s = eng.Spec;
+            var (hdr, _, _, _) = T.HeaderRow(
+                $"{GridEngineWorks.GetScaleLabel(s.scale)} {GridEngineWorks.GetLayoutNote(s.config, s.cylinders)}",
+                eng.Running ? "RUNNING" : eng.OutOfFuel ? "OUT OF FUEL" : b.airStarved ? "NO AIR" : "STANDBY",
+                eng.Running ? T.AccentGreen : eng.OutOfFuel ? T.AccentOrange : b.airStarved ? T.AccentGold : T.AccentCyan);
             p.Add(hdr);
-
             p.Add(IndustrialTheme.HazardDivider());
-            p.Add(IndustrialTheme.Lamps(eng.CriticalFailure || eng.IsOverstressShutdown || !eng.HasExhaust || eng.OxygenStarved || eng.ExhaustFill01 >= 0.99f ? 0 : eng.IsRunning ? 2 : 1));
+            p.Add(T.StatRow("📏", "Scale / Size", $"{GridEngineWorks.GetScaleLabel(s.scale)} ({GridEngineWorks.GetScaleDimsLabel(s.scale)})", T.AccentCyan));
+            p.Add(T.StatRow("⛽", "Fuel Aboard", $"{s.fuel.DisplayName()} · {eng.FuelAvailableL:0.#} L", eng.FuelAvailableL > 0.05f ? T.AccentGreen : T.AccentOrange));
+            p.Add(T.StatRow("🔥", "Burn Rate", $"{eng.LiveFuelBurnLps * 60f:0.0} L/m", T.AccentGold));
+            p.Add(T.StatRow("⚡", "Grid Power", $"{(eng.Running ? b.actualPowerKw : 0f):0} / {b.ratedPowerKw:0} kW", T.AccentGreen));
+            p.Add(T.StatRow("⚙", "Torque / RPM", $"{eng.CurrentTorque:0} N·m · {eng.CurrentRPM:0} RPM", T.AccentCyan));
+            p.Add(T.StatRow("💨", "Air Supply", $"{eng.LastAir.Label} ({b.airQuality01 * 100f:0}%)", b.airStarved ? T.AccentOrange : T.AccentGreen));
+            p.Add(T.StatRow("⚖", "Mass", MassFormat.Format(eng.TotalMass), T.AccentCyan));
+            AddEngineRoomRows(p, (GridBlock)eng);
 
-            // ── Fuel display ──────────────────────────────────────────
-            if (eng.fuelKind == MaritimeFuelKind.Liquid)
+            var toggle = new Button(() => eng.SetRunning(!eng.Running))
             {
-                // Liquid engines: show a fuel tank gauge.
-                string fuelName = eng.liquidFuel.DisplayName();
-                Color fuelColor = eng.liquidFuel.Color();
-
-                var gaugeRow = Row();
-                gaugeRow.style.justifyContent = Justify.SpaceAround;
-                gaugeRow.Add(T.TankGauge(fuelName, eng.FuelFill01, fuelColor,
-                    $"{eng.FuelBuffer:0} / {eng.fuelBufferCapacity:0} L", 70, 120));
-                // Exhaust gas tank.
-                gaugeRow.Add(T.TankGauge("EXHAUST", eng.ExhaustFill01,
-                    eng.ExhaustFill01 >= 0.8f ? T.AccentRed : new Color(0.4f, 0.35f, 0.3f),
-                    $"{eng.ExhaustGas:0} / {eng.exhaustGasCapacity:0}", 70, 120));
-                // Coolant tank (only for HFO + MGO engines).
-                if (eng.tier != EngineTier.Small)
-                {
-                    Color coolantColor = eng.UsingPremiumCoolant ? new Color(0.20f, 0.85f, 0.75f) : new Color(0.25f, 0.55f, 0.95f);
-                    gaugeRow.Add(T.TankGauge("COOLANT", eng.CoolantFill01, coolantColor,
-                        $"{eng.CoolantBuffer:0} / {eng.coolantCapacity:0} L", 70, 120));
-                }
-                p.Add(gaugeRow);
-                // Fuel ETA at the CURRENT burn rate — throttles correctly.
-                p.Add(T.Muted($"Preferred: {eng.PreferredLiquidFuel.DisplayName()} · Grade match {eng.FuelGradeEfficiency01 * 100f:0}%"));
-                p.Add(T.Muted($"≈ {GridMaritimeEngine.FormatDuration(eng.EstimatedFuelSecondsRemaining)} of fuel at current burn rate"));
-            }
-            else
-            {
-                // Crude engine: solid fuel hopper + burn-time buffer.
-                p.Add(GridUIHelpers.SectionTitle("Solid Fuel Buffer"));
-                var (burnBar, _) = T.ProgressBar(eng.FuelFill01, T.AccentAmber, 14, true);
-                p.Add(burnBar);
-                p.Add(T.Muted($"Wood Logs / Planks / Coal · ≈ {GridMaritimeEngine.FormatDuration(eng.EstimatedFuelSecondsRemaining)} at current burn rate"));
-
-                if (eng.SolidFuelInput != null && slot != null)
-                {
-                    p.Add(T.Spacer(6));
-                    p.Add(GridUIHelpers.SectionTitle("Fuel Hopper"));
-                    p.Add(GridUIHelpers.WeightHeader(MassUtil.ContainerMass(eng.SolidFuelInput), "Fuel"));
-                    var hopper = T.SlotGrid(4);
-                    for (int i = 0; i < eng.SolidFuelInput.Size; i++)
-                        hopper.Add(slot(eng.SolidFuelInput, i, eng.SolidFuelInput.GetSlot(i), false, true));
-                    p.Add(hopper);
-                    p.Add(T.Muted("Insert solid fuel directly here, or keep matching fuel in connected cargo as backup."));
-                }
-            }
-
-            // ── Combustion air: one intake, three possible sources ────
-            p.Add(GridUIHelpers.SectionTitle("Combustion Air"));
-            if (eng.AirIndependent)
-            {
-                p.Add(T.Muted("CLOSED-CYCLE AIP active — the oxygen loop is closed, no external air is burned and no atmosphere is required."));
-            }
-            else
-            {
-                Color o2Color = eng.OxygenFill01 > 0.25f ? T.AccentCyan : T.AccentRed;
-                var (o2Bar, _) = T.ProgressBar(eng.OxygenFill01, o2Color, 8, true);
-                p.Add(o2Bar);
-
-                string intake = eng.StarvedOnPipedLine ? "PIPED LINE EMPTY — STRICT" : eng.AirSource switch
-                {
-                    VoxelEngine.Thermal.AirSource.PipedOxygen => "PIPED O₂ — no penalty, the line owns the intake",
-                    VoxelEngine.Thermal.AirSource.RoomAir     => "ROOM AIR — 10% down on torque, and it drinks the compartment",
-                    VoxelEngine.Thermal.AirSource.Atmosphere  => (1f - eng.AirQuality01) < 0.005f
-                        ? "OPEN INTAKE — sea level air, no penalty"
-                        : $"OPEN INTAKE — {(1f - eng.AirQuality01) * 100f:0}% down, thin air out here",
-                    VoxelEngine.Thermal.AirSource.ClosedCycle  => "CLOSED LOOP",
-                    _                                         => "NO AIR — the engine will stop",
-                };
-                Color intakeColor = eng.AirSource switch
-                {
-                    VoxelEngine.Thermal.AirSource.PipedOxygen  => T.AccentGreen,
-                    VoxelEngine.Thermal.AirSource.RoomAir      => T.AccentAmber,
-                    VoxelEngine.Thermal.AirSource.Atmosphere   => T.AccentCyan,
-                    VoxelEngine.Thermal.AirSource.ClosedCycle  => T.AccentDim,
-                    _                                          => T.AccentRed,
-                };
-                p.Add(T.StatRow("🌬", "Intake", intake, eng.StarvedOnPipedLine ? T.AccentRed : intakeColor));
-
-                // Where the engine's own exhaust goes. A gas line clamped to the exhaust
-                // output flange pumps it into the network (tanks, a scrubber, a vent); with
-                // nothing there it simply vents overboard off the flange.
-                p.Add(T.StatRow("💨", "Exhaust out",
-                    eng.HasGasLineAtExhaustPort() ? "GAS LINE — pumped to the network" : "OVERBOARD — free vent",
-                    eng.HasGasLineAtExhaustPort() ? T.AccentCyan : T.AccentDim));
-
-                // ── Starved-line policy: hold to the pipe, or fall back to free air ──
-                var fbRow = Row();
-                fbRow.Add(T.SmallButton("FALLBACK ON", () =>
-                {
-                    eng.allowAirFallbackOnStarvedLine = true;
-                    VoxelEngine.UI.GameUIController.Instance?.RefreshCurrentPanel();
-                }, eng.allowAirFallbackOnStarvedLine ? T.AccentCyan : T.BgSlot));
-                fbRow.Add(T.SmallButton("STRICT", () =>
-                {
-                    eng.allowAirFallbackOnStarvedLine = false;
-                    VoxelEngine.UI.GameUIController.Instance?.RefreshCurrentPanel();
-                }, !eng.allowAirFallbackOnStarvedLine ? T.AccentRed : T.BgSlot));
-                fbRow.Add(T.Muted(eng.allowAirFallbackOnStarvedLine
-                    ? "empty line → room/planet air"
-                    : "empty line → engine stops"));
-                p.Add(fbRow);
-                p.Add(T.Muted(eng.allowAirFallbackOnStarvedLine
-                    ? "When the piped oxygen runs out this engine drops back to whatever air it can reach and keeps "
-                        + "running at that source's cost. Convenient on a ship whose supply is not yet trustworthy; "
-                        + "the room still pays for it. Switch to STRICT if you want the engine to refuse any other "
-                        + "intake than the one you plumbed."
-                    : "STRICT: a plumbed line owns the intake absolutely. If it runs empty the engine stops with "
-                        + "O2 LINE EMPTY instead of quietly eating the compartment's air — which is the behaviour a "
-                        + "sealed engine room wants, because room air there is the crew's breath."));
-
-                p.Add(T.Muted(eng.AirSource switch
-                {
-                    VoxelEngine.Thermal.AirSource.PipedOxygen =>
-                        "A gas line is plumbed to Port_OxygenInput, so the engine breathes that line and nothing else — "
-                        + "neither the compartment nor the sky. It is the only arrangement that runs at full torque, and "
-                        + "it keeps a sealed engine room from being eaten alive. What happens when the line runs dry is "
-                        + "your call: the policy row below either falls back to free air or stops the engine.",
-                    VoxelEngine.Thermal.AirSource.RoomAir =>
-                        "The bay is sealed and nothing is piped in, so the engine is burning the compartment's own air. "
-                        + "It works at reduced torque until the room runs out. Pipe oxygen into Port_OxygenInput, or fit a "
-                        + "Closed-Cycle AIP module, and the room stops being the fuel tank.",
-                    VoxelEngine.Thermal.AirSource.Atmosphere =>
-                        "The intake side of the block faces open sky, so the engine breathes the planet directly. Leave a hole "
-                        + "in the wall there for the air to reach it — weld the bay shut and the intake closes. Raw atmosphere "
-                        + "burns less cleanly than piped oxygen and the thinner the world the worse it gets; at sea-level "
-                        + "pressure on a breathing planet there is no penalty worth naming.",
-                    VoxelEngine.Thermal.AirSource.ClosedCycle =>
-                        "Nothing is being drawn from around the block.",
-                    _ =>
-                        "No air: the engine has no intake at all. It needs a pipe on Port_OxygenInput, an open cell on its "
-                        + "intake side on a planet with breath in it, or a compartment with oxygen left to burn.",
-                }));
-
-                if (eng.OxygenStarved)
-                    p.Add(T.Muted(eng.DrawsAtmosphereAir
-                        ? "INTAKE BLOCKED — the cell in front of the intake is no longer open. The run continues on the buffer, then stops."
-                        : "NO COMBUSTION AIR — nothing to burn. The run continues on the buffer, then stops."));
-            }
-
-            p.Add(T.Spacer(6));
-
-            // ── Exhaust gas warning ───────────────────────────────────
-            if (!eng.HasExhaust)
-            {
-                var warn = T.StatusPill("⛔ NO EXHAUST PIPE — ENGINE CHOKED", T.AccentRed);
-                p.Add(warn.pill);
-                p.Add(T.Spacer(4));
-            }
-            else if (eng.ExhaustFill01 >= 0.8f)
-            {
-                var warn = T.StatusPill("⚠ EXHAUST BACKING UP — VENT OR DUMP IT", T.AccentRed);
-                p.Add(warn.pill);
-                p.Add(T.Spacer(4));
-            }
-
-            if (eng.OxygenStarved && eng.RequiresExternalOxygen)
-            {
-                var o2Warn = T.StatusPill("⚠ OXYGEN STARVED — ENGINE STOPS", T.AccentRed);
-                p.Add(o2Warn.pill);
-                p.Add(T.Spacer(4));
-            }
-
-            // ── Stats ─────────────────────────────────────────────────
-            p.Add(GridUIHelpers.SectionTitle("Performance"));
-
-            if (eng.fuelKind == MaritimeFuelKind.Liquid)
-                p.Add(T.StatRow("🛢", "Usage", $"{eng.CurrentUsage:0.##} L/s", T.AccentCyan));
-            else
-                p.Add(T.StatRow("🔥", "Burn Rate", $"{eng.fuelConsumptionRate:0.##} fuel/s", T.AccentCyan));
-
-            p.Add(T.StatRow("🔄", "Torque", $"{eng.CurrentTorque:0} N·m", T.AccentGold));
-            p.Add(T.StatRow("⚙", "Speed", $"{eng.CurrentRPM:0} RPM", T.AccentTeal));
-            p.Add(T.StatRow("⛓", "Mechanical Load", $"{eng.MechanicalLoadRatio * 100f:0}%", eng.MechanicalLoadRatio > 1f ? T.AccentRed : T.AccentTeal));
-            p.Add(T.Muted("Torque is the twisting force currently delivered (N·m). Mechanical Load is the downstream demand as a percentage of available torque. Generator banks, propellers, and gearbox ratios feed that demand back into stress and heat."));
-
-            // Stress bar.
-            Color stressColor = eng.IsOverstressed ? T.AccentRed
-                              : eng.Stress01 > 0.7f ? T.AccentAmber
-                              : T.AccentGreen;
-            p.Add(T.StatRow("📈", "Stress", $"{eng.Stress01 * 100f:0}%", stressColor));
-            var (stressBar, _) = T.ProgressBar(eng.Stress01, stressColor, 6, false);
-            p.Add(stressBar);
-            if (eng.IsOverstressShutdown)
-                p.Add(T.Muted("OVERSTRESSED: engine protection tripped. Remove or disable load to reset immediately; otherwise it makes a guarded retry shortly after the trip."));
-
-            // ── Heat ──────────────────────────────────────────────────
-            p.Add(T.Spacer(6));
-            p.Add(GridUIHelpers.SectionTitle("Thermal"));
-            Color heatColor = eng.CriticalFailure ? T.AccentRed
-                            : eng.TemperatureC >= GridMaritimeEngine.KnockingTemperatureC ? T.AccentAmber
-                            : T.AccentGreen;
-            p.Add(T.StatRow("🌡", "Temperature",
-                $"{eng.TemperatureC:0}°C  ·  knocking ≥ {GridMaritimeEngine.KnockingTemperatureC:0}°  ·  critical ≥ {GridMaritimeEngine.CriticalTemperatureC:0}°",
-                heatColor));
-            var (heatBar, _) = T.ProgressBar(eng.Heat01, heatColor, 6, false);
-            p.Add(heatBar);
-            p.Add(T.Muted(eng.HasThermalPerformanceUpgrade
-                ? "Performance hardware installed — high mechanical load can push this engine past the stock thermal envelope."
-                : "Stock thermal governor active — without performance hardware this engine is capped at 89°C."));
-            AddHullHeatRows(p, eng);
-            AddEngineRoomRows(p, eng);
-
-            if (eng.CriticalFailure)
-            {
-                p.Add(T.Spacer(4));
-                var crit = T.StatusPill("⛔ CRITICAL HEAT — ENGINE SEIZED · REPAIR REQUIRED", T.AccentRed);
-                p.Add(crit.pill);
-            }
-            else if (eng.IsOverheating)
-            {
-                p.Add(T.Spacer(4));
-                var knock = T.StatusPill("⚠ KNOCKING — FUEL EFFICIENCY −25%", T.AccentAmber);
-                p.Add(knock.pill);
-            }
-
-            // ── Seized engine → spare-parts repair ─────────────────────
-            if (eng.NeedsRepair)
-            {
-                p.Add(T.Spacer(6));
-                p.Add(GridUIHelpers.SectionTitle("Emergency Repair"));
-
-                var inv = VoxelEngine.UI.GameUIController.Instance != null
-                    ? VoxelEngine.UI.GameUIController.Instance.inventory
-                    : null;
-
-                if (eng.TemperatureC > GridMaritimeEngine.RecoverTemperatureC)
-                    p.Add(T.Muted($"Too hot to work on — wait until the block cools below " +
-                                  $"{GridMaritimeEngine.RecoverTemperatureC:0}°C (now {eng.TemperatureC:0}°C)."));
-
-                bool afford = eng.CanAffordRepair(inv);
-                foreach (var part in eng.RepairCost)
-                {
-                    if (part.item == null) continue;
-                    int have = 0;
-                    if (inv != null && inv.container != null)
-                        for (int i = 0; i < inv.container.Size; i++)
-                        {
-                            var stack = inv.container.GetSlot(i);
-                            if (stack != null && !stack.IsEmpty && stack.item == part.item) have += stack.count;
-                        }
-                    p.Add(T.StatRow("🔧", part.item.displayName,
-                        $"{have} / {part.count}",
-                        have >= part.count ? T.AccentGreen : T.AccentRed));
-                }
-
-                bool repairable = eng.TemperatureC <= GridMaritimeEngine.RecoverTemperatureC && afford;
-                var repairBtn = T.ActionButton("🔧  REPAIR ENGINE", () =>
-                {
-                    if (eng.TryRepairCriticalFailure(inv))
-                    {
-                        VoxelEngine.UI.BuildFeedbackHud.Show(
-                            "Engine repaired", $"{eng.blockName} restored to working order",
-                            null, T.AccentGreen);
-                    }
-                    VoxelEngine.UI.GameUIController.Instance?.RefreshCurrentPanel();
-                }, repairable ? T.AccentGreen : (Color?)null);
-                repairBtn.SetEnabled(repairable);
-                p.Add(repairBtn);
-                if (!afford)
-                    p.Add(T.Muted("Collect the spare parts above — a subset of this engine's " +
-                                  "crafting recipe — then press repair."));
-            }
-
-            // ── Upgrade modules ───────────────────────────────────────
-            var moduleSlots = eng.GetModuleSlots();
-            if (moduleSlots != null && slot != null)
-            {
-                p.Add(T.Spacer(6));
-                p.Add(GridUIHelpers.SectionTitle($"Upgrade Modules ({eng.MaxModuleSlots} slots)"));
-                p.Add(GridUIHelpers.WeightHeader(MassUtil.ContainerMass(moduleSlots), "Modules"));
-                var moduleGrid = T.SlotGrid(eng.MaxModuleSlots);
-                for (int i = 0; i < moduleSlots.Size; i++)
-                    moduleGrid.Add(slot(moduleSlots, i, moduleSlots.GetSlot(i), false, true));
-                p.Add(moduleGrid);
-
-                bool anyModule = eng.TurboModuleCount + eng.EfficiencyChipCount
-                               + eng.InjectorModuleCount + eng.RadiatorModuleCount > 0;
-                if (anyModule)
-                {
-                    p.Add(T.StatRow("🧩", "Module Bonus",
-                        $"Output {eng.ModuleOutputMultiplier:0.##}× · Speed cap {eng.ModuleSpeedCapMultiplier:0.##}× · Fuel use {eng.ModuleFuelUseMultiplier:0.##}×",
-                        T.AccentPurple));
-                }
-                else
-                {
-                    p.Add(T.Muted("Socket upgrade modules: High-Flow Turbocharger, Efficiency Tuning Chip, " +
-                                  "Overclocked Fuel Injectors, Super-Cooler Radiator Jacket."));
-                }
-
-                if (eng.RadiatorModuleCount > 0)
-                {
-                    Color radColor = eng.RadiatorCoolingActive ? T.AccentCyan : T.AccentRed;
-                    p.Add(T.StatRow("💧", "Radiator Water", eng.RadiatorCoolingActive ? "FLOWING" : "DRY — DRAWING", radColor));
-                    var (radBar, _) = T.ProgressBar(eng.RadiatorWaterFill01, radColor, 5, false);
-                    p.Add(radBar);
-                }
-            }
-
-            p.Add(T.Spacer(6));
-            p.Add(T.Muted("Requires an adjacent Exhaust Pipe to vent gas. " +
-                          "Without one the engine chokes and produces zero torque."));
-
-            IndustrialTheme.Frame(p);
+                text = eng.Running ? "STOP ENGINE" : eng.OutOfFuel ? "OUT OF FUEL" : "START ENGINE"
+            };
+            toggle.SetEnabled(eng.Running || (b.CanRun && eng.FuelAvailableL > 0.01f));
+            toggle.style.height = 34;
+            toggle.style.marginTop = 8;
+            toggle.style.unityFontStyleAndWeight = FontStyle.Bold;
+            toggle.style.backgroundColor = eng.Running ? new Color(0.55f, 0.16f, 0.15f) : new Color(0.08f, 0.44f, 0.30f);
+            toggle.style.color = Color.white;
+            p.Add(toggle);
             return p;
         }
 
-        // ════════════════════════════════════════════════════════════════
-        //  GENERATOR — power production + internal battery buffer
-        // ════════════════════════════════════════════════════════════════
         private static VisualElement GeneratorPanel(GridMaritimeGenerator gen, MachineUIs.SlotBuilder slot)
         {
             var p = T.MachinePanel();
@@ -555,7 +216,7 @@ namespace VoxelEngine.Maritime
             // ── Temperature + coolant ─────────────────────────────────
             p.Add(GridUIHelpers.SectionTitle("Thermal"));
             Color heatColor = gen.CriticalFailure ? T.AccentRed
-                            : gen.TemperatureC >= GridMaritimeEngine.KnockingTemperatureC ? T.AccentAmber
+                            : gen.TemperatureC >= GridCustomEngine.KnockingTemperatureC ? T.AccentAmber
                             : T.AccentGreen;
             p.Add(T.StatRow("🌡", "Temperature", $"{gen.TemperatureC:0}°C", heatColor));
             var (heatBar, _) = T.ProgressBar(gen.Heat01, heatColor, 6, false);
