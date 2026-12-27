@@ -1,9 +1,33 @@
 # IndustrialCrusaders — Changelog
 
 **Branch:** `Dev`  
-**Current Version:** `21.6.0`
+**Current Version:** `21.6.1`
 
 All release notes are maintained here so `Roadmap.md` remains focused on planned work and execution status.
+
+### [21.6.1] The Flange Is The Anchor: One Pipe Pose For Ghost And Click
+
+**Type:** PATCH (save-compatible). A held pipe that is aimed at a pipe already in the world is now seated on that run's nearest **open flange**, from that flange's own pose, and the click places exactly the pose the ghost drew. No serialised field changed, so an existing save reloads as it is.
+
+#### Fixed
+
+- **The half-cell seat inside a placed run.** A pipe placed on a hull frame claims one Detail cell, and the cell it claims is the cell its **entry origin** falls in - but the fitting it draws is one or more metres long. Two code paths turned "the cell the hit pipe occupies" into "where the new pipe goes":
+  - `GridSystem/UnifiedGridTopology.TryGetDetailPlacement` resolved a chained attachment as `hitBlock.PrecisionGridPos + faceAxis`, i.e. the hit pipe's origin cell plus one 0.5 m cell;
+  - `Building/BuildSystem.TryChainAim` (the ray-miss continuation) resolved it the same way from `best.PrecisionGridPos`.
+
+  On a 1 m segment whose origin cell is 0, that answers 0.5 m - the middle of the barrel - and `PlaceOnDetailLattice` then set the transform to `precisionPos * 0.5`, so the new pipe's rear flange landed halfway inside the placed tube, its barrel pierced the plate at 1.0 m and its front flange overran the next joint at 1.5 m. It looked like a snap to the flange; it was a snap to the neighbouring cell.
+- **A green ghost with no clearance test behind it.** The pipe branch of the ghost on a grid decided validity as `snappedToPort || TryGetDetailPlacement(...)` and never asked the swept-volume rule at all, so the 21.6.0 clearance contract was unreachable on that path: the cell was free, therefore the pipe was green, therefore the click placed a run inside a run. The same was true of `GridBuilder`'s standard precision path, which also stepped one cell off `PrecisionGridPos`.
+- **A plugged junction still attracted a snap.** Endpoints of runs that were already mated, and sockets that already carried a flange, were still candidate seats.
+
+#### Changed
+
+- **One resolved pose, read by both halves of the click.** `Fluids/PipeSnap.TryResolvePipePose` returns a `PipePose` - position, rotation, the anchor it is bolted to, that anchor's outward normal, the run it mated onto, the mode and the full clearance verdict - and solves it entry-anchored: `position = anchor - rotation * localEntry.Position`, with the rotation aligning the entry port onto the anchor's outward normal. The ghost, the click, the chain continuation and the ground pipe path all read that one struct, so a preview can no longer disagree with the drop.
+- **Aim at a run, seat on its open flange.** When the crosshair is on any part of a placed run, the resolve is restricted to that run's nearest **open** flange - no radius requirement, so aiming at the middle of a five-metre barrel still grips an end. A run that is mated at every end is not a seat; a second segment can no longer stack onto a plugged junction. Where the aim is not a pipe aim, the machine-socket snap and the Detail lattice run exactly as before.
+- **The lattice claims a cell; it no longer places a pipe.** Once the pose is solved, the Detail cell is only the occupancy claim - the cell the solved entry origin falls in - and the transform is stamped from the pose, position **and** rotation, at both the socket and the run seats. The 0.5 m grid can no longer move a mated joint.
+- **The verdict is the pose's own.** `PipePose.Valid` is the memoised swept-clearance answer for that exact pose against every solid and every placed pipe (grid-parented runs included, since they are in the pipe registry too), and the commit refuses on it. A run being bolted onto is never treated as a wall: its own block collider is excluded from the solid probe, which is what keeps a legal flush joint green and a 0.5 m telescoping overlap red.
+- **A diagnostic that ends the guessing.** An editor-only, toggle-guarded line prints once per **change** of the held pipe's snap answer - mode, shape, validity and reason, candidate position and both world endpoints, the mated run's endpoints, the axial overlap in metres and how many pipes were scanned. It is compiled out of player builds and costs one field compare per frame when idle.
+
+---
 
 ### [21.6.0] Pipe Clearance That Tells the Truth, and Hoses That Dress a Real Connection
 

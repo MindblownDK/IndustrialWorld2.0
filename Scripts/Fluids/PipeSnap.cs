@@ -551,6 +551,289 @@ namespace VoxelEngine.Fluids
             return Quaternion.LookRotation(forward, up);
         }
 
+        // ── One resolved pose ────────────────────────────────────────────────
+
+        /// <summary>What a held segment was resolved against.</summary>
+        public enum PipeSnapMode
+        {
+            Free = 0,
+            PipeEnd = 1,
+            Socket = 2,
+        }
+
+        /// <summary>
+        /// The ONE answer to "where does this segment go, and may it go there". The ghost and the
+        /// click read the same struct, so a preview can never disagree with the drop.
+        /// <see cref="Position"/> is entry-anchored - <c>anchor - rotation * entry.Position</c> -
+        /// so a fitting whose mesh spans [0, L] can never be seated at its own centre.
+        /// </summary>
+        public struct PipePose
+        {
+            public Vector3 Position;
+            public Quaternion Rotation;
+            /// <summary>World point the entry flange is bolted to.</summary>
+            public Vector3 Anchor;
+            /// <summary>Outward normal of that anchor, pointing away from the thing it sits on.</summary>
+            public Vector3 AnchorNormal;
+            /// <summary>The run this segment mated onto; null for an authored socket.</summary>
+            public Object Mate;
+            public PipeSnapMode Mode;
+            public bool Snapped;
+            /// <summary>Full swept clearance verdict for this exact pose.</summary>
+            public bool Valid;
+            public string BlockReason;
+        }
+
+        private struct Candidate
+        {
+            public bool Found;
+            public float Sqr;
+            public Vector3 Anchor;
+            public Vector3 Normal;
+            public Vector3 Up;
+            public Object Owner;
+        }
+
+        /// <summary>
+        /// Resolve one pose from the aim alone: the nearest OPEN flange of a placed run, or the
+        /// nearest unoccupied authored socket. Nothing here is quantised - a caller living on a
+        /// lattice may round its own occupancy, but the pose it draws and the pose it saves are
+        /// this one.
+        /// </summary>
+        public static bool TryResolvePipePose(PipeFamily family, LiquidPipeVariant variant, int steps,
+            Vector3 aim, int rollSteps, int layerMask, Transform selfRoot, out PipePose pose)
+            => TryResolvePipePose(family, variant, steps, aim, null, rollSteps, layerMask, selfRoot, out pose);
+
+        /// <summary>
+        /// Same resolve, restricted to the pipe under the cursor when there is one: aiming at ANY
+        /// part of a placed run grips that run's nearest open flange, however long the run is,
+        /// instead of needing the crosshair within <see cref="SnapRadius"/> of the flange. A run
+        /// that is mated at every end is not a snap target at all - only open ends attract.
+        /// </summary>
+        public static bool TryResolvePipePose(PipeFamily family, LiquidPipeVariant variant, int steps,
+            Vector3 aim, Object aimedPipe, int rollSteps, int layerMask, Transform selfRoot,
+            out PipePose pose)
+        {
+            pose = default;
+            pose.Mode = PipeSnapMode.Free;
+
+            var best = new Candidate { Sqr = SnapRadius * SnapRadius };
+            if (aimedPipe != null)
+            {
+                best.Sqr = float.MaxValue;
+                ConsiderPipe(family, aimedPipe, aim, float.MaxValue, ref best);
+                // Aimed at a run that has no free end: the aim itself may still be within reach
+                // of another run's open flange, so fall through to the ordinary radius search.
+                if (!best.Found) best.Sqr = SnapRadius * SnapRadius;
+            }
+            if (!best.Found)
+            {
+                for (int i = 0; i < WaterPipe.All.Count; i++)
+                    ConsiderPipe(family, WaterPipe.All[i], aim, best.Sqr, ref best);
+                for (int i = 0; i < GasPipe.All.Count; i++)
+                    ConsiderPipe(family, GasPipe.All[i], aim, best.Sqr, ref best);
+            }
+
+            // Authored tank and engine sockets are sockets too. They win only when they are
+            // nearer than any open pipe flange, and only when no flange is already plugged in.
+            bool wantGas = family == PipeFamily.Gas;
+            if (TryFindSocketNear(aim, wantGas, out Vector3 socketPos, out Vector3 socketNormal, out float socketSqr)
+                && (!best.Found || socketSqr < best.Sqr)
+                && !IsPortMated(socketPos, null))
+            {
+                best.Found = true;
+                best.Sqr = socketSqr;
+                best.Anchor = socketPos;
+                best.Normal = socketNormal;
+                best.Up = Vector3.up;
+                best.Owner = null;
+            }
+
+            if (!best.Found) return false;
+
+            // Entry-anchored: the entry flange lands ON the anchor, the barrel leaves along the
+            // anchor's outward normal. localEntry.Position is subtracted AFTER the rotation, so a
+            // variant whose entry port is not the origin still lands flush.
+            Quaternion rotation = BuildMateRotation(best.Normal, best.Up, rollSteps);
+            var ports = PortsOf(variant, steps);
+            Vector3 entryLocal = ports != null && ports.Length > 0 ? ports[0].Position : Vector3.zero;
+
+            pose.Position = best.Anchor - rotation * entryLocal;
+            pose.Rotation = rotation;
+            pose.Anchor = best.Anchor;
+            pose.AnchorNormal = best.Normal;
+            pose.Mate = best.Owner;
+            pose.Mode = best.Owner != null ? PipeSnapMode.PipeEnd : PipeSnapMode.Socket;
+            pose.Snapped = true;
+            pose.Valid = ClearanceCached(family, variant, steps, pose.Position, pose.Rotation,
+                layerMask, selfRoot, true, best.Owner);
+            pose.BlockReason = pose.Valid ? null : "PIPE OVERLAP";
+            return true;
+        }
+
+        /// <summary>
+        /// Fold one placed run's open flanges into the running best. A flange another pipe is
+        /// already bolted to is occupied, not available: that is what stops a second segment
+        /// stacking onto a plugged junction.
+        /// </summary>
+        private static void ConsiderPipe(PipeFamily family, Object owner, Vector3 aim, float limit,
+            ref Candidate best)
+        {
+            if (owner == null) return;
+            if (family == PipeFamily.Gas)
+            {
+                var pipe = owner as GasPipe;
+                if (pipe == null || pipe.transform == null) return;
+                if (VoxelEngine.Building.BuildSystem.IsGhostHierarchy(pipe.transform)) return;
+                var ports = PortsOf(pipe.variant, pipe.straightLength);
+                for (int p = 0; p < ports.Length; p++)
+                {
+                    Vector3 portPos = pipe.transform.TransformPoint(ports[p].Position);
+                    float d = (portPos - aim).sqrMagnitude;
+                    if (d > best.Sqr || d > limit) continue;
+                    if (IsPortMated(portPos, pipe)) continue;
+                    best.Found = true;
+                    best.Sqr = d;
+                    best.Anchor = portPos;
+                    best.Normal = pipe.transform.TransformDirection(ports[p].Normal).normalized;
+                    best.Up = pipe.transform.TransformDirection(ports[p].Up).normalized;
+                    best.Owner = pipe;
+                }
+                return;
+            }
+
+            var water = owner as WaterPipe;
+            if (water == null || water.transform == null) return;
+            if (VoxelEngine.Building.BuildSystem.IsGhostHierarchy(water.transform)) return;
+            var wports = PortsOf(water.variant, water.straightLength);
+            for (int p = 0; p < wports.Length; p++)
+            {
+                Vector3 portPos = water.transform.TransformPoint(wports[p].Position);
+                float d = (portPos - aim).sqrMagnitude;
+                if (d > best.Sqr || d > limit) continue;
+                if (IsPortMated(portPos, water)) continue;
+                best.Found = true;
+                best.Sqr = d;
+                best.Anchor = portPos;
+                best.Normal = water.transform.TransformDirection(wports[p].Normal).normalized;
+                best.Up = water.transform.TransformDirection(wports[p].Up).normalized;
+                best.Owner = water;
+            }
+        }
+
+        /// <summary>World positions of a variant's first and last port, from one pose.</summary>
+        public static void WorldEndpoints(LiquidPipeVariant variant, int steps, Vector3 position,
+            Quaternion rotation, out Vector3 entry, out Vector3 exit)
+        {
+            entry = position;
+            exit = position;
+            var ports = PortsOf(variant, steps);
+            if (ports == null || ports.Length == 0) return;
+            entry = position + rotation * ports[0].Position;
+            exit = position + rotation * ports[ports.Length - 1].Position;
+        }
+
+#if UNITY_EDITOR
+        /// <summary>
+        /// One Console line whenever the held pipe's snap answer CHANGES - target, mode, shape or
+        /// verdict - never once a frame. Compiled out of player builds, so the only cost in a
+        /// build is nothing at all and the only cost in the editor is a field compare per frame.
+        /// Flip <see cref="LogPipeSnapDebug"/> to silence it without touching a call site.
+        /// </summary>
+        public static class PipeSnapDiagnostics
+        {
+            public const bool LogPipeSnapDebug = true;
+
+            private static bool s_has;
+            private static int s_mode = -1;
+            private static int s_steps = -1;
+            private static int s_variant = -1;
+            private static int s_valid;
+            private static int s_pipes = -1;
+            private static Vector3 s_position;
+            private static Vector3 s_anchor;
+            private static string s_reason;
+
+            public static void Report(bool resolved, in PipePose pose, Object aimedPipe,
+                LiquidPipeVariant variant, int steps, Vector3 position, Quaternion rotation)
+            {
+                if (!LogPipeSnapDebug) return;
+
+                int pipes = WaterPipe.All.Count + GasPipe.All.Count;
+                int mode = resolved ? (int)pose.Mode : -1;
+                int validFlag = resolved && pose.Valid ? 1 : 0;
+                if (s_has && mode == s_mode && validFlag == s_valid && pipes == s_pipes
+                    && steps == s_steps && variant == s_variant
+                    && (position - s_position).sqrMagnitude < 1e-6f
+                    && (pose.Anchor - s_anchor).sqrMagnitude < 1e-6f)
+                    return;
+
+                s_has = true;
+                s_mode = mode;
+                s_steps = steps;
+                s_variant = (int)variant;
+                s_valid = validFlag;
+                s_pipes = pipes;
+                s_position = position;
+                s_anchor = pose.Anchor;
+                s_reason = pose.BlockReason;
+
+                WorldEndpoints(variant, steps, position, rotation, out Vector3 entry, out Vector3 exit);
+                string neighbour = "none";
+                float axial = 0f;
+                if (pose.Mate is WaterPipe mateWater)
+                {
+                    WorldEndpoints(mateWater.variant, mateWater.straightLength,
+                        mateWater.transform.position, mateWater.transform.rotation,
+                        out Vector3 mEntry, out Vector3 mExit);
+                    neighbour = "WaterPipe ends " + mEntry.ToString("F3") + " / " + mExit.ToString("F3");
+                    axial = AxialOverlap(entry, exit, mEntry, mExit);
+                }
+                else if (pose.Mate is GasPipe mateGas)
+                {
+                    WorldEndpoints(mateGas.variant, mateGas.straightLength,
+                        mateGas.transform.position, mateGas.transform.rotation,
+                        out Vector3 gEntry, out Vector3 gExit);
+                    neighbour = "GasPipe ends " + gEntry.ToString("F3") + " / " + gExit.ToString("F3");
+                    axial = AxialOverlap(entry, exit, gEntry, gExit);
+                }
+
+                Debug.Log("[PipeSnap] mode=" + ModeName(pose.Mode, resolved)
+                    + " shape=" + variant + "x" + steps
+                    + " valid=" + (validFlag == 1 ? "YES" : "NO")
+                    + (string.IsNullOrEmpty(s_reason) ? "" : " (" + s_reason + ")")
+                    + " aimed=" + (aimedPipe != null ? aimedPipe.name : "none")
+                    + " pos=" + position.ToString("F3")
+                    + " ends " + entry.ToString("F3") + " / " + exit.ToString("F3")
+                    + " anchor=" + pose.Anchor.ToString("F3")
+                    + " n=" + pose.AnchorNormal.ToString("F2")
+                    + " mate=" + neighbour
+                    + " axialOverlap=" + axial.ToString("F3") + "m"
+                    + " pipesScanned=" + pipes);
+            }
+
+            private static string ModeName(PipeSnapMode mode, bool resolved)
+                => !resolved ? "GridCell/Free"
+                    : mode == PipeSnapMode.PipeEnd ? "PipeEnd"
+                    : mode == PipeSnapMode.Socket ? "Socket"
+                    : "Free";
+
+            /// <summary>How much two barrels share along their common axis: positive = telescoped.</summary>
+            private static float AxialOverlap(Vector3 aEntry, Vector3 aExit, Vector3 bEntry, Vector3 bExit)
+            {
+                Vector3 axis = aExit - aEntry;
+                float len = axis.magnitude;
+                if (len < 1e-4f) return 0f;
+                axis /= len;
+                float b0 = Vector3.Dot(bEntry - aEntry, axis);
+                float b1 = Vector3.Dot(bExit - aEntry, axis);
+                float lo = Mathf.Max(0f, Mathf.Min(b0, b1));
+                float hi = Mathf.Min(len, Mathf.Max(b0, b1));
+                return Mathf.Max(0f, hi - lo);
+            }
+        }
+#endif
+
         // ── Clip test ────────────────────────────────────────────────────────
 
         /// <summary>
@@ -576,6 +859,9 @@ namespace VoxelEngine.Fluids
         {
             var capsules = LiquidPipeMeshBuilder.CapsuleSet(family, variant, straightLength);
             Transform mateRoot = mate is Component component ? component.transform : null;
+            VoxelEngine.GridSystem.GridBlock mateBlock = mateRoot != null
+                ? mateRoot.GetComponentInParent<VoxelEngine.GridSystem.GridBlock>()
+                : null;
             Vector3 matedPort = mateRoot != null ? MatedPortOf(mate, position, rotation) : Vector3.zero;
             bool haveMatedPort = mateRoot != null;
 
@@ -605,6 +891,11 @@ namespace VoxelEngine.Fluids
                     // the thing being placed.
                     if (collider.GetComponentInParent<MaritimePortFacing>() != null) continue;
                     if (mateRoot != null && collider.transform.IsChildOf(mateRoot)) continue;
+                    // 21.6.1: the block the mated run lives in carries a 0.5 m placement box
+                    // of its own. Bolting a segment onto that run puts the new barrel metres
+                    // from it, but its ENTRY flange legitimately sits on it - and a box that
+                    // belongs to the pipe being joined must never read as a hull wall.
+                    if (mateBlock != null && collider.transform.IsChildOf(mateBlock.transform)) continue;
                     if (VoxelEngine.Building.BuildSystem.IsGhostHierarchy(collider.transform)) continue;
                     // The builder's own body is never a wall.
                     if (selfRoot != null && collider.transform.IsChildOf(selfRoot)) continue;
@@ -784,6 +1075,8 @@ namespace VoxelEngine.Fluids
             public int steps;
             public int family;
             public int seated;
+            /// <summary>Whether the pose is bolted onto a run: that run's block is not a wall.</summary>
+            public int mated;
             public long pose;
         }
 
@@ -804,7 +1097,8 @@ namespace VoxelEngine.Fluids
         /// pipe - memoised against the pose. Returns true when the pose is free.
         /// </summary>
         public static bool ClearanceCached(PipeFamily family, LiquidPipeVariant variant, int straightLength,
-            Vector3 position, Quaternion rotation, int layerMask, Transform selfRoot, bool entrySeated)
+            Vector3 position, Quaternion rotation, int layerMask, Transform selfRoot, bool entrySeated,
+            Object mate = null)
         {
             var key = new ClearanceKey
             {
@@ -814,17 +1108,19 @@ namespace VoxelEngine.Fluids
                 steps = straightLength,
                 family = (int)family,
                 seated = entrySeated ? 1 : 0,
+                mated = mate != null ? 1 : 0,
                 pose = PoseKey(position, rotation),
             };
             if (s_clearanceValid
                 && key.stamp == s_clearanceKey.stamp && key.pipes == s_clearanceKey.pipes
                 && key.variant == s_clearanceKey.variant && key.steps == s_clearanceKey.steps
                 && key.family == s_clearanceKey.family && key.seated == s_clearanceKey.seated
+                && key.mated == s_clearanceKey.mated
                 && key.pose == s_clearanceKey.pose)
                 return !s_clearanceBlocked;
 
             bool blocked = IsBlocked(family, variant, straightLength, position, rotation,
-                layerMask, selfRoot, null, entrySeated);
+                layerMask, selfRoot, mate, entrySeated);
             s_clearanceKey = key;
             s_clearanceBlocked = blocked;
             s_clearanceValid = true;

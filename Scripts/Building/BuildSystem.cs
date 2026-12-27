@@ -727,7 +727,8 @@ namespace VoxelEngine.Building
                 // ghost instead of nothing; clicking places exactly this cell.
                 if (IsUnifiedPipe(block) && TryChainAim(block, ray,
                         out GridEntity chainGrid, out Vector3Int chainPos,
-                        out Vector3Int chainHost, out Vector3Int chainFace, out bool chainCanPlace))
+                        out Vector3Int chainHost, out Vector3Int chainFace, out bool chainCanPlace,
+                        out Vector3 chainSeatWorld, out Quaternion chainSeatRotation))
                 {
                     _ghost.SetActive(true);
                     ShowPrecisionLattice(chainGrid, chainHost, chainFace);
@@ -737,9 +738,13 @@ namespace VoxelEngine.Building
                         chainVisual.gridSize = GridSize.Small.CellSize();
 
                     Vector3 chainLocal = (Vector3)chainPos * GridSize.Small.CellSize();
-                    Vector3 chainWorld = chainGrid.transform.TransformPoint(chainLocal);
-                    Quaternion chainRot = chainGrid.transform.rotation
-                        * Quaternion.Euler(_rotSteps.x * 90f, _rotSteps.y * 90f, _rotSteps.z * 90f);
+                    Vector3 chainWorld = chainSeatWorld.sqrMagnitude > 1e-6f
+                        ? chainSeatWorld
+                        : chainGrid.transform.TransformPoint(chainLocal);
+                    Quaternion chainRot = chainSeatWorld.sqrMagnitude > 1e-6f
+                        ? chainSeatRotation
+                        : chainGrid.transform.rotation
+                            * Quaternion.Euler(_rotSteps.x * 90f, _rotSteps.y * 90f, _rotSteps.z * 90f);
                     _ghost.transform.SetPositionAndRotation(chainWorld, chainRot);
                     ConfigurePipeGhostConnection(block, chainGrid, chainWorld, GridSize.Small.CellSize());
                     ApplyGhostMaterialIfChanged(chainCanPlace ? _ghostMaterialValid : _ghostMaterialInvalid);
@@ -814,15 +819,49 @@ namespace VoxelEngine.Building
             var targetGrid = hit.collider != null ? hit.collider.GetComponentInParent<GridEntity>() : null;
             if (targetGrid != null && IsUnifiedPipe(block))
             {
+                // The socket snap resets these when it runs; the pipe-end seat below does not
+                // call it, so the per-frame flags are cleared here for both.
+                s_portCapBlocked = false;
+                s_portCapReason = null;
+                s_portCapPipeFamily = null;
                 Vector3Int precisionPos, hostStructuralPos, faceAxis;
                 Vector3 ghostPortWorldPos = default; Vector3 ghostPortOutWorld = default;
                 bool showGhostPort = false;
                 Color ghostPortColor = Color.white;
 
-                bool snappedToPort = TryGetMaritimePortSnap(targetGrid, block, hit, ray, commit: false,
-                        out precisionPos, out hostStructuralPos, out faceAxis,
-                        out Vector3 anchorLocal, out string portFeedback,
-                        out Vector3 previewPortLocal, out Vector3 previewOutLocal, out bool previewIsNew);
+                // 21.6.1: A PLACED RUN'S OPEN FLANGE IS A SOCKET, AND IT IS SOLVED FROM THE
+                // FLANGE. This runs before the machine-socket snap and before the Detail lattice,
+                // because the lattice is a 0.5 m grid and a flange is not: rounding a mated joint
+                // onto a cell is exactly what seated the old ghost half a cell inside the run it
+                // had just gripped (a 1 m segment's origin cell + 1 = its mid-barrel).
+                bool snappedToPipeEnd = TryResolveGridPipeEndPose(block, targetGrid, hit,
+                    out VoxelEngine.Fluids.PipeSnap.PipePose pipePose, out Vector3Int pipeCell,
+                    out Vector3Int pipeHostCell, out Vector3 pipeAnchorLocal);
+
+                Vector3Int socketCell = default;
+                Vector3Int socketHostCell = default;
+                Vector3Int socketFace = default;
+                Vector3 anchorLocal = default;
+                Vector3 previewPortLocal = default;
+                Vector3 previewOutLocal = default;
+                bool previewIsNew = false;
+                string portFeedback = null;
+                bool snappedToPort = false;
+                if (snappedToPipeEnd)
+                {
+                    precisionPos = pipeCell;
+                    hostStructuralPos = pipeHostCell;
+                    faceAxis = UnifiedGridTopology.SnapFaceAxis(targetGrid, pipePose.AnchorNormal);
+                    if (faceAxis == Vector3Int.zero) faceAxis = UnifiedGridTopology.SnapFaceAxis(targetGrid, hit.normal);
+                }
+                else
+                {
+                    snappedToPort = TryGetMaritimePortSnap(targetGrid, block, hit, ray, commit: false,
+                            out socketCell, out socketHostCell, out socketFace,
+                            out anchorLocal, out portFeedback,
+                            out previewPortLocal, out previewOutLocal, out previewIsNew);
+                    if (previewIsNew) { precisionPos = socketCell; hostStructuralPos = socketHostCell; faceAxis = socketFace; }
+                }
                 if (previewIsNew)
                 {
                     var targetBlock = hit.collider.GetComponentInParent<GridBlock>();
@@ -845,28 +884,45 @@ namespace VoxelEngine.Building
                 // silently falling through (which used to let players bypass the cap).
                 bool validPrecision;
                 if (s_portCapBlocked) validPrecision = false;
-                else validPrecision = snappedToPort
-                    || UnifiedGridTopology.TryGetDetailPlacement(
-                        targetGrid, hit, out precisionPos, out hostStructuralPos, out faceAxis);
+                else if (snappedToPipeEnd)
+                    // One verdict, from the pose itself: the swept body against every solid AND
+                    // every placed pipe, with only a flush opposing-flange joint allowed.
+                    validPrecision = pipePose.Valid && PipeCellFree(targetGrid, pipeCell);
+                else if (snappedToPort) validPrecision = true;
+                else if (IsAimedAtPipe(hit, out _)) validPrecision = false;
+                else validPrecision = UnifiedGridTopology.TryGetDetailPlacement(
+                    targetGrid, hit, out precisionPos, out hostStructuralPos, out faceAxis);
                 ShowPrecisionLattice(targetGrid, hostStructuralPos, faceAxis);
 
                 var pipeVisual = _ghost.GetComponentInChildren<VoxelEngine.Networks.PipeVisualBuilder>(true);
                 if (pipeVisual != null)
                     pipeVisual.gridSize = GridSize.Small.CellSize();
 
-                Vector3 localPosition = snappedToPort
-                    ? anchorLocal
-                    : s_portCapBlocked
-                        ? targetGrid.transform.InverseTransformPoint(hit.point)
-                        : (Vector3)precisionPos * GridSize.Small.CellSize();
+                Vector3 localPosition = snappedToPipeEnd
+                    ? pipeAnchorLocal
+                    : snappedToPort
+                        ? anchorLocal
+                        : s_portCapBlocked
+                            ? targetGrid.transform.InverseTransformPoint(hit.point)
+                            : (Vector3)precisionPos * GridSize.Small.CellSize();
                 Vector3 worldPosition = targetGrid.transform.TransformPoint(localPosition);
-                Quaternion worldRotation = targetGrid.transform.rotation
-                    * Quaternion.Euler(_rotSteps.x * 90f, _rotSteps.y * 90f, _rotSteps.z * 90f);
+                Quaternion worldRotation = snappedToPipeEnd
+                    ? pipePose.Rotation
+                    : targetGrid.transform.rotation
+                        * Quaternion.Euler(_rotSteps.x * 90f, _rotSteps.y * 90f, _rotSteps.z * 90f);
                 _ghost.transform.SetPositionAndRotation(worldPosition, worldRotation);
                 ConfigurePipeGhostConnection(block, targetGrid, worldPosition, GridSize.Small.CellSize());
                 ApplyGhostMaterialIfChanged(validPrecision ? _ghostMaterialValid : _ghostMaterialInvalid);
                 if (!validPrecision && !s_portCapBlocked)
-                    ShowPlacementRefusal(block, PlacementRefusal.NotOnMachineFace, force: false);
+                    ShowPlacementRefusal(block,
+                        snappedToPipeEnd ? PlacementRefusal.PipeOverlap : PlacementRefusal.NotOnMachineFace,
+                        force: false);
+#if UNITY_EDITOR
+                VoxelEngine.Fluids.PipeSnap.PipeSnapDiagnostics.Report(snappedToPipeEnd, in pipePose,
+                    hit.collider != null ? hit.collider.GetComponentInParent<VoxelEngine.Fluids.WaterPipe>() : null,
+                    VoxelEngine.Fluids.LiquidPipeSelection.Variant,
+                    VoxelEngine.Fluids.LiquidPipeSelection.StraightLength, worldPosition, worldRotation);
+#endif
 
                 if (showGhostPort) ShowGhostPortRing(ghostPortWorldPos, ghostPortOutWorld, ghostPortColor);
                 if (s_portCapBlocked && Time.unscaledTime - _portCapFeedbackAt >= PortCapFeedbackInterval)
@@ -3067,31 +3123,69 @@ namespace VoxelEngine.Building
         {
             if (item == null || item.placedPrefab == null || grid == null) return false;
             Vector3Int precisionPos, hostStructuralPos;
-            bool snappedToPort = TryGetMaritimePortSnap(grid, item, hit, aimRay, commit: true,
-                out precisionPos, out hostStructuralPos, out _, out Vector3 anchorLocal, out string portFeedback);
-            // The engine already has its fill of this service — refuse the placement
-            // outright (with a message) instead of dropping a free pipe that would
-            // sneak past the per-engine cap.
-            if (!snappedToPort && s_portCapBlocked)
+            Vector3? seatAnchorLocal = null;
+            Quaternion? seatRotation = null;
+            string detail;
+
+            // 21.6.1 — THE POSE THAT WAS DRAWN IS THE POSE THAT DROPS. A placed run owns the
+            // seat and hands back both halves of it, position AND rotation; the pose's own
+            // clearance verdict is what refuses the click, so a green ghost cannot be refused
+            // and a red one cannot be placed.
+            if (TryResolveGridPipeEndPose(item, grid, hit,
+                    out VoxelEngine.Fluids.PipeSnap.PipePose pipePose, out Vector3Int pipeCell,
+                    out Vector3Int pipeHost, out Vector3 pipeAnchorLocal))
             {
-                VoxelEngine.UI.BuildFeedbackHud.Show(
-                    "Port Full", s_portCapReason ?? "Engine service port already connected",
-                    item.icon, item.iconTint);
+                if (!pipePose.Valid)
+                {
+                    VoxelEngine.UI.BuildFeedbackHud.Show("Placement Blocked",
+                        pipePose.BlockReason ?? "PIPE OVERLAP", item.icon, item.iconTint);
+                    return false;
+                }
+                if (!PipeCellFree(grid, pipeCell)) return false;
+                precisionPos = pipeCell;
+                hostStructuralPos = pipeHost;
+                seatAnchorLocal = pipeAnchorLocal;
+                seatRotation = pipePose.Rotation;
+                detail = $"{item.displayName} · mated to run";
+            }
+            else if (IsAimedAtPipe(hit, out _))
+            {
+                // Aimed at a run but no open flange was in reach: never fall into the lattice,
+                // which is the path that used to seat the pipe inside the neighbour.
+                VoxelEngine.UI.BuildFeedbackHud.Show("Placement Blocked",
+                    "Aim at an open flange", item.icon, item.iconTint);
                 return false;
             }
-            if (!snappedToPort
-                && !UnifiedGridTopology.TryGetDetailPlacement(grid, hit,
-                    out precisionPos, out hostStructuralPos, out _)) return false;
+            else
+            {
+                bool snappedToPort = TryGetMaritimePortSnap(grid, item, hit, aimRay, commit: true,
+                    out precisionPos, out hostStructuralPos, out _, out Vector3 anchorLocal, out string portFeedback);
+                // The engine already has its fill of this service — refuse the placement
+                // outright (with a message) instead of dropping a free pipe that would
+                // sneak past the per-engine cap.
+                if (!snappedToPort && s_portCapBlocked)
+                {
+                    VoxelEngine.UI.BuildFeedbackHud.Show(
+                        "Port Full", s_portCapReason ?? "Engine service port already connected",
+                        item.icon, item.iconTint);
+                    return false;
+                }
+                if (!snappedToPort
+                    && !UnifiedGridTopology.TryGetDetailPlacement(grid, hit,
+                        out precisionPos, out hostStructuralPos, out _)) return false;
+                if (snappedToPort) seatAnchorLocal = anchorLocal;
+
+                // A freshly installed variable service port announces itself; a rejected
+                // over-cap attempt never reaches here (placement fails earlier).
+                detail = !string.IsNullOrEmpty(portFeedback)
+                    ? portFeedback
+                    : $"{item.displayName} · Detail lattice";
+            }
 
             var block = PlaceOnDetailLattice(item, grid, precisionPos, hostStructuralPos,
-                snappedToPort ? anchorLocal : (Vector3?)null);
+                seatAnchorLocal, seatRotation);
             if (block == null) return false;
 
-            // A freshly installed variable service port announces itself; a rejected
-            // over-cap attempt never reaches here (placement fails earlier).
-            string detail = !string.IsNullOrEmpty(portFeedback)
-                ? portFeedback
-                : $"{item.displayName} · Detail lattice";
             VoxelEngine.UI.BuildFeedbackHud.Show("Pipe Attached", detail, item.icon, item.iconTint);
             return true;
         }
@@ -3106,12 +3200,16 @@ namespace VoxelEngine.Building
         {
             if (!TryChainAim(item, aimRay,
                     out GridEntity grid, out Vector3Int precisionPos,
-                    out Vector3Int hostStructuralPos, out _, out bool canPlace))
+                    out Vector3Int hostStructuralPos, out _, out bool canPlace,
+                    out Vector3 seatWorld, out Quaternion seatRotation))
                 return false;
             if (!canPlace) return false;
-            if (!canPlace) return false;
 
-            var block = PlaceOnDetailLattice(item, grid, precisionPos, hostStructuralPos, null);
+            Vector3? seatAnchor = seatWorld.sqrMagnitude > 1e-6f
+                ? (Vector3?)grid.transform.InverseTransformPoint(seatWorld)
+                : null;
+            Quaternion? seatRot = seatWorld.sqrMagnitude > 1e-6f ? (Quaternion?)seatRotation : null;
+            var block = PlaceOnDetailLattice(item, grid, precisionPos, hostStructuralPos, seatAnchor, seatRot);
             if (block == null) return false;
 
             VoxelEngine.UI.BuildFeedbackHud.Show(
@@ -3126,7 +3224,8 @@ namespace VoxelEngine.Building
         /// cell was occupied / the layer rejected the add.
         /// </summary>
         private GridBlock PlaceOnDetailLattice(BlockItem item, GridEntity grid,
-            Vector3Int precisionPos, Vector3Int hostStructuralPos, Vector3? portAnchorLocal)
+            Vector3Int precisionPos, Vector3Int hostStructuralPos, Vector3? portAnchorLocal,
+            Quaternion? seatRotation = null)
         {
             var layer = grid.GetComponent<GridPrecisionAttachmentLayer>()
                 ?? grid.gameObject.AddComponent<GridPrecisionAttachmentLayer>();
@@ -3158,6 +3257,10 @@ namespace VoxelEngine.Building
             // ghost showed — not merely rounded onto the Detail cell.
             if (portAnchorLocal.HasValue)
                 block.transform.localPosition = portAnchorLocal.Value;
+            // A mated joint also fixes the fitting's heading: the entry flange faces the flange
+            // it is bolted to, so the wheel's yaw cannot spin a seated pipe out of its seal.
+            if (seatRotation.HasValue)
+                block.transform.localRotation = Quaternion.Inverse(grid.transform.rotation) * seatRotation.Value;
 
             var placedCable = go.GetComponentInChildren<VoxelEngine.Power.PowerCable>(true);
             if (placedCable != null)
@@ -3234,6 +3337,85 @@ namespace VoxelEngine.Building
         // ════════════════════════════════════════════════════════════════
         private static readonly RaycastHit[] s_chainBuffer = new RaycastHit[16];
 
+        // ════════════════════════════════════════════════════════════════
+        //  PIPE-ON-PIPE SEAT (21.6.1)
+        //  A held pipe aimed at a placed run is seated on that run's nearest
+        //  OPEN flange by PipeSnap's own pose solve: the entry flange lands
+        //  ON the flange and the barrel leaves along its normal. The Detail
+        //  cell is then only the OCCUPANCY claim - the cell the solved entry
+        //  origin falls in - so the 0.5 m lattice can never pull a mated
+        //  joint into the pipe it just bolted onto.
+        // ════════════════════════════════════════════════════════════════
+
+        /// <summary>
+        /// Seat a held liquid or gas pipe on the nearest open flange of a placed run on this
+        /// grid. False (and nothing changes) when the aim is not a pipe aim at all - the
+        /// machine-socket snap and the Detail lattice then run exactly as they always did.
+        /// </summary>
+        private bool TryResolveGridPipeEndPose(BlockItem item, GridEntity grid, RaycastHit hit,
+            out VoxelEngine.Fluids.PipeSnap.PipePose pose, out Vector3Int precisionPos,
+            out Vector3Int hostStructuralPos, out Vector3 anchorLocal)
+        {
+            pose = default;
+            precisionPos = default;
+            hostStructuralPos = default;
+            anchorLocal = default;
+            var family = PipeFamilyOf(item);
+            if (!family.HasValue || grid == null) return false;
+
+            IsAimedAtPipe(hit, out Component aimedComponent);
+            Object aimed = family.Value == VoxelEngine.Maritime.PipeFamily.Gas
+                ? (Object)(aimedComponent as VoxelEngine.Gas.GasPipe)
+                : (Object)(aimedComponent as VoxelEngine.Fluids.WaterPipe);
+
+            int rollSteps = _rotSteps.x + _rotSteps.y + _rotSteps.z;
+            var variant = VoxelEngine.Fluids.LiquidPipeSelection.Variant;
+            int steps = Mathf.Clamp(VoxelEngine.Fluids.LiquidPipeSelection.StraightLength,
+                VoxelEngine.Fluids.LiquidPipeDefinition.MinStraightSteps,
+                VoxelEngine.Fluids.LiquidPipeDefinition.MaxStraightSteps);
+
+            if (!VoxelEngine.Fluids.PipeSnap.TryResolvePipePose(family.Value, variant, steps, hit.point,
+                    aimed, rollSteps, ~0, transform.root, out pose)) return false;
+            if (pose.Mode != VoxelEngine.Fluids.PipeSnap.PipeSnapMode.PipeEnd) return false;
+
+            // The run has to live on the grid the new pipe is being claimed on.
+            var mateComponent = pose.Mate as Component;
+            GridBlock mateBlock = mateComponent != null
+                ? mateComponent.GetComponentInParent<GridBlock>()
+                : null;
+            if (mateBlock == null || mateBlock.Grid != grid) return false;
+
+            float cell = GridSize.Small.CellSize();
+            anchorLocal = grid.transform.InverseTransformPoint(pose.Position);
+            precisionPos = new Vector3Int(
+                Mathf.RoundToInt(anchorLocal.x / cell),
+                Mathf.RoundToInt(anchorLocal.y / cell),
+                Mathf.RoundToInt(anchorLocal.z / cell));
+            hostStructuralPos = mateBlock.IsPrecisionAttachment
+                ? mateBlock.PrecisionHostGridPos
+                : mateBlock.GridPos;
+            return true;
+        }
+
+        /// <summary>True when the Detail cell a pipe would claim is still free.</summary>
+        private static bool PipeCellFree(GridEntity grid, Vector3Int precisionPos)
+        {
+            if (grid == null) return false;
+            var layer = grid.PrecisionAttachments;
+            return layer == null || layer.CanPlace(precisionPos);
+        }
+
+        /// <summary>The fluid pipe under the crosshair, if the ray hit one.</summary>
+        private static bool IsAimedAtPipe(RaycastHit hit, out Component pipe)
+        {
+            pipe = null;
+            if (hit.collider == null) return false;
+            pipe = hit.collider.GetComponentInParent<VoxelEngine.Fluids.WaterPipe>();
+            if (pipe != null) return true;
+            pipe = hit.collider.GetComponentInParent<VoxelEngine.Gas.GasPipe>();
+            return pipe != null;
+        }
+
         /// <summary>
         /// Find the chain-continuation cell from the pipe hub closest to the aim ray.
         /// Shared by the ghost preview and <see cref="TryPlaceUnifiedPipeChain"/> so the
@@ -3243,11 +3425,14 @@ namespace VoxelEngine.Building
         /// </summary>
         private bool TryChainAim(BlockItem item, Ray aimRay,
             out GridEntity grid, out Vector3Int precisionPos, out Vector3Int hostStructuralPos,
-            out Vector3Int faceAxis, out bool canPlace)
+            out Vector3Int faceAxis, out bool canPlace,
+            out Vector3 seatWorld, out Quaternion seatRotation)
         {
             grid = null;
             precisionPos = hostStructuralPos = faceAxis = default;
             canPlace = false;
+            seatWorld = default;
+            seatRotation = default;
             if (item == null || item.placedPrefab == null) return false;
 
             bool itemPipe = item.placedPrefab.GetComponentInChildren<VoxelEngine.Transport.ItemPipe>(true) != null;
@@ -3292,8 +3477,49 @@ namespace VoxelEngine.Building
             faceAxis = UnifiedGridTopology.SnapFaceAxis(grid, axisWorld);
             if (faceAxis == Vector3Int.zero) faceAxis = Vector3Int.up;
 
+            // 21.6.1 — WALK TO THE OPEN FLANGE, NOT TO THE NEXT CELL. `PrecisionGridPos + one
+            // cell` is the origin cell of the grabbed run plus 0.5 m, which on a 1 m segment is
+            // its mid-barrel: the continuation was seated inside the pipe it continued. The
+            // solve below asks PipeSnap for the run's nearest OPEN flange to the aim and takes
+            // that pose verbatim; the Detail cell is then only where the entry origin lands.
             precisionPos = best.PrecisionGridPos + faceAxis;
             hostStructuralPos = best.PrecisionHostGridPos;
+
+            int chainRoll = _rotSteps.x + _rotSteps.y + _rotSteps.z;
+            var chainVariant = VoxelEngine.Fluids.LiquidPipeSelection.Variant;
+            int chainSteps = Mathf.Clamp(VoxelEngine.Fluids.LiquidPipeSelection.StraightLength,
+                VoxelEngine.Fluids.LiquidPipeDefinition.MinStraightSteps,
+                VoxelEngine.Fluids.LiquidPipeDefinition.MaxStraightSteps);
+            if (liquidPipe || gasPipe)
+            {
+                var chainFamily = gasPipe
+                    ? VoxelEngine.Maritime.PipeFamily.Gas
+                    : VoxelEngine.Maritime.PipeFamily.Liquid;
+                // The aimed RUN, not its block: the resolve needs the pipe component that
+                // owns the ports.
+                Object chainAimed = gasPipe
+                    ? (Object)best.GetComponentInChildren<VoxelEngine.Gas.GasPipe>(true)
+                    : (Object)best.GetComponentInChildren<VoxelEngine.Fluids.WaterPipe>(true);
+                if (VoxelEngine.Fluids.PipeSnap.TryResolvePipePose(chainFamily, chainVariant, chainSteps,
+                        approach, chainAimed, chainRoll, ~0, selfRoot,
+                        out VoxelEngine.Fluids.PipeSnap.PipePose chainPose)
+                    && chainPose.Mode == VoxelEngine.Fluids.PipeSnap.PipeSnapMode.PipeEnd)
+                {
+                    float chainCell = GridSize.Small.CellSize();
+                    Vector3 chainLocal = grid.transform.InverseTransformPoint(chainPose.Position);
+                    precisionPos = new Vector3Int(
+                        Mathf.RoundToInt(chainLocal.x / chainCell),
+                        Mathf.RoundToInt(chainLocal.y / chainCell),
+                        Mathf.RoundToInt(chainLocal.z / chainCell));
+                    seatWorld = chainPose.Position;
+                    seatRotation = chainPose.Rotation;
+                    if (!chainPose.Valid)
+                    {
+                        canPlace = false;
+                        return true;
+                    }
+                }
+            }
 
             var layer = grid.PrecisionAttachments;
             bool free = layer == null || layer.CanPlace(precisionPos);
@@ -3355,12 +3581,33 @@ namespace VoxelEngine.Building
             // The roll key carries no axis of its own once a pipe is mated, so all three step
             // counts fold into one spin about the port axis.
             int rollSteps = _rotSteps.x + _rotSteps.y + _rotSteps.z;
-            bool snapped = VoxelEngine.Fluids.PipeSnap.TryResolvePose(family.Value, hit.point, rollSteps,
-                out pos, out rot, out Object mate);
+            var variant = VoxelEngine.Fluids.LiquidPipeSelection.Variant;
+            int steps = Mathf.Clamp(VoxelEngine.Fluids.LiquidPipeSelection.StraightLength,
+                VoxelEngine.Fluids.LiquidPipeDefinition.MinStraightSteps,
+                VoxelEngine.Fluids.LiquidPipeDefinition.MaxStraightSteps);
+            IsAimedAtPipe(hit, out Component aimedComponent);
+            Object aimed = family.Value == VoxelEngine.Maritime.PipeFamily.Gas
+                ? (Object)(aimedComponent as VoxelEngine.Gas.GasPipe)
+                : (Object)(aimedComponent as VoxelEngine.Fluids.WaterPipe);
+
+            // 21.6.1 — the SAME solve the grid path uses, so ground and hull plumbing seat a
+            // flange the same way: entry flange on the open port, barrel along its normal.
+            bool snapped = VoxelEngine.Fluids.PipeSnap.TryResolvePipePose(family.Value, variant, steps,
+                hit.point, aimed, rollSteps, ~0, transform.root,
+                out VoxelEngine.Fluids.PipeSnap.PipePose pose);
+            if (snapped)
+            {
+                pos = pose.Position;
+                rot = pose.Rotation;
+            }
             // Remembered for IsPlacementValid: a mated segment is allowed to touch exactly the
             // pipe it mated onto, and its entry plate is allowed to sit on the seat.
-            _pipeSnapMate = snapped ? mate : null;
+            _pipeSnapMate = snapped ? pose.Mate : null;
             _pipeSnapSeated = snapped;
+#if UNITY_EDITOR
+            VoxelEngine.Fluids.PipeSnap.PipeSnapDiagnostics.Report(snapped, in pose, aimed,
+                variant, steps, pos, rot);
+#endif
             return snapped;
         }
 

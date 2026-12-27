@@ -1615,6 +1615,105 @@ namespace VoxelEngine.GridSystem
         // ─────────────────────────────────────────────────────────────
         //  PRECISION ATTACHMENT (including variable maritime ports)
         // ─────────────────────────────────────────────────────────────
+        /// <summary>
+        /// 21.6.1: seat a held fluid pipe on the nearest OPEN flange of a placed run on this
+        /// grid. Pure resolve - the caller draws and commits the same pose. False when the aim
+        /// is not at a run of the held pipe's own family.
+        /// </summary>
+        private bool TryResolvePlacedPipeSeat(GridBlockItem item, PipeFamily family, GridEntity grid,
+            RaycastHit hit, out VoxelEngine.Fluids.PipeSnap.PipePose pose, out Vector3Int precisionPos,
+            out Vector3Int hostStructuralPos, out Vector3Int faceAxis, out Vector3 anchorLocal)
+        {
+            pose = default;
+            precisionPos = default;
+            hostStructuralPos = default;
+            faceAxis = default;
+            anchorLocal = default;
+            if (item == null || grid == null || hit.collider == null) return false;
+
+            // Only a fluid pipe seats on a fluid pipe.
+            if (family != PipeFamily.Liquid && family != PipeFamily.Gas) return false;
+            var hitBlock = hit.collider.GetComponentInParent<GridBlock>();
+            if (hitBlock == null) return false;
+
+            Object aimed = family == PipeFamily.Gas
+                ? (Object)hitBlock.GetComponentInChildren<VoxelEngine.Gas.GasPipe>(true)
+                : (Object)hitBlock.GetComponentInChildren<VoxelEngine.Fluids.WaterPipe>(true);
+            if (aimed == null) return false;
+
+            int rollSteps = _rotSteps.x + _rotSteps.y + _rotSteps.z;
+            var variant = VoxelEngine.Fluids.LiquidPipeSelection.Variant;
+            int steps = Mathf.Clamp(VoxelEngine.Fluids.LiquidPipeSelection.StraightLength,
+                VoxelEngine.Fluids.LiquidPipeDefinition.MinStraightSteps,
+                VoxelEngine.Fluids.LiquidPipeDefinition.MaxStraightSteps);
+            if (!VoxelEngine.Fluids.PipeSnap.TryResolvePipePose(family, variant, steps, hit.point,
+                    aimed, rollSteps, ~0, transform.root, out pose)) return false;
+            if (pose.Mode != VoxelEngine.Fluids.PipeSnap.PipeSnapMode.PipeEnd) return false;
+
+            float cell = GridSize.Small.CellSize();
+            anchorLocal = grid.transform.InverseTransformPoint(pose.Position);
+            precisionPos = new Vector3Int(
+                Mathf.RoundToInt(anchorLocal.x / cell),
+                Mathf.RoundToInt(anchorLocal.y / cell),
+                Mathf.RoundToInt(anchorLocal.z / cell));
+            hostStructuralPos = hitBlock.IsPrecisionAttachment ? hitBlock.PrecisionHostGridPos : hitBlock.GridPos;
+            faceAxis = SnapMountAxis(grid, pose.AnchorNormal);
+            return true;
+        }
+
+        /// <summary>
+        /// Ghost and commit for a pipe seated on a placed run: one pose, one verdict. The
+        /// commit is refused on the pose's own swept-clearance answer, so a green ghost is
+        /// always placeable and a red one never is.
+        /// </summary>
+        private void HandlePlacedPipeSeat(GridBlockItem item, PipeFamily family, GridEntity grid,
+            VoxelEngine.Fluids.PipeSnap.PipePose pose, Vector3Int precisionPos,
+            Vector3Int hostStructuralPos, Vector3Int faceAxis, Vector3 anchorLocal)
+        {
+            HideGhostPortRing();
+            ShowPrecisionLattice(grid, hostStructuralPos, faceAxis);
+
+            var layer = grid.GetComponent<GridPrecisionAttachmentLayer>();
+            bool cellFree = layer == null || layer.CanPlace(precisionPos);
+            bool valid = pose.Valid && cellFree;
+
+            Vector3 worldPos = grid.transform.TransformPoint(anchorLocal);
+            ShowGhost(item, worldPos, pose.Rotation, valid: valid);
+
+            if (!GameSettings.WasPressed(InputAction.Build)) return;
+            if (!valid)
+            {
+                VoxelEngine.UI.BuildFeedbackHud.Show("Placement Blocked",
+                    pose.BlockReason ?? (cellFree ? "BLOCKED - PIPE OVERLAP" : "Detail cell occupied"),
+                    item.icon, Color.red);
+                return;
+            }
+
+            layer ??= grid.gameObject.AddComponent<GridPrecisionAttachmentLayer>();
+            var block = CreatePrecisionBlock(item);
+            if (block == null) return;
+            Quaternion localRot = Quaternion.Inverse(grid.transform.rotation) * pose.Rotation;
+            if (!layer.AddBlock(precisionPos, hostStructuralPos, block, localRot))
+            {
+                Destroy(block.gameObject);
+                return;
+            }
+            block.transform.localPosition = anchorLocal;
+            block.transform.localRotation = localRot;
+
+            var pv = block.GetComponentInChildren<VoxelEngine.Networks.PipeVisualBuilder>(true);
+            if (pv != null) { pv.gridSize = GridSize.Small.CellSize(); pv.ForceRebuild(); }
+            Vector3 topologyPosition = block.transform.position;
+            GridLiquidNetwork.Instance?.SetDirty();
+            GridGasNetwork.Instance?.SetDirty();
+            VoxelEngine.Networks.PipeVisualBuilder.NotifyTopologyChanged(
+                topologyPosition, GridSize.Small.CellSize() * 5.15f + 0.25f);
+            inventory.container.Remove(item, 1);
+            VoxelEngine.UI.BuildFeedbackHud.Show("Pipe Attached",
+                family == PipeFamily.Gas ? "Gas pipe · mated to run" : "Liquid pipe · mated to run",
+                item.icon, item.iconTint);
+        }
+
         private void HandlePrecisionAttachment(GridBlockItem item, GridEntity grid, RaycastHit hit, Ray ray)
         {
             if (item == null || grid == null) return;
@@ -1713,6 +1812,21 @@ namespace VoxelEngine.GridSystem
                 if (hitBlock is GridCustomEngine)
                 {
                     HideGhostPortRing();
+                    return;
+                }
+
+                // 21.6.1 — A PLACED RUN'S OPEN FLANGE IS A SOCKET. Seat the held pipe on it
+                // from the flange's own pose (entry flange on the flange, barrel along its
+                // normal), or refuse. This has to happen before the standard precision path
+                // below, whose `hitBlock.PrecisionGridPos + faceAxis` is the hit pipe's own
+                // origin cell plus 0.5 m - the mid-barrel of a 1 m segment, which is exactly
+                // where the old ghost used to end up sitting inside the run it gripped.
+                if (TryResolvePlacedPipeSeat(item, family, grid, hit,
+                        out VoxelEngine.Fluids.PipeSnap.PipePose seatPose,
+                        out Vector3Int seatCell, out Vector3Int seatHost, out Vector3Int seatFace,
+                        out Vector3 seatAnchorLocal))
+                {
+                    HandlePlacedPipeSeat(item, family, grid, seatPose, seatCell, seatHost, seatFace, seatAnchorLocal);
                     return;
                 }
             }

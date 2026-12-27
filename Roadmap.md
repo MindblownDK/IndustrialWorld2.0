@@ -1,8 +1,8 @@
 # 🏭 IndustrialCrusaders — Factory-Forward Development Roadmap
 
 **Branch:** `Dev`  
-**Current Version:** `21.6.0`
-**Roadmap Version:** `21.6.0`
+**Current Version:** `21.6.1`
+**Roadmap Version:** `21.6.1`
 **Date:** 27-12-2026
 **Status:** Working dev version.
 **Release Notes:** [`Changelog.md`](Changelog.md)
@@ -30,6 +30,11 @@
 
 ## 0. Recently Done
 
+### 21.6.1 - The Flange Is The Anchor: One Pipe Pose For Ghost And Click
+- `Fluids/PipeSnap.TryResolvePipePose` is the one seat solve - entry flange on the nearest OPEN flange of a placed run (or a free authored socket), barrel along that flange's normal, `position = anchor - rotation * localEntry.Position` - and it returns the clearance verdict for that exact pose, which the ghost and the click both read
+- the Detail cell is an occupancy claim only: the cell the solved entry origin falls in, with the transform stamped from the pose including rotation, so `PrecisionGridPos + one cell` (a 1 m segment's mid-barrel) can no longer seat a pipe inside the run it continued; mated endpoints and occupied sockets are not seats
+- the pipe branch of the grid ghost asks the clearance rule instead of trusting a free cell, the chain continuation and `GridBuilder`'s precision path use the same seat, and an editor-only diagnostic prints once per change of the snap answer
+
 ### 21.6.0 - Pipe Clearance That Tells the Truth, and Hoses That Dress a Real Connection
 - `Fluids/PipeSnap` accepts exactly two contacts - a butt joint (collinear, under 2 cm of shared axial length) or a flange seam (both ports carry an index, opposing normals) - so a collinear half-cell-shifted run, a side stab and a T-penetration are all refused; the tank-socket ghost branch now asks the same test and refuses with `BLOCKED - PIPE OVERLAP` instead of drawing green
 - `Maritime/ManifoldBundles` is the one owner of the bundle that dresses a joint the pipe system already made: a swept cubic hose between the pipe's open flange and the machine's own port, a bolted plate and gasket ring at both ends, a clamp at each shoulder, service-tinted (fuel amber-ochre, water steel-blue, coolant desaturated teal, gas slate-cyan), lanes offset when several lines converge on one block
@@ -50,11 +55,6 @@
 - `LiquidPipeMeshBuilder` publishes the capsule volume of every fitting and `Fluids/PipeSnap` measures against it, so pipe-vs-pipe and pipe-vs-solid are real clearance tests (only a flush flange-to-flange joint passes) on the world and grid paths, and a socket normal must leave its own block
 - `Fluids/PipeSnap.PipesMated` is the one "these two pipes are one run" rule and `FlangeMeetsBlockFace` adds a real exterior-face seat, which is the continuity `GridLiquidNetwork` was missing - a plumbed tank reaches the engine again with no wireless fallback
 
-### 21.4.0 - Industrial Inline Instruments: Flow and Pressure Gauges, Energy Wattmeter
-- `LiquidPipeVariant.FlowGauge` and `EnergyPipeVariant.Wattmeter` are inline fittings on the existing dials: flanged gauge spool with manifold neck, cast dial housing, printed face, pane and pointers; bonded energy coupling with ceramic collars, copper bus clamps and a twin-dial enclosure with a status pip
-- `Fluids/PipeTelemetry` reports measured flow (storage delta over the slow interval) and derived pressure (`rho * g * h` from the tank's own fill and the `LiquidType` density table, plus a powered pump's velocity head) and `Power/EnergyTelemetry` reports network watts with tier volts less a load droop, so no reading is randomised or eased
-- `Rendering/InstrumentFace` owns the dial grounds, pointer and pane art and `Rendering/InstrumentDriver` owns the pointer easing, ticked by the one `Fluids/PipeFlowDriver`; pointers are per-instrument children, nothing owns an `Update()`, and the inspection card prints every value culture-fixed
-
 ### Locked Decisions
 - **Networking stack:** Fish-Net (free, MIT, actively maintained, better performance headroom than Mirror, cleaner API than NGO for this scale).
 - **Topology:** client-server ONLY. First target is a **listen server** (one player hosts, 2-8 players total). **Dedicated headless servers** come after the listen-server milestone works. **True P2P is permanently out of scope.**
@@ -69,7 +69,7 @@
 ### Open Scope (named with the version that deferred it)
 
 - ~~**Universal shape-based liquid pipe system - stages 1-4.**~~ *(21.6.0 - stage 4 landed as `Maritime/ManifoldBundles`: automatic in-range bundles from a genuinely linked pipe end into a `GridCustomEngine` fuel rail, heat-exchanger coolant boss and intake plenum, a bolted plate and gasket ring at both ends, lanes shared between lines converging on one block, and per-line teardown when a pipe is severed; the same round fixed the collinear clearance hole that let a run sit inside another run. Topology stays split by design and is NOT duplicated: `GridLiquidNetwork` owns pipe reachability on a `GridEntity`, `FluidNetworkManager` owns world-placed runs, `GasNetwork` and `GridGasNetwork` own gas, and `WaterPipe` / `GasPipe` are the two blocks those authorities accept.)*
-- **Runtime acceptance of the 21.6.0 clearance rule (deferred from 21.6.0 to 21.7.0).** Code and cached verdict landed; play confirmation is still open - that a collinear ghost on a tank face turns red and refuses with `BLOCKED - PIPE OVERLAP`, that a flush open-flange joint still places, that a mated socket reports `This socket already carries a pipe`, that a fuel line draws an amber-ochre bundle into the engine's rail while a coolant line draws teal into its heat-exchanger boss, that two lines on one block take separate lanes without clipping, and that pulling one pipe removes only its own hose.
+- **Runtime acceptance of the 21.6.0/21.6.1 pipe seat and clearance rule (deferred to 21.7.0).** Code, cache and diagnostics landed; play confirmation is still open - that a collinear ghost on a tank face turns red and refuses with `BLOCKED - PIPE OVERLAP`, that a second segment aimed anywhere at a placed run seats flush on that run's OPEN flange (never half a cell inside it) and that its rear flange no longer overlaps a joint, that a run mated at both ends refuses a third segment, that a flush open-flange joint still places green, that a mated socket reports `This socket already carries a pipe`, that a fuel line draws an amber-ochre bundle into the engine's rail while a coolant line draws teal into its heat-exchanger boss, that two lines on one block take separate lanes without clipping, and that pulling one pipe removes only its own hose.
 - **Fuel progression and engine size scaling (queued for 21.7.0).** HFO heating (a residual fuel that needs a heater before it flows and a real penalty when it is cold), the rest of the fuel ladder's progression role, and engine size scaling from Small to Massive so a bigger block is not just a bigger multiplier.
 - **Giant grey drum on the shaft (reported in 20.0.2).** Traced to the rear `BellhousingCollar` lathe (0.258 radius against a 0.228 flywheel) and reduced in 20.0.3 - kept open for playtest confirmation that the drum is gone in-game.
 - **Shaft hub alignment and spin (reported in 20.0.2).** The `OutputBridge` drop collar and the self-spinning spline mesh landed in 20.0.3 - kept open until a placed shaft is confirmed turning at 1444 RPM.
