@@ -146,6 +146,13 @@ namespace VoxelEngine.UI
                 case "BendRightToUp": PipeCompound(b, 1);  break;
                 case "Junction4Way":  PipeCross(b);        break;
                 case "Junction6Way":  PipeHub(b);          break;
+                // Liquid pipe fittings (Fluids/LiquidPipeVariant) reuse the same silhouettes.
+                case "ElbowRight":    PipeElbow(b, false); break;
+                case "ElbowUp":       PipeRiser(b);        break;
+                case "Tee":           PipeHub(b);          break;
+                case "Cross":         PipeCross(b);        break;
+                case "EndCap":        PipeStraight(b);     break;
+                case "ValveCoupler":  PipeStep(b, false);  break;
                 default:              PipeStraight(b);     break;
             }
         });

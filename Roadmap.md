@@ -1,8 +1,8 @@
 # 🏭 IndustrialCrusaders — Factory-Forward Development Roadmap
 
 **Branch:** `Dev`  
-**Current Version:** `21.0.0`
-**Roadmap Version:** `21.0.0`
+**Current Version:** `21.1.0`
+**Roadmap Version:** `21.1.0`
 **Date:** 27-12-2026
 **Status:** Working dev version.
 **Release Notes:** [`Changelog.md`](Changelog.md)
@@ -30,6 +30,11 @@
 
 ## 0. Recently Done
 
+### 21.1.0 - Pipe Shape Wheel & The V + Scroll Length Contract
+- `UI/LiquidPipeShapeWheel` puts the seven fittings on the shared radial dial with the same keybind, hover styling and dirty-checked prompt as the energy pipe, and syncs `LiquidPipeSelection.Family` from the held pipe
+- V + scroll steps a straight run 1-5 m through `LiquidPipeSelection.AdjustLength`, refused while `UIState.IsBlocking`, with Ctrl still reserved for rotation
+- `LiquidPipeMeshBuilder.GetSharedMaterials` caches the four pipe materials by tint pair and reuses `ForceOpaqueUrp`; `MachineShapeIcons.Pipe` now draws all seven fittings
+
 ### 21.0.0 - One Universal Pipe: Shape Set, Length Contract, Shared Materials
 - `LiquidPipeDefinition` + `LiquidPipeSelection` + `LiquidPipeMeshBuilder` land the shared shape set: seven fittings, a 1-5 m straight-length contract, port offsets published from the mesh numbers, and `PipeFamily` reused rather than duplicated
 - Every mesh is four submeshes (shell / trim / gasket / band) so a pipe shares four cached materials and creates none, with Bishop-framed elbows, machined bolted flanges, rubber gasket rings and a machined end-cap
@@ -50,11 +55,6 @@
 - `MaritimeMechanicalPorts` publishes one output boss per exterior face from the real footprint with an axis-aligned pairing tolerance, `GridCustomEngine` centres the rig on that footprint, and `GridDriveShaft` turns a cosmetic coupling from the reported RPM
 - Engine console enlarged by layout (188 px tach, 36 px thermometer, 20 px manifold, 15 px sight glasses, larger type and lifted secondary contrast) and the mass formatter documented as invariant
 
-### 20.0.0 - One Connection Rule, Honest Boiler Feed & Shafts That Grip
-- Grid and world share one rule: frame-conducted electricity, pipe-only liquids and gases, real wires and pipes off the grid, and no save migration
-- `GridSteamEngine` drinks through `GridLiquidNetwork.DrawLiquidFor` only, the three dead grid-wide gas helpers are deleted, and `MaritimePropulsionSystem` maps every footprint cell so a shaft grips any exterior face
-- Engine rotation is cosmetic and render-frame: true shaft speed with inertia, capped at the 2.6 rev/s readable limit, while fuel, coolant, heat and torque stay on the 0.2 s accumulator
-
 ### Locked Decisions
 - **Networking stack:** Fish-Net (free, MIT, actively maintained, better performance headroom than Mirror, cleaner API than NGO for this scale).
 - **Topology:** client-server ONLY. First target is a **listen server** (one player hosts, 2-8 players total). **Dedicated headless servers** come after the listen-server milestone works. **True P2P is permanently out of scope.**
@@ -68,7 +68,7 @@
 
 ### Open Scope (named with the version that deferred it)
 
-- **Universal shape-based liquid pipe system - stages 2-4 (stage 1 shipped in 21.0.0).** Topology stays split by design and is NOT duplicated: `GridLiquidNetwork` owns pipe reachability on a `GridEntity`, `FluidNetworkManager` owns world-placed runs, and `WaterPipe` is the one block both accept. Stage 1 shipped the shape set (`LiquidPipeDefinition` / `LiquidPipeSelection` / `LiquidPipeMeshBuilder`, seven fittings, 1-5 m contract, four shared material groups). Remaining: *(2)* `UI/LiquidPipeShapeWheel` on the existing `RadialWheelBase` with the repo's V + scroll binding and the shared ghost/rotation state; *(3)* retarget `BuildSystem` and `GridBuilder` at the variant block and retire the `Fluids/WaterPipe` arm visual plus `BuildSystem`'s liquid auto-connect at lines 971, 1022, 1379-1430, 3155-3174 and 3960 - this is the breaking placement switch that needs a fresh save; *(4)* manifold bundles from a pipe endpoint into a `GridCustomEngine` fuel rail, heat-exchanger boss and intake boss over `MakeSweptCubic`. Gas shares the stage-1 geometry already; only its `PipeFamily` field differs.
+- **Universal shape-based liquid pipe system - stages 3-4 (stages 1-2 shipped in 21.0.0 and 21.1.0).** Topology stays split by design and is NOT duplicated: `GridLiquidNetwork` owns pipe reachability on a `GridEntity`, `FluidNetworkManager` owns world-placed runs, and `WaterPipe` is the one block both accept. Shipped: the shape set (`LiquidPipeDefinition` / `LiquidPipeSelection` / `LiquidPipeMeshBuilder`, seven fittings, 1-5 m contract, four shared materials) and the dial with the V + scroll binding (`UI/LiquidPipeShapeWheel`). Remaining: *(3)* retarget `BuildSystem` and `GridBuilder` at the variant block and retire the `Fluids/WaterPipe` arm visual plus `BuildSystem`'s liquid auto-connect at lines 971, 1022, 1379-1430, 3155-3174 and 3960 - the breaking placement switch that needs a fresh save; *(4)* manifold bundles from a pipe endpoint into a `GridCustomEngine` fuel rail, heat-exchanger boss and intake boss over `MakeSweptCubic`.
 - **Giant grey drum on the shaft (reported in 20.0.2).** Traced to the rear `BellhousingCollar` lathe (0.258 radius against a 0.228 flywheel) and reduced in 20.0.3 - kept open for playtest confirmation that the drum is gone in-game.
 - **Shaft hub alignment and spin (reported in 20.0.2).** The `OutputBridge` drop collar and the self-spinning spline mesh landed in 20.0.3 - kept open until a placed shaft is confirmed turning at 1444 RPM.
 - **Console overlap, tach clipping and phantom third tank (reported in 20.0.2).** Responsive width, power moved below the tach well and `CollectConnectedTanks` service filtering landed in 20.0.3 - kept open for a 4:3 viewport confirmation.

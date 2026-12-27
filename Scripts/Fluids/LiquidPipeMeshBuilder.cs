@@ -13,6 +13,8 @@
 
 using System.Collections.Generic;
 using UnityEngine;
+using VoxelEngine.Items;
+using VoxelEngine.Maritime;
 
 namespace VoxelEngine.Fluids
 {
@@ -58,6 +60,82 @@ namespace VoxelEngine.Fluids
             public Vector3 Normal;
             public Vector3 Right;
             public Vector3 Up;
+        }
+
+        // ── Shared materials ─────────────────────────────────────────────────
+
+        private static readonly Dictionary<int, Material[]> s_materialCache = new Dictionary<int, Material[]>(8);
+        private static Shader s_litShader;
+
+        /// <summary>
+        /// The four cached materials a pipe renderer assigns, in submesh order. Keyed by
+        /// tint pair, so every pipe carrying the same fluid shares one material set and no
+        /// pipe ever creates an instance of its own. The band colour is a material-level
+        /// choice rather than a property block because a block applies to the whole
+        /// renderer and would tint the shell, trim and gasket along with the band.
+        /// </summary>
+        public static Material[] GetSharedMaterials(Color shellTint, Color bandTint)
+        {
+            int key = (ColourKey(shellTint) * 397) ^ ColourKey(bandTint);
+            if (s_materialCache.TryGetValue(key, out Material[] cached) && cached != null
+                && cached[ShellSubmesh] != null)
+                return cached;
+
+            var mats = new Material[SubmeshCount];
+            mats[ShellSubmesh] = CreateLit("LiquidPipe_Shell", shellTint, 0.70f, 0.34f);
+            mats[TrimSubmesh] = CreateLit("LiquidPipe_Trim", new Color(0.72f, 0.74f, 0.76f), 0.88f, 0.52f);
+            mats[GasketSubmesh] = CreateLit("LiquidPipe_Gasket", new Color(0.10f, 0.10f, 0.11f), 0.02f, 0.10f);
+            mats[BandSubmesh] = CreateLit("LiquidPipe_Band", bandTint, 0.28f, 0.22f);
+            s_materialCache[key] = mats;
+            return mats;
+        }
+
+        /// <summary>
+        /// Material set for a service. With no fluid assigned yet the family decides the
+        /// band, so a pipe that has never carried anything still reads as liquid or gas.
+        /// </summary>
+        public static Material[] GetSharedMaterials(PipeFamily family, LiquidType? fluid = null)
+            => GetSharedMaterials(
+                new Color(0.62f, 0.64f, 0.67f),
+                fluid.HasValue ? LiquidPipeDefinition.BandColorFor(fluid.Value) : LiquidPipeDefinition.BandColorFor(family));
+
+        private static Material CreateLit(string name, Color tint, float metallic, float smoothness)
+        {
+            if (s_litShader == null) s_litShader = Shader.Find("Universal Render Pipeline/Lit");
+            if (s_litShader == null) s_litShader = Shader.Find("Standard");
+            if (s_litShader == null) return null;
+
+            var m = new Material(s_litShader) { name = name, hideFlags = HideFlags.HideAndDontSave };
+            VoxelEngine.Maritime.EngineWorksMeshBuilder.ForceOpaqueUrp(m);
+            if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", tint);
+            if (m.HasProperty("_Color")) m.SetColor("_Color", tint);
+            if (m.HasProperty("_Metallic")) m.SetFloat("_Metallic", metallic);
+            if (m.HasProperty("_Smoothness")) m.SetFloat("_Smoothness", smoothness);
+            if (m.HasProperty("_Glossiness")) m.SetFloat("_Glossiness", smoothness);
+            return m;
+        }
+
+        private static int ColourKey(Color c)
+        {
+            int r = Mathf.RoundToInt(Mathf.Clamp01(c.r) * 255f);
+            int g = Mathf.RoundToInt(Mathf.Clamp01(c.g) * 255f);
+            int b = Mathf.RoundToInt(Mathf.Clamp01(c.b) * 255f);
+            return (r << 16) | (g << 8) | b;
+        }
+
+        /// <summary>Play Mode without domain reload must not keep created materials alive.</summary>
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetSharedMaterials()
+        {
+            foreach (var kv in s_materialCache)
+            {
+                Material[] set = kv.Value;
+                if (set == null) continue;
+                for (int i = 0; i < set.Length; i++)
+                    if (set[i] != null) UnityEngine.Object.Destroy(set[i]);
+            }
+            s_materialCache.Clear();
+            s_litShader = null;
         }
 
         // ── Ports ────────────────────────────────────────────────────────────

@@ -1,9 +1,30 @@
 # IndustrialCrusaders — Changelog
 
 **Branch:** `Dev`  
-**Current Version:** `21.0.0`
+**Current Version:** `21.1.0`
 
 All release notes are maintained here so `Roadmap.md` remains focused on planned work and execution status.
+
+### [21.1.0] Pipe Shape Wheel & The V + Scroll Length Contract
+
+**Type:** MINOR (additive; stage 2 of four). The seven fittings from stage 1 now have a dial, a key and a length binding, so a player can pick an elbow, a cross or a bolted end-cap and stretch a straight run before anything is placed. Placement itself is still untouched.
+
+**GitHub title:** `[21.1.0] Pipe shape wheel and the V + scroll length contract`
+
+#### Added
+
+- **`UI/LiquidPipeShapeWheel`** — the seven fittings on the shared radial dial, in `LiquidPipeVariant` order: straight, 90 elbow, 90 riser, T-junction, 4-way cross, bolted end-cap, inline valve. It is a `RadialWheelBase` subclass wired exactly like `EnergyPipeShapeWheel` (`ResolveHost`, `BuildOptions`, `ConfirmOption`, `GroupLabel`, `IdleTitle`, `IdleDescription`, `IdleIcon`), so it inherits the same open/close key, the same hover/select styling and the same obsidian look without a second wheel manager. The prompt is rebuilt only when the variant or the length step changes, so the HUD costs nothing per frame.
+- **V + scroll length binding** — mirrors `EnergyPipeShapeWheel.HandleLengthAdjust` including the dual input-system key check, and routes the step straight into `LiquidPipeSelection.AdjustLength`, so a straight run steps 1-5 m and a fitting is left alone. Ctrl stays reserved for rotation. The scroll is refused outright while `UIState.IsBlocking`, so a length never changes through an open panel, menu or seat.
+- **Family follows the held item** — the wheel reads the held block exactly the way the placer does (`WaterPipe` for liquid, `Gas.GasPipe` for gas) and syncs `LiquidPipeSelection.Family`, so a gas pipe drives the gas port rule with no extra toggle to forget. The dial caption reads `FLUID` or `GAS` and the fitting name comes from `LiquidPipeSelection.GetVariantDisplayName`.
+- **Shared material set on the mesh builder** (`Scripts/Fluids/LiquidPipeMeshBuilder.cs`) — `GetSharedMaterials(shellTint, bandTint)` builds and caches the four materials a pipe renderer assigns in submesh order (shell / trim / gasket / band), reusing `EngineWorksMeshBuilder.ForceOpaqueUrp` rather than duplicating the opaque-URP fixup. Keyed by tint pair, so every pipe carrying the same fluid shares one set and none creates an instance of its own. The band colour is a cached material rather than a property block on purpose: a block applies to the whole renderer and would tint the shell, trim and gasket with it. `GetSharedMaterials(family, fluid)` falls back to the family palette when nothing has flowed yet.
+- **Icons for the seven fittings** (`Scripts/UI/MachineShapeIcons.cs`) — `Pipe()` gained cases for `ElbowRight`, `ElbowUp`, `Tee`, `Cross`, `EndCap` and `ValveCoupler` on the silhouettes it already draws, so the dial shows seven different fittings instead of seven straight runs.
+
+#### Notes
+
+- No placement change and no schema change: the cutover to the shape pipe is stage 3, so **no fresh save is required yet**.
+- Every new static cache clears on `RuntimeInitializeLoadType.SubsystemRegistration` (`LiquidPipeSelection`, the pipe material cache), so Play Mode without domain reload starts clean.
+
+---
 
 ### [21.0.0] One Universal Pipe: Shape Set, Length Contract, Shared Materials
 
