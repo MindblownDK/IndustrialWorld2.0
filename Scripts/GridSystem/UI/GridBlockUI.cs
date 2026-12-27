@@ -4196,7 +4196,8 @@ namespace VoxelEngine.GridSystem.UI
 
             var heroCap = new Label("RATED OUTPUT");
             heroCap.style.fontSize = 10;
-            heroCap.style.color = new Color(0.58f, 0.68f, 0.78f);
+            heroCap.style.unityFontStyleAndWeight = FontStyle.Bold;
+            heroCap.style.color = new Color(0.66f, 0.74f, 0.82f);
             hero.Add(heroCap);
 
             var heroRow = new VisualElement();
@@ -4240,7 +4241,7 @@ namespace VoxelEngine.GridSystem.UI
                 tb.style.fontSize = 10;
                 tb.style.unityFontStyleAndWeight = FontStyle.Bold;
                 tb.style.backgroundColor = active ? new Color(0.11f, 0.24f, 0.30f, 0.96f) : new Color(0.065f, 0.085f, 0.115f, 0.92f);
-                tb.style.color = active ? Color.white : (highlight ? new Color(0.32f, 0.86f, 0.98f) : new Color(0.60f, 0.69f, 0.78f));
+                tb.style.color = active ? Color.white : (highlight ? new Color(0.36f, 0.88f, 1f) : new Color(0.72f, 0.79f, 0.86f));
                 tb.style.borderTopWidth = 1; tb.style.borderBottomWidth = active ? 2 : 1;
                 tb.style.borderLeftWidth = 1; tb.style.borderRightWidth = 1;
                 Color bc = active ? new Color(0.24f, 0.74f, 0.88f, 0.85f) : new Color(1f, 1f, 1f, 0.08f);
@@ -4329,7 +4330,7 @@ namespace VoxelEngine.GridSystem.UI
                 row.style.height = 26;
 
                 var l = new Label(label);
-                l.style.color = fault ? new Color(1f, 0.80f, 0.76f) : new Color(0.70f, 0.78f, 0.86f);
+                l.style.color = fault ? new Color(1f, 0.82f, 0.78f) : new Color(0.76f, 0.82f, 0.89f);
                 l.style.fontSize = 12;
                 l.style.flexGrow = 1;
                 row.Add(l);
@@ -4442,8 +4443,9 @@ namespace VoxelEngine.GridSystem.UI
                 tile.style.marginBottom = 6;
 
                 var t = new Label(title);
-                t.style.fontSize = 9;
-                t.style.color = new Color(0.58f, 0.68f, 0.78f);
+                t.style.fontSize = 10;
+                t.style.unityFontStyleAndWeight = FontStyle.Bold;
+                t.style.color = new Color(0.66f, 0.74f, 0.82f);
                 tile.Add(t);
                 var v = new Label(val);
                 v.style.fontSize = 12;
@@ -4488,100 +4490,117 @@ namespace VoxelEngine.GridSystem.UI
             // Bill of Materials & Internal Parts Bay (shown cleanly on MATERIALS & BAY tab)
             ew.EnsurePartsBay();
             var costLines = new VoxelEngine.Maritime.EngineCostLine[VoxelEngine.Maritime.GridEngineWorks.CostSlotCount];
-            bool costOk = ew.BuildCostLines(costLines, out bool costResolved, out bool canAfford);
+            bool costOk = ew.BuildCostLines(costLines, out bool costResolved, out bool canAfford, out int costLineCount);
 
             var matWrap = new VisualElement();
             matWrap.style.display = _ewTab == 1 ? DisplayStyle.Flex : DisplayStyle.None;
 
             var bomCard = new VisualElement();
-            bomCard.style.backgroundColor = new Color(0.075f, 0.095f, 0.125f, 0.94f);
+            bomCard.style.backgroundColor = new Color(0.075f, 0.098f, 0.135f, 0.96f);
             bomCard.style.borderTopWidth = 1; bomCard.style.borderBottomWidth = 1;
             bomCard.style.borderLeftWidth = 1; bomCard.style.borderRightWidth = 1;
-            var bomBorder = new Color(1f, 1f, 1f, 0.07f);
+            var bomBorder = new Color(0.62f, 0.74f, 0.86f, 0.16f);
             bomCard.style.borderTopColor = bomBorder; bomCard.style.borderBottomColor = bomBorder;
             bomCard.style.borderLeftColor = bomBorder; bomCard.style.borderRightColor = bomBorder;
             bomCard.style.borderTopLeftRadius = 6; bomCard.style.borderTopRightRadius = 6;
             bomCard.style.borderBottomLeftRadius = 6; bomCard.style.borderBottomRightRadius = 6;
             bomCard.style.paddingLeft = 10; bomCard.style.paddingRight = 10;
-            bomCard.style.paddingTop = 8; bomCard.style.paddingBottom = 8;
+            bomCard.style.paddingTop = 9; bomCard.style.paddingBottom = 9;
             bomCard.style.marginBottom = 8;
 
             var bomHdr = new VisualElement();
             bomHdr.style.flexDirection = FlexDirection.Row;
             bomHdr.style.justifyContent = Justify.SpaceBetween;
-            bomHdr.style.marginBottom = 6;
+            bomHdr.style.alignItems = Align.Center;
+            bomHdr.style.marginBottom = 7;
             var bomTitle = new Label($"BOM · {VoxelEngine.Maritime.GridEngineWorks.GetScaleLabel(s.scale)} ({VoxelEngine.Maritime.GridEngineWorks.GetScaleDimsLabel(s.scale)})");
-            bomTitle.style.fontSize = 10;
+            bomTitle.style.fontSize = 11;
             bomTitle.style.unityFontStyleAndWeight = FontStyle.Bold;
-            bomTitle.style.color = new Color(0.68f, 0.78f, 0.88f);
+            bomTitle.style.color = new Color(0.78f, 0.85f, 0.92f);
             bomHdr.Add(bomTitle);
             var fuelTag = new Label($"{s.fuel.DisplayName()} · {F(b.fuelBurnLps * 60f, "0.0")} L/m");
-            fuelTag.style.fontSize = 9;
-            fuelTag.style.color = new Color(0.32f, 0.80f, 0.92f);
+            fuelTag.style.fontSize = 10;
+            fuelTag.style.unityFontStyleAndWeight = FontStyle.Bold;
+            fuelTag.style.color = new Color(0.38f, 0.84f, 0.96f);
             bomHdr.Add(fuelTag);
             bomCard.Add(bomHdr);
 
-            for (int ci = 0; ci < costLines.Length; ci++)
+            for (int ci = 0; ci < costLineCount; ci++)
             {
                 var line = costLines[ci];
                 var row = new VisualElement();
                 row.style.flexDirection = FlexDirection.Row;
                 row.style.alignItems = Align.Center;
                 row.style.justifyContent = Justify.SpaceBetween;
-                row.style.paddingTop = 3; row.style.paddingBottom = 3;
+                row.style.paddingTop = 4; row.style.paddingBottom = 4;
 
                 var leftRow = new VisualElement();
                 leftRow.style.flexDirection = FlexDirection.Row;
                 leftRow.style.alignItems = Align.Center;
 
+                // Framed 30×30 icon well (high-contrast tile so dark silhouettes pop cleanly).
+                var icoWell = new VisualElement();
+                icoWell.style.width = 30; icoWell.style.height = 30;
+                icoWell.style.marginRight = 8;
+                icoWell.style.flexShrink = 0;
+                icoWell.style.alignItems = Align.Center;
+                icoWell.style.justifyContent = Justify.Center;
+                icoWell.style.backgroundColor = new Color(0.045f, 0.062f, 0.090f, 0.98f);
+                icoWell.style.borderTopWidth = 1; icoWell.style.borderBottomWidth = 1;
+                icoWell.style.borderLeftWidth = 1; icoWell.style.borderRightWidth = 1;
+                icoWell.style.borderTopColor = bomBorder; icoWell.style.borderBottomColor = bomBorder;
+                icoWell.style.borderLeftColor = bomBorder; icoWell.style.borderRightColor = bomBorder;
+                icoWell.style.borderTopLeftRadius = 5; icoWell.style.borderTopRightRadius = 5;
+                icoWell.style.borderBottomLeftRadius = 5; icoWell.style.borderBottomRightRadius = 5;
+
                 var ico = new VisualElement();
-                ico.style.width = 16; ico.style.height = 16;
-                ico.style.marginRight = 6;
-                ico.style.flexShrink = 0;
-                ico.style.borderTopLeftRadius = 3; ico.style.borderTopRightRadius = 3;
-                ico.style.borderBottomLeftRadius = 3; ico.style.borderBottomRightRadius = 3;
+                ico.style.width = 24; ico.style.height = 24;
                 if (line.item != null && line.item.icon != null)
+                {
                     ico.style.backgroundImage = new StyleBackground(line.item.icon);
+                }
                 else
-                    ico.style.backgroundColor = new Color(0.18f, 0.24f, 0.30f, 0.9f);
-                leftRow.Add(ico);
+                {
+                    ico.style.backgroundColor = new Color(0.22f, 0.30f, 0.38f, 0.9f);
+                    ico.style.borderTopLeftRadius = 3; ico.style.borderTopRightRadius = 3;
+                    ico.style.borderBottomLeftRadius = 3; ico.style.borderBottomRightRadius = 3;
+                }
+                icoWell.Add(ico);
+                leftRow.Add(icoWell);
 
+                var nmCol = new VisualElement();
                 var nm = new Label(line.label);
-                nm.style.fontSize = 11;
-                nm.style.color = new Color(0.88f, 0.92f, 0.96f);
-                leftRow.Add(nm);
-                row.Add(leftRow);
-
-                var rightRow = new VisualElement();
-                rightRow.style.flexDirection = FlexDirection.Row;
-                rightRow.style.alignItems = Align.Center;
+                nm.style.fontSize = 12;
+                nm.style.unityFontStyleAndWeight = FontStyle.Bold;
+                nm.style.color = new Color(0.92f, 0.95f, 0.99f);
+                nmCol.Add(nm);
 
                 var srcLbl = new Label($"({line.inBay} bay · {line.inPlayer} inv)");
-                srcLbl.style.fontSize = 9;
-                srcLbl.style.color = new Color(0.54f, 0.64f, 0.74f);
-                srcLbl.style.marginRight = 8;
-                rightRow.Add(srcLbl);
+                srcLbl.style.fontSize = 10;
+                srcLbl.style.color = new Color(0.68f, 0.76f, 0.84f);
+                nmCol.Add(srcLbl);
+                leftRow.Add(nmCol);
+                row.Add(leftRow);
 
                 bool okLine = line.item != null && line.have >= line.need;
                 var qty = new Label($"{line.have} / {line.need}");
-                qty.style.fontSize = 11;
+                qty.style.fontSize = 12;
                 qty.style.unityFontStyleAndWeight = FontStyle.Bold;
-                qty.style.color = okLine ? new Color(0.22f, 0.84f, 0.58f) : new Color(0.96f, 0.52f, 0.30f);
-                rightRow.Add(qty);
-                row.Add(rightRow);
+                qty.style.color = okLine ? new Color(0.26f, 0.88f, 0.60f) : new Color(0.98f, 0.56f, 0.32f);
+                row.Add(qty);
                 bomCard.Add(row);
             }
 
             var depBtn = new Button(() => Mutate(() => ew.DepositNeededMaterials())) { text = "DEPOSIT NEEDED TO BAY" };
-            depBtn.style.height = 28;
+            depBtn.style.height = 30;
             depBtn.style.marginTop = 8;
-            depBtn.style.fontSize = 10;
+            depBtn.style.fontSize = 11;
             depBtn.style.unityFontStyleAndWeight = FontStyle.Bold;
-            depBtn.style.backgroundColor = new Color(0.10f, 0.28f, 0.34f, 0.95f);
-            depBtn.style.color = new Color(0.84f, 0.95f, 1f);
+            depBtn.style.backgroundColor = new Color(0.10f, 0.30f, 0.38f, 0.98f);
+            depBtn.style.color = new Color(0.90f, 0.97f, 1f);
             depBtn.style.borderTopWidth = 1; depBtn.style.borderBottomWidth = 1;
             depBtn.style.borderLeftWidth = 1; depBtn.style.borderRightWidth = 1;
-            var depBorder = new Color(0.24f, 0.72f, 0.86f, 0.45f);
+            var depBorder = new Color(0.28f, 0.76f, 0.90f, 0.55f);
             depBtn.style.borderTopColor = depBorder; depBtn.style.borderBottomColor = depBorder;
             depBtn.style.borderLeftColor = depBorder; depBtn.style.borderRightColor = depBorder;
             depBtn.style.borderTopLeftRadius = 4; depBtn.style.borderTopRightRadius = 4;
@@ -4591,7 +4610,7 @@ namespace VoxelEngine.GridSystem.UI
 
             // Persisted Parts Bay card (multi-trip stock & crafted Custom Engine outputs)
             var bayCard = new VisualElement();
-            bayCard.style.backgroundColor = new Color(0.071f, 0.092f, 0.125f, 0.94f);
+            bayCard.style.backgroundColor = new Color(0.075f, 0.098f, 0.135f, 0.96f);
             bayCard.style.borderTopWidth = 1; bayCard.style.borderBottomWidth = 1;
             bayCard.style.borderLeftWidth = 1; bayCard.style.borderRightWidth = 1;
             bayCard.style.borderTopColor = bomBorder; bayCard.style.borderBottomColor = bomBorder;
@@ -4599,13 +4618,13 @@ namespace VoxelEngine.GridSystem.UI
             bayCard.style.borderTopLeftRadius = 6; bayCard.style.borderTopRightRadius = 6;
             bayCard.style.borderBottomLeftRadius = 6; bayCard.style.borderBottomRightRadius = 6;
             bayCard.style.paddingLeft = 10; bayCard.style.paddingRight = 10;
-            bayCard.style.paddingTop = 8; bayCard.style.paddingBottom = 8;
+            bayCard.style.paddingTop = 9; bayCard.style.paddingBottom = 9;
 
             var bayHdr = new Label($"PARTS BAY ({ew.partsBay.CurrentWeightKg:0} / {VoxelEngine.Maritime.GridEngineWorks.BayMaxMassKg:0} kg) — click to collect");
-            bayHdr.style.fontSize = 9;
+            bayHdr.style.fontSize = 10;
             bayHdr.style.unityFontStyleAndWeight = FontStyle.Bold;
-            bayHdr.style.color = new Color(0.62f, 0.72f, 0.82f);
-            bayHdr.style.marginBottom = 6;
+            bayHdr.style.color = new Color(0.74f, 0.81f, 0.88f);
+            bayHdr.style.marginBottom = 7;
             bayCard.Add(bayHdr);
 
             int shown = 0;
@@ -4620,36 +4639,64 @@ namespace VoxelEngine.GridSystem.UI
                 slotBtn.style.flexDirection = FlexDirection.Row;
                 slotBtn.style.alignItems = Align.Center;
                 slotBtn.style.justifyContent = Justify.SpaceBetween;
-                slotBtn.style.paddingLeft = 8; slotBtn.style.paddingRight = 8;
-                slotBtn.style.paddingTop = 4; slotBtn.style.paddingBottom = 4;
-                slotBtn.style.marginBottom = 4;
-                slotBtn.style.backgroundColor = isEngine ? new Color(0.08f, 0.24f, 0.30f, 0.96f) : new Color(0.11f, 0.14f, 0.19f, 0.92f);
+                slotBtn.style.paddingLeft = 8; slotBtn.style.paddingRight = 10;
+                slotBtn.style.paddingTop = 5; slotBtn.style.paddingBottom = 5;
+                slotBtn.style.marginBottom = 5;
+                slotBtn.style.backgroundColor = isEngine ? new Color(0.08f, 0.24f, 0.30f, 0.98f) : new Color(0.11f, 0.145f, 0.195f, 0.96f);
                 slotBtn.style.borderTopWidth = 1; slotBtn.style.borderBottomWidth = 1;
                 slotBtn.style.borderLeftWidth = isEngine ? 3 : 1; slotBtn.style.borderRightWidth = 1;
-                Color sc = isEngine ? new Color(0.24f, 0.78f, 0.94f, 0.85f) : new Color(1f, 1f, 1f, 0.08f);
+                Color sc = isEngine ? new Color(0.28f, 0.82f, 0.96f, 0.85f) : bomBorder;
                 slotBtn.style.borderTopColor = sc; slotBtn.style.borderBottomColor = sc;
                 slotBtn.style.borderLeftColor = sc; slotBtn.style.borderRightColor = sc;
-                slotBtn.style.borderTopLeftRadius = 4; slotBtn.style.borderTopRightRadius = 4;
-                slotBtn.style.borderBottomLeftRadius = 4; slotBtn.style.borderBottomRightRadius = 4;
+                slotBtn.style.borderTopLeftRadius = 5; slotBtn.style.borderTopRightRadius = 5;
+                slotBtn.style.borderBottomLeftRadius = 5; slotBtn.style.borderBottomRightRadius = 5;
+
+                var slotLeft = new VisualElement();
+                slotLeft.style.flexDirection = FlexDirection.Row;
+                slotLeft.style.alignItems = Align.Center;
+
+                var slotWell = new VisualElement();
+                slotWell.style.width = 30; slotWell.style.height = 30;
+                slotWell.style.marginRight = 8;
+                slotWell.style.flexShrink = 0;
+                slotWell.style.alignItems = Align.Center;
+                slotWell.style.justifyContent = Justify.Center;
+                slotWell.style.backgroundColor = new Color(0.045f, 0.062f, 0.090f, 0.98f);
+                slotWell.style.borderTopWidth = 1; slotWell.style.borderBottomWidth = 1;
+                slotWell.style.borderLeftWidth = 1; slotWell.style.borderRightWidth = 1;
+                slotWell.style.borderTopColor = sc; slotWell.style.borderBottomColor = sc;
+                slotWell.style.borderLeftColor = sc; slotWell.style.borderRightColor = sc;
+                slotWell.style.borderTopLeftRadius = 5; slotWell.style.borderTopRightRadius = 5;
+                slotWell.style.borderBottomLeftRadius = 5; slotWell.style.borderBottomRightRadius = 5;
+
+                var sIco = new VisualElement();
+                sIco.style.width = 24; sIco.style.height = 24;
+                if (st.item != null && st.item.icon != null)
+                    sIco.style.backgroundImage = new StyleBackground(st.item.icon);
+                else
+                    sIco.style.backgroundColor = isEngine ? new Color(0.24f, 0.72f, 0.88f, 0.9f) : new Color(0.22f, 0.30f, 0.38f, 0.9f);
+                slotWell.Add(sIco);
+                slotLeft.Add(slotWell);
 
                 var sl = new Label(VoxelEngine.Maritime.CustomEngineItems.DescribeStack(st));
-                sl.style.fontSize = 10;
+                sl.style.fontSize = 11;
                 sl.style.unityFontStyleAndWeight = isEngine ? FontStyle.Bold : FontStyle.Normal;
-                sl.style.color = isEngine ? new Color(0.86f, 0.97f, 1f) : new Color(0.84f, 0.89f, 0.94f);
-                slotBtn.Add(sl);
+                sl.style.color = isEngine ? new Color(0.90f, 0.98f, 1f) : new Color(0.90f, 0.94f, 0.98f);
+                slotLeft.Add(sl);
+                slotBtn.Add(slotLeft);
 
                 var cnt = new Label(isEngine ? "COLLECT" : $"×{st.count}");
-                cnt.style.fontSize = 10;
+                cnt.style.fontSize = 11;
                 cnt.style.unityFontStyleAndWeight = FontStyle.Bold;
-                cnt.style.color = isEngine ? new Color(0.28f, 0.86f, 0.98f) : new Color(0.64f, 0.76f, 0.86f);
+                cnt.style.color = isEngine ? new Color(0.32f, 0.88f, 1f) : new Color(0.74f, 0.84f, 0.92f);
                 slotBtn.Add(cnt);
                 bayCard.Add(slotBtn);
             }
             if (shown == 0)
             {
                 var emptyLbl = new Label("Bay empty — deposit parts for multi-trip crafting or collect finished engines here.");
-                emptyLbl.style.fontSize = 10;
-                emptyLbl.style.color = new Color(0.50f, 0.59f, 0.68f);
+                emptyLbl.style.fontSize = 11;
+                emptyLbl.style.color = new Color(0.66f, 0.74f, 0.82f);
                 emptyLbl.style.whiteSpace = WhiteSpace.Normal;
                 bayCard.Add(emptyLbl);
             }

@@ -168,15 +168,15 @@ namespace VoxelEngine.Maritime
         public const int BaySlots = 36;
         public const float BayMaxMassKg = 500_000f;
 
-        // 5 canonical material slots — ONLY real existing repo ItemDefinitions!
+        // 5 canonical material slots — exact authored itemId (assetName.ToLower()) with fallbacks.
         public const int CostSlotCount = 5;
         private static readonly string[][] CostCandidates =
         {
             new[] { "item_steelplate", "steel_plate", "steel_ingot" },
-            new[] { "iron_plate", "iron_ingot" },
-            new[] { "iron_gear", "iron_ingot" },
-            new[] { "copper_wire", "copper_ingot" },
-            new[] { "item_circuit", "item_advcircuit" },
+            new[] { "item_ironplate",  "iron_plate",  "iron_ingot" },
+            new[] { "item_irongear",   "iron_gear",   "iron_ingot" },
+            new[] { "item_copperwire", "copper_wire", "item_copperplate", "copper_ingot" },
+            new[] { "item_circuit",    "item_advcircuit" },
         };
         private static readonly string[] CostLabels =
         {
@@ -484,11 +484,14 @@ namespace VoxelEngine.Maritime
             return GameUIController.Instance != null ? GameUIController.Instance.inventory : null;
         }
 
-        public bool BuildCostLines(EngineCostLine[] dst, out bool allResolved, out bool canAfford)
+        /// <summary>Builds deduplicated BOM lines (merging identical resolved items so no item
+        /// ever appears twice). Returns active row count via <paramref name="lineCount"/>.</summary>
+        public bool BuildCostLines(EngineCostLine[] dst, out bool allResolved, out bool canAfford, out int lineCount)
         {
             EnsurePartsBay();
             allResolved = true;
             canAfford = true;
+            lineCount = 0;
             ComputeBuildCost(in spec, _needScratch);
 
             var pInv = FindPlayerInventory();
@@ -499,10 +502,28 @@ namespace VoxelEngine.Maritime
             {
                 var def = ResolveCostItem(i, preferAdv);
                 int need = _needScratch[i];
+                if (def == null) allResolved = false;
+
+                // Merge into existing row if two roles resolved to the exact same ItemDefinition.
+                int mergeIdx = -1;
+                if (def != null)
+                {
+                    for (int k = 0; k < lineCount; k++)
+                    {
+                        if (dst[k].item == def) { mergeIdx = k; break; }
+                    }
+                }
+                if (mergeIdx >= 0)
+                {
+                    var merged = dst[mergeIdx];
+                    merged.need += need;
+                    dst[mergeIdx] = merged;
+                    continue;
+                }
+
                 int inBay = def != null ? partsBay.CountOf(def) : 0;
                 int inPlayer = (def != null && pCon != null) ? pCon.CountOf(def) : 0;
-                int have = inBay + inPlayer;
-                dst[i] = new EngineCostLine
+                dst[lineCount++] = new EngineCostLine
                 {
                     label = def != null && !string.IsNullOrEmpty(def.displayName) ? def.displayName : CostLabels[i],
                     itemId = def != null ? def.itemId : CostCandidates[i][0],
@@ -510,13 +531,20 @@ namespace VoxelEngine.Maritime
                     need = need,
                     inBay = inBay,
                     inPlayer = inPlayer,
-                    have = have,
+                    have = inBay + inPlayer,
                 };
-                if (def == null) allResolved = false;
-                else if (have < need) canAfford = false;
+            }
+
+            for (int k = 0; k < lineCount; k++)
+            {
+                if (dst[k].item != null && dst[k].have < dst[k].need)
+                    canAfford = false;
             }
             return allResolved && canAfford;
         }
+
+        public bool BuildCostLines(EngineCostLine[] dst, out bool allResolved, out bool canAfford)
+            => BuildCostLines(dst, out allResolved, out canAfford, out _);
 
         /// <summary>Moves still-needed ingredients for the current spec from player inventory into the Parts Bay.</summary>
         public int DepositNeededMaterials()
@@ -524,10 +552,10 @@ namespace VoxelEngine.Maritime
             EnsurePartsBay();
             var pInv = FindPlayerInventory();
             if (pInv == null || pInv.container == null) return 0;
-            BuildCostLines(_costScratch, out _, out _);
+            BuildCostLines(_costScratch, out _, out _, out int lineCount);
 
             int movedTotal = 0;
-            for (int i = 0; i < CostSlotCount; i++)
+            for (int i = 0; i < lineCount; i++)
             {
                 var line = _costScratch[i];
                 if (line.item == null) continue;
@@ -625,7 +653,7 @@ namespace VoxelEngine.Maritime
                 return false;
             }
 
-            if (!BuildCostLines(_costScratch, out bool resolved, out bool afford))
+            if (!BuildCostLines(_costScratch, out bool resolved, out bool afford, out int lineCount))
             {
                 reason = !resolved ? "Missing material item definitions in registry" : "Missing required materials";
                 _lastCraftMessage = reason;
@@ -644,7 +672,7 @@ namespace VoxelEngine.Maritime
             }
 
             // Consume atomically: Parts Bay FIRST, then player inventory.
-            for (int i = 0; i < CostSlotCount; i++)
+            for (int i = 0; i < lineCount; i++)
             {
                 int needPull = _costScratch[i].need;
                 var def = _costScratch[i].item;

@@ -1,9 +1,25 @@
 # IndustrialCrusaders — Changelog
 
 **Branch:** `Dev`  
-**Current Version:** `19.0.0`
+**Current Version:** `19.0.1`
 
 All release notes are maintained here so `Roadmap.md` remains focused on planned work and execution status.
+
+### [19.0.1] Custom Engine Playtest Polish: Flush Visuals, Exact Hitboxes, BOM Fix & Obsidian Dashboard
+
+**Type:** PATCH (playtest fix release following `19.0.0`). Fixes all five issues reported after placing and testing custom engines in-world: hides leftover placeholder prefab geometry and fits tight compound colliders around the real procedural engine, removes the duplicate `Iron Ingot` BOM entry by resolving true authored item IDs and merging duplicates, boosts Engine Works Studio right-rail contrast and framed item icons, restores internal fuel and coolant buffers with connected grid tank readouts, and replaces the placed custom engine panel with a tight-fitting obsidian dark-slate dashboard.
+
+**GitHub title:** `[19.0.1] Custom Engine: flush visuals, exact hitboxes, deduplicated BOM & obsidian dashboard`
+
+#### Fixed
+
+- **Removed leftover placeholder cube & grounded procedural visuals** (`Scripts/Maritime/GridCustomEngine.cs`, `Scripts/Maritime/EngineWorksMeshBuilder.cs`) — disables all pre-existing placeholder `Renderer` and `Collider` components from the base prefab before mounting the `EngineWorksMeshBuilder` rig, then grounds the rig flush on its support surface (`-cs * 0.50f`) across all four `EngineScale` tiers (`Small`, `Medium`, `Large`, `Massive`). Lifted base albedo slightly and moderated metallic ranges on cast aluminum, dark iron, copper, exhaust, and valve covers so housings, pipes, and flywheels remain crisp under outdoor world lighting.
+- **Exact compound collider fitting** (`Scripts/Maritime/GridCustomEngine.cs`) — replaces the oversized placeholder `1x1x1` cube collider with tight compound `BoxCollider`s derived directly from each built procedural sub-assembly group's real mesh bounds (`Root`, `OilSumpGroup`, `HeadGroup`, `ShroudGroup`, `IntakeGroup`, `ExhaustGroup`, `CoolingGroup`, `CrankPivot`, `FanPivot`), skipping guide rods so physics collisions, crosshair inspection rays, click-to-open, and dismantling hug the real engine geometry across all seven layouts and four scales.
+- **Duplicate `Iron Ingot` BOM entry** (`Scripts/Maritime/GridEngineWorks.cs`, `Scripts/GridSystem/UI/GridBlockUI.cs`) — resolved the true authored `itemId` format (`item_ironplate`, `item_irongear`, `item_copperwire`, `item_steelplate`, `item_circuit`/`item_advcircuit`, matching `assetName.ToLower()`) instead of underscored IDs that both fell back to `iron_ingot`. `BuildCostLines(...)` also merges any identical resolved `ItemDefinition` into a single row so every ingredient appears exactly once across BOM display, `DepositNeededMaterials()`, and `TryCraftEngine()`.
+- **Engine Works Studio right-rail readability & framed icons** (`Scripts/GridSystem/UI/GridBlockUI.cs`) — raised contrast and size on secondary labels (`(bay · inv)` counts, section headers, tab labels, dial labels, Parts Bay header, and empty helper copy) to crisp cool silver/slate against dark charcoal panels. Enlarged both BOM and Parts Bay item icons into `30×30 px` framed square wells with `1 px` hairline borders.
+- **Rebuilt placed custom engine dashboard & restored fuel/coolant buffers** (`Scripts/Maritime/MaritimeBlockUI.cs`, `Scripts/Maritime/GridCustomEngine.cs`, `Scripts/Persistence/WorldStatePersistence.cs`) — replaced the tall orange-bordered 4-dot `MachinePanel` chrome (and `MakeScrollable` overhang) with a compact obsidian dark-slate dashboard matching Engine Works Studio (`×` close button, hairline cards, `InvariantCulture` formatting so burn rates display `"0.0 L/m"`). Added color-coded status pill (`RUNNING` / `STANDBY` / `NO AIR` / `OUT OF FUEL` / `OVERHEAT`), 2×2 telemetry cards (Power Output, Torque & RPM, Thermal/Cooling with casing temperature, Air/O2 Supply with plain-language source), internal Fuel and Coolant buffers (auto-refilled from `GridLiquidNetwork` / same-grid `GridLiquidTank` on the existing `0.2 s` `FixedUpdate()` accumulator and persisted via `ceFuelBufferL` / `ceCoolantBufferL`), connected matching tank bars with live burn rate, ETA remaining, and actionable empty/unconnected callouts, an `Allow Room Air Fallback` toggle, and footer `START / STOP ENGINE` + `DISMANTLE` controls. Zero `Update()` loops, zero per-frame allocations.
+
+---
 
 ### [19.0.0] Engine Works Sole Engine Factory, Scale Tiers, Custom Engine Items & Parts Bay
 

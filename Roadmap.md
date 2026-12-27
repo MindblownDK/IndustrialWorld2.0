@@ -1,9 +1,9 @@
 # 🏭 IndustrialCrusaders — Factory-Forward Development Roadmap
 
 **Branch:** `Dev`  
-**Current Version:** `19.0.0`
-**Roadmap Version:** `19.0.0`
-**Date:** 26-12-2026
+**Current Version:** `19.0.1`
+**Roadmap Version:** `19.0.1`
+**Date:** 27-12-2026
 **Status:** Working dev version.
 **Release Notes:** [`Changelog.md`](Changelog.md)
 
@@ -30,6 +30,11 @@
 
 ## 0. Recently Done
 
+### 19.0.1 - Custom Engine Playtest Polish, Exact Hitboxes, BOM Fix & Obsidian Dashboard
+- Disabled leftover placeholder prefab renderers/colliders, grounded procedural engines flush on support decks across all four scales, lifted outdoor PBR contrast, and fitted tight compound BoxColliders directly to built sub-assembly bounds
+- Fixed duplicate Iron Ingot BOM entry by resolving exact authored item IDs (item_ironplate, item_irongear, item_copperwire, item_steelplate, item_circuit/item_advcircuit) and deduplicating merged rows; raised Engine Works Studio right-rail contrast and framed 30×30 px icon wells
+- Rebuilt placed GridCustomEngine UI as a compact obsidian studio dashboard (InvariantCulture "0.0 L/m", status pill, 2×2 telemetry cards, room-air fallback toggle, Start/Stop + Dismantle) with persisted internal Fuel & Coolant buffers and connected GridLiquidTank bars + ETA
+
 ### 19.0.0 - Engine Works Sole Engine Factory, Scale Tiers & Custom Engine Items
 - Added first-class EngineScale tiers (Small 1x1x1, Medium 1x1x2, Large 2x2x3, Massive 3x3x5) scaling visuals, colliders, multi-block GridEntity footprints, displacement, kW/Nm, cooling, heat, mass, BOM costs, and studio camera framing
 - Removed legacy standalone GridMaritimeEngine (Crude, HFO, MGO) and its recipes/callers while keeping GridHydrogenEngine, Gas/HydrogenEngine, GridSteamEngine, and EngineModuleItem; migrated shared thermal constants to GridCustomEngine
@@ -49,11 +54,6 @@
 - Replaced naive pipe framing with Rotation-Minimizing (Bishop) cubic-Bezier tubes resampled by arc length to eliminate pinched bends
 - Added DetailBatch merging hex bolts, washers, ribs, flanges, silicone couplers, stainless hose clamps, and T-junction bosses across all 7 layouts with 3D pleated filter and multi-groove pulleys
 - Generated cached procedural PBR suites (Albedo, Sobel Normal, Metallic/Smoothness), isolated softbox reflection Cubemap around _cam.Render(), and upgraded the radial-brushed dyno deck with 16 perimeter flange bolts
-
-### 18.48.3 - Engine Works Pan Direction, Exploded Clearance & Concentric Mechanics
-- Fixed camera-basis RMB/MMB pan sign and Y-down PointerMoveEvent fallback parity in EngineWorksStudioView
-- Baked exact per-renderer MinY bounds to lift exploded sub-assemblies clear of the plinth and block floor with camera tracking and soft fading contact shadow
-- Centered CrankPivot and AuxPulleys on local Z axes, constrained piston/rod kinematics to bank-local bores, capped tubes/fuel rails/plenum, added rear bellhousing collar, and built a closed tangent-arc serpentine belt loop
 
 ### Locked Decisions
 - **Networking stack:** Fish-Net (free, MIT, actively maintained, better performance headroom than Mirror, cleaner API than NGO for this scale).

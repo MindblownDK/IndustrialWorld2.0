@@ -527,21 +527,21 @@ namespace VoxelEngine.Maritime
         private static void EnsureMaterials()
         {
             if (_castAlumMat != null) return;
-            // Sleek machined industrial PBR finishes — lean 64x64 textures, calm bump scales (0.04 - 0.12)
-            _castAlumMat     = MakePbrMat(64, TexKind.SandCast,      new Color(0.62f, 0.65f, 0.69f), 0.75f, 0.82f, 0.28f, 0.36f, 0.38f, 0.09f, new Vector2(2f, 2f));
-            _castAlumDarkMat = MakePbrMat(64, TexKind.SandCast,      new Color(0.38f, 0.41f, 0.45f), 0.68f, 0.76f, 0.22f, 0.30f, 0.38f, 0.09f, new Vector2(2f, 2f));
-            _machSteelMat    = MakePbrMat(64, TexKind.BrushedLinear, new Color(0.79f, 0.82f, 0.86f), 0.88f, 0.92f, 0.52f, 0.64f, 0.26f, 0.05f, new Vector2(2f, 2f));
-            _stainlessMat    = MakePbrMat(64, TexKind.BrushedLinear, new Color(0.84f, 0.87f, 0.90f), 0.90f, 0.94f, 0.56f, 0.68f, 0.20f, 0.04f, new Vector2(2f, 1f));
-            _darkIronMat     = MakePbrMat(64, TexKind.SandCast,      new Color(0.17f, 0.19f, 0.22f), 0.50f, 0.62f, 0.20f, 0.28f, 0.42f, 0.10f, new Vector2(2f, 2f));
-            _rubberMat       = MakePbrMat(64, TexKind.RibbedRubber,  new Color(0.10f, 0.11f, 0.13f), 0.03f, 0.07f, 0.11f, 0.18f, 0.38f, 0.06f, new Vector2(2f, 1f));
-            _siliconeMat     = MakePbrMat(32, TexKind.SandCast,      new Color(0.11f, 0.16f, 0.23f), 0.02f, 0.05f, 0.20f, 0.30f, 0.18f, 0.04f, new Vector2(2f, 2f));
+            // Sleek machined industrial PBR finishes — tuned for crisp readability both in Studio and outdoors.
+            _castAlumMat     = MakePbrMat(64, TexKind.SandCast,      new Color(0.70f, 0.73f, 0.77f), 0.62f, 0.72f, 0.30f, 0.40f, 0.38f, 0.09f, new Vector2(2f, 2f));
+            _castAlumDarkMat = MakePbrMat(64, TexKind.SandCast,      new Color(0.47f, 0.51f, 0.56f), 0.56f, 0.66f, 0.25f, 0.35f, 0.38f, 0.09f, new Vector2(2f, 2f));
+            _machSteelMat    = MakePbrMat(64, TexKind.BrushedLinear, new Color(0.84f, 0.87f, 0.90f), 0.78f, 0.86f, 0.54f, 0.66f, 0.26f, 0.05f, new Vector2(2f, 2f));
+            _stainlessMat    = MakePbrMat(64, TexKind.BrushedLinear, new Color(0.88f, 0.90f, 0.93f), 0.82f, 0.90f, 0.58f, 0.70f, 0.20f, 0.04f, new Vector2(2f, 1f));
+            _darkIronMat     = MakePbrMat(64, TexKind.SandCast,      new Color(0.28f, 0.31f, 0.36f), 0.42f, 0.54f, 0.24f, 0.34f, 0.42f, 0.10f, new Vector2(2f, 2f));
+            _rubberMat       = MakePbrMat(64, TexKind.RibbedRubber,  new Color(0.14f, 0.16f, 0.19f), 0.03f, 0.07f, 0.12f, 0.20f, 0.38f, 0.06f, new Vector2(2f, 1f));
+            _siliconeMat     = MakePbrMat(32, TexKind.SandCast,      new Color(0.15f, 0.22f, 0.31f), 0.02f, 0.05f, 0.22f, 0.32f, 0.18f, 0.04f, new Vector2(2f, 2f));
             // Satin oxidized bronze/copper (toned down — never neon orange!)
-            _copperMat       = MakePbrMat(64, TexKind.BrushedLinear, new Color(0.58f, 0.40f, 0.29f), 0.76f, 0.84f, 0.38f, 0.48f, 0.24f, 0.05f, new Vector2(2f, 2f));
-            _brassMat        = MakePbrMat(32, TexKind.BrushedLinear, new Color(0.76f, 0.61f, 0.32f), 0.82f, 0.90f, 0.46f, 0.58f, 0.22f, 0.05f, new Vector2(2f, 2f));
-            _exhaustMat      = MakePbrMat(64, TexKind.BrushedLinear, new Color(0.46f, 0.34f, 0.27f), 0.68f, 0.78f, 0.30f, 0.42f, 0.30f, 0.06f, new Vector2(2f, 2f));
-            _intakeMat       = MakePbrMat(64, TexKind.SandCast,      new Color(0.46f, 0.50f, 0.54f), 0.74f, 0.80f, 0.28f, 0.36f, 0.34f, 0.08f, new Vector2(2f, 2f));
-            _valveMat        = MakePbrMat(64, TexKind.SandCast,      new Color(0.18f, 0.27f, 0.36f), 0.56f, 0.66f, 0.28f, 0.38f, 0.32f, 0.08f, new Vector2(2f, 2f));
-            _valveRecessMat  = MakePbrMat(32, TexKind.SandCast,      new Color(0.10f, 0.14f, 0.19f), 0.44f, 0.54f, 0.18f, 0.26f, 0.26f, 0.06f, new Vector2(2f, 2f));
+            _copperMat       = MakePbrMat(64, TexKind.BrushedLinear, new Color(0.68f, 0.47f, 0.34f), 0.68f, 0.78f, 0.40f, 0.52f, 0.24f, 0.05f, new Vector2(2f, 2f));
+            _brassMat        = MakePbrMat(32, TexKind.BrushedLinear, new Color(0.82f, 0.67f, 0.36f), 0.74f, 0.84f, 0.48f, 0.60f, 0.22f, 0.05f, new Vector2(2f, 2f));
+            _exhaustMat      = MakePbrMat(64, TexKind.BrushedLinear, new Color(0.56f, 0.42f, 0.33f), 0.58f, 0.70f, 0.32f, 0.44f, 0.30f, 0.06f, new Vector2(2f, 2f));
+            _intakeMat       = MakePbrMat(64, TexKind.SandCast,      new Color(0.55f, 0.60f, 0.65f), 0.62f, 0.72f, 0.30f, 0.40f, 0.34f, 0.08f, new Vector2(2f, 2f));
+            _valveMat        = MakePbrMat(64, TexKind.SandCast,      new Color(0.25f, 0.36f, 0.47f), 0.48f, 0.58f, 0.30f, 0.40f, 0.32f, 0.08f, new Vector2(2f, 2f));
+            _valveRecessMat  = MakePbrMat(32, TexKind.SandCast,      new Color(0.14f, 0.19f, 0.25f), 0.38f, 0.48f, 0.20f, 0.28f, 0.26f, 0.06f, new Vector2(2f, 2f));
             // Matte crimson-burgundy woven pleated air filter (zero plastic shine)
             _filterMat       = MakePbrMat(64, TexKind.PleatedFilter, new Color(0.48f, 0.13f, 0.12f), 0.00f, 0.03f, 0.08f, 0.14f, 0.48f, 0.12f, new Vector2(2f, 1f));
             _filterDarkMat   = MakePbrMat(32, TexKind.PleatedFilter, new Color(0.24f, 0.06f, 0.06f), 0.00f, 0.02f, 0.05f, 0.10f, 0.42f, 0.10f, new Vector2(2f, 1f));

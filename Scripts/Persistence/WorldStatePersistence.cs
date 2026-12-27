@@ -2845,6 +2845,8 @@ namespace VoxelEngine.Persistence
                 savedBlock.ceInstanceId = customEngBlock.instanceId ?? "";
                 savedBlock.ceRunning = customEngBlock.Running;
                 savedBlock.ceOutOfFuel = customEngBlock.OutOfFuel;
+                savedBlock.ceFuelBufferL = customEngBlock.FuelBufferL;
+                savedBlock.ceCoolantBufferL = customEngBlock.CoolantBufferL;
             }
 
             if (block is VoxelEngine.GridSystem.GridSteamEngine engineBlock)
@@ -3129,7 +3131,8 @@ namespace VoxelEngine.Persistence
                     try { s = JsonUtility.FromJson<VoxelEngine.Maritime.EngineWorksSpec>(saved.ceSpecJson); }
                     catch { /* fall back to default */ }
                 }
-                restoredCe.RestoreState(s, saved.ceInstanceId, saved.ceRunning, saved.ceOutOfFuel);
+                restoredCe.RestoreState(s, saved.ceInstanceId, saved.ceRunning, saved.ceOutOfFuel,
+                    saved.ceFuelBufferL, saved.ceCoolantBufferL);
             }
         }
 
@@ -6339,6 +6342,8 @@ namespace VoxelEngine.Persistence
             public string ceInstanceId = "";
             public bool ceRunning;
             public bool ceOutOfFuel;
+            public float ceFuelBufferL;
+            public float ceCoolantBufferL;
             public bool hasGridDisplayState;
             public int gridDisplayKind;
             public int gridDisplaySource;
