@@ -1,9 +1,42 @@
 # IndustrialCrusaders — Changelog
 
 **Branch:** `Dev`  
-**Current Version:** `21.4.2`
+**Current Version:** `21.5.0`
 
 All release notes are maintained here so `Roadmap.md` remains focused on planned work and execution status.
+
+### [21.5.0] Fluid-Driven Engine Power: Fuel Grades, Coolant Bands and a Real Thermal Ceiling
+
+**Type:** MINOR (save-compatible). The fuel in the tank and the loop on the block now decide what a custom engine actually makes: output, torque, RPM ceiling, burn, heat rejected and how much of its rated power it can hold. Every number comes from one table, and nothing new is serialised.
+
+#### Added
+
+- **A fuel is a mechanical profile, not an energy constant.** Each supported grade carries its own power, RPM, torque-bias, heat, burn and response multipliers on one table in `Maritime/GridEngineWorks`, and every panel, refusal and balance figure reads that table. The ladder is ordered by what a grade *does*:
+
+  | Fuel | Power | Peak RPM | Torque | Heat | Burn trim | Knock | Response |
+  | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+  | Heavy Fuel Oil | 0.88 (was 1.18) | 0.74 | 1.22 | 1.24 (was 1.16) | 0.96 | 22.0 | 0.55 |
+  | Biofuel | 0.92 (was 0.90) | 0.92 | 1.06 | 0.96 | 1.05 | 17.5 | 0.85 |
+  | LPG | 0.94 (was 0.96) | 1.14 | 0.90 | 0.94 (was 0.92) | 1.10 | 12.5 | 1.20 |
+  | Liquid Fuel | 1.00 | 1.06 | 1.00 | 1.00 | 1.00 | 18.0 | 1.10 |
+  | Kerosene | 1.03 (was 1.04) | 1.12 | 0.94 | 1.06 (was 1.08) | 1.04 | 14.0 | 1.15 |
+  | Diesel | 1.05 (was 1.12) | 0.96 | 1.12 | 1.00 (was 1.02) | 0.98 | 20.0 | 0.95 |
+  | Marine Gas Oil | 1.10 (was 1.16) | 1.00 | 1.10 | 1.04 (was 1.06) | 0.97 | 21.0 | 0.90 |
+  | Gasoline | 1.07 (was 1.08) | 1.22 | 0.88 | 1.10 (was 1.12) | 1.06 | 11.5 | 1.25 |
+
+  A residual fuel now turns slow, pulls hard at the bottom and soaks the block in heat; marine distillate is the balanced workhorse; the light refined fractions turn fastest, make the most power and put the most heat into the casing. Refining upward is a real decision in both directions instead of a rename.
+- **Combustion response is a ramp the shaft can feel.** A grade's response multiplier divides the engine's spool time, and the ramped figure is what the block publishes as its mechanical torque and RPM limit, so the propeller sees a heavy fuel come up on load about twice as slowly as a light one. The ramp runs on the existing `0.2 s` accumulator; no `Update()` was added anywhere.
+- **The cooling tier sets a sustained ceiling.** `GridEngineWorks.GetCoolingSustainRatio` states the heat a tier can reject per kW of shaft power - `Air` 0.55, `RawWater` 0.95, `ClosedLoop` 1.45 - and the sheet compares that against the engine's own heat per kW. An engine whose heat demand sits above its tier's band derates on a sustained load no matter how cold the loop starts, and `sustainPowerKw` is the figure it can actually hold. Air is a thin medium with a low ceiling, open-loop water is a solid marine baseline that a hot high-output build can still outrun, and a sealed loop carries enough margin to sit at rated power indefinitely. The tier capacities themselves are unchanged, so no design that was buildable has become refused.
+- **The figures are on the panels, not in the code.** The Engine Works fuel dial carries the active grade's short caption (`+10% PWR · Clean Marine`), the hero readout carries `HELD <kW>` with either the cooling headroom or the thermal derate percentage and the heat per kW that caused it, and the placed engine's nameplate carries the same grade caption plus a held-power/derate strip whenever the loop is the limiting factor. Every number is formatted with `InvariantCulture`.
+
+#### Changed
+
+- `Maritime/GridEngineWorks` remains the single owner of the fuel table and the cooling bands; `GetFuelKnockLimit`, the energy and heat factors, the RPM, torque and response factors and the studio caption all resolve through that one profile, so no second copy of a fuel grade exists.
+- `Maritime/GridCustomEngine` folds the sustained ceiling into `actualPowerKw` / `actualTorqueNm` alongside the existing casing-temperature derate, reports `ThermalDerate01`, `SustainPowerKw`, `CoolingHeadroom01` and `Spool01` for the panels, and rejects heat and burns fuel at the spooled rate rather than at the bench figure.
+- Fuel and coolant are still **pipe-only**: every draw goes through `GridLiquidNetwork.DrawLiquidFor`, gated by `HasPipes(Grid)`, so no tank feeds an engine that is not plumbed to it. Output still reaches shafts, gearboxes and propellers through `MaritimePropulsionSystem`'s mechanical node, so a better grade and a better loop deliver measurable torque downstream.
+- Saved designs need no migration: the spec fields are unchanged, and an existing engine recomputes its sheet from the updated table when it loads. Expect the shift the table above describes - a heavy-fuel build loses peak power and gains torque, a distillate build loses a few percent at the top, and any high-output build on air cooling now derates.
+
+---
 
 ### [21.4.2] Plumbing Off the Frame: One Walk per Run, Physics Only on Placement
 

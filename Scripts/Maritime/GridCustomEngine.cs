@@ -111,6 +111,12 @@ namespace VoxelEngine.Maritime
         /// <summary>Seconds above the trip band before a hard thermal shutdown.</summary>
         public const float TripDelaySeconds = 3f;
         public const float EfficiencyChipDryHeatRate = 5.2f;
+        /// <summary>
+        /// Seconds a nominal fuel needs to come up on load. A grade's response multiplier
+        /// divides it, so the residual end of the ladder spools slowly and the light end
+        /// almost instantly - the throttle feel the fuel table promises, as real state.
+        /// </summary>
+        public const float SpoolSecondsBase = 1.1f;
         public const float RadiatorWaterDrawPerModule = 2f;
 
         public static readonly List<GridCustomEngine> Active = new();
@@ -147,6 +153,7 @@ namespace VoxelEngine.Maritime
         private float _lastWasteReported = -1f;
         private float _currentTorque;
         private float _currentRpm;
+        private float _spool01;
         private float _liveCoolantLps;
         private float _gridCoolantAvailL;
         private readonly List<GridLiquidTank> _pipedFuelTanks = new(4);
@@ -181,7 +188,7 @@ namespace VoxelEngine.Maritime
         public float GridCoolantAvailableL => _gridCoolantAvailL;
         public float CoolantHot01 => Mathf.InverseLerp(KnockingTemperatureC, CriticalTemperatureC, _casingTempC);
         /// <summary>Heat actually rejected right now — zero on a cold or stopped engine.</summary>
-        public float LiveHeatKw => Running ? _sheet.heatRejectionKw : 0f;
+        public float LiveHeatKw => Running ? _sheet.heatRejectionKw * _spool01 : 0f;
         /// <summary>Heat this specification rejects at rated load, the figure the cooling is sized against.</summary>
         public float RatedPeakHeatKw => _sheet.heatRejectionKw;
         /// <summary>How this engine sheds heat: OPEN LOOP, SEALED or AIR. Only a closed loop is sealed.</summary>
@@ -192,6 +199,18 @@ namespace VoxelEngine.Maritime
             _                        => "AIR COOLED",
         };
         public float PowerDerate01 => _sheet.powerDerate01 > 0f ? _sheet.powerDerate01 : 1f;
+        /// <summary>21.5.0: the sustained-power ceiling this loop can hold with this fuel.</summary>
+        public float ThermalDerate01 => _sheet.thermalDerate01 > 0f ? _sheet.thermalDerate01 : 1f;
+        /// <summary>1 = the cooling tier has margin, below 1 = the loop is at or over its band.</summary>
+        public float CoolingHeadroom01 => Mathf.Clamp01(_sheet.coolingHeadroom01);
+        /// <summary>Rated kW this engine can hold indefinitely on its current fuel and loop.</summary>
+        public float SustainPowerKw => _sheet.sustainPowerKw;
+        /// <summary>Rejected heat per shaft kW - the figure the cooling tier is judged against.</summary>
+        public float HeatPerKw => _sheet.heatPerKw;
+        /// <summary>Short caption for the fuel grade, e.g. "+10% PWR · Clean Marine".</summary>
+        public string FuelProfileTag => GridEngineWorks.GetFuelProfileTag(spec.fuel);
+        /// <summary>How far up on load the engine actually is right now, 0..1.</summary>
+        public float Spool01 => _spool01;
         public float EffectiveCoolingKw => _sheet.coolingAvailKw > 0f ? _sheet.coolingAvailKw : _sheet.coolingCapKw;
         /// <summary>The exact liquid this loop needs, or <see cref="LiquidType.Water"/> for air cooling.</summary>
         public LiquidType CoolantLiquid => GridEngineWorks.TryGetCoolantLiquid(spec.cooling, out var l) ? l : LiquidType.Water;
@@ -730,9 +749,17 @@ namespace VoxelEngine.Maritime
                 }
             }
 
+            // 21.5.0 — combustion response. The engine comes up on load at its fuel's own
+            // rate; the shaft sees it because the node limits below are the ramped figures,
+            // and the block heats at it because the rejected heat is the ramped heat.
+            float spoolTarget = Running ? 1f : 0f;
+            float spoolSeconds = Mathf.Max(0.2f, SpoolSecondsBase
+                / Mathf.Max(0.2f, GridEngineWorks.GetFuelResponseFactor(spec.fuel)));
+            _spool01 = Mathf.MoveTowards(_spool01, spoolTarget, dt / spoolSeconds);
+
             if (_running && Enabled && _sheet.CanRun)
             {
-                float burnLps = _sheet.fuelBurnLps;
+                float burnLps = _sheet.fuelBurnLps * _spool01;
                 if (NetworkSession.Mode != SessionMode.Client)
                 {
                     float wantL = Mathf.Max(0.0005f, burnLps) * dt;
@@ -829,7 +856,7 @@ namespace VoxelEngine.Maritime
             // Thermal inertia is the engine's own mass: a massive block heats slowly, a
             // small one climbs quickly, and neither figure is a per-tier magic number.
             float capacityKjPerK = Mathf.Max(40f, _sheet.massKg * CasingHeatCapacityKjPerKgK);
-            float netKw = _sheet.heatRejectionKw - _sheet.coolingAvailKw;
+            float netKw = _sheet.heatRejectionKw * _spool01 - _sheet.coolingAvailKw;
             float kps = Mathf.Clamp(netKw / capacityKjPerK * ThermalTimeCompression, -MaxCasingRateKps, MaxCasingRateKps);
             _casingTempC = Mathf.Clamp(_casingTempC + kps * dt, AmbientTemperatureC, MaxTemperatureC);
 
@@ -866,8 +893,10 @@ namespace VoxelEngine.Maritime
         public override void RefreshMaritimeNode(ref MechanicalNode node, float throttle)
         {
             float active01 = Running ? Mathf.Clamp01(Mathf.Abs(throttle) > 0.01f ? Mathf.Abs(throttle) : 1f) : 0f;
-            node.MaxTorque = _sheet.actualTorqueNm;
-            node.MaxRPM = _sheet.peakRpm;
+            // The bus sees what the engine is making now, not what it could make on a bench:
+            // a heavy fuel reaches its rated torque a couple of seconds later than a light one.
+            node.MaxTorque = _sheet.actualTorqueNm * _spool01;
+            node.MaxRPM = Mathf.Max(0f, _sheet.peakRpm * (0.35f + 0.65f * _spool01));
             node.FuelAvailable01 = active01;
             node.PowerCommand01 = active01;
             node.Mass = TotalMass;

@@ -146,6 +146,18 @@ namespace VoxelEngine.Maritime
         public bool airStarved;
         public EngineRefusalFlags mechRefusals;
         public string primaryMechRefusal;
+        // 21.5.0 — what the cooling tier and the fuel grade do to OUTPUT, not just to a dial.
+        public float heatPerKw;         // rejected heat per shaft kW for this spec and fuel
+        public float thermalDerate01;   // sustained-power ceiling from heat vs cooling tier (1 = none)
+        public float coolingHeadroom01; // 1 = the loop has margin, <1 = at or over its band
+        public float sustainPowerKw;    // rated kW this loop can hold indefinitely
+        public float fuelPowerMul;
+        public float fuelRpmMul;
+        public float fuelTorqueMul;
+        public float fuelHeatMul;
+
+        /// <summary>Combined live output fraction: heat-soak ceiling times casing temperature.</summary>
+        public float OutputFactor01 => Mathf.Max(0f, powerDerate01) * Mathf.Max(0f, thermalDerate01);
 
         public bool IsMechanicallyValid => mechRefusals == EngineRefusalFlags.None;
         public bool CanRun => IsMechanicallyValid && !airStarved;
@@ -961,43 +973,112 @@ namespace VoxelEngine.Maritime
             return false;
         }
 
-        public static float GetFuelKnockLimit(LiquidType fuel) => fuel switch
+        /// <summary>
+        /// One fuel's mechanical character, and the only place a fuel grade is described.
+        /// <c>powerMul</c> is shaft output against the refined baseline, <c>rpmMul</c> the
+        /// peak-RPM ceiling, <c>torqueMul</c> the low-end pull, <c>heatMul</c> how much of the
+        /// output leaves as heat instead of work, <c>burnMul</c> the specific consumption
+        /// trim, <c>knockLimit</c> the compression ceiling, and <c>responseMul</c> how fast the
+        /// engine comes up on load. Every panel, refusal and balance figure reads this.
+        /// </summary>
+        public struct EngineFuelProfile
         {
-            LiquidType.Gasoline     => 11.5f,
-            LiquidType.Lpg          => 12.5f,
-            LiquidType.Kerosene     => 14.0f,
-            LiquidType.Biofuel      => 17.5f,
-            LiquidType.LiquidFuel   => 18.0f,
-            LiquidType.Diesel       => 20.0f,
-            LiquidType.MarineGasOil => 21.0f,
-            LiquidType.HeavyFuelOil => 22.0f,
-            _                       => 14.0f,
+            public float powerMul;
+            public float rpmMul;
+            public float torqueMul;
+            public float heatMul;
+            public float burnMul;
+            public float knockLimit;
+            public float responseMul;
+            public string tag;
+        }
+
+        /// <summary>
+        /// The fuel ladder, ordered by what it does rather than by name: residual fuel pulls
+        /// hard and turns slow, marine distillate is the balanced workhorse, and light refined
+        /// fractions turn fast and make more power at the cost of real heat. The strings are
+        /// literals on purpose - a studio row never formats one into existence.
+        /// </summary>
+        public static EngineFuelProfile GetFuelProfile(LiquidType fuel) => fuel switch
+        {
+            LiquidType.HeavyFuelOil => new EngineFuelProfile
+            {
+                powerMul = 0.88f, rpmMul = 0.74f, torqueMul = 1.22f, heatMul = 1.24f,
+                burnMul = 0.96f, knockLimit = 22.0f, responseMul = 0.55f,
+                tag = "-12% PWR · Heavy Torque",
+            },
+            LiquidType.Biofuel => new EngineFuelProfile
+            {
+                powerMul = 0.92f, rpmMul = 0.92f, torqueMul = 1.06f, heatMul = 0.96f,
+                burnMul = 1.05f, knockLimit = 17.5f, responseMul = 0.85f,
+                tag = "-8% PWR · Lean Burn",
+            },
+            LiquidType.Lpg => new EngineFuelProfile
+            {
+                powerMul = 0.94f, rpmMul = 1.14f, torqueMul = 0.90f, heatMul = 0.94f,
+                burnMul = 1.10f, knockLimit = 12.5f, responseMul = 1.20f,
+                tag = "-6% PWR · Sharp Response",
+            },
+            LiquidType.LiquidFuel => new EngineFuelProfile
+            {
+                powerMul = 1.00f, rpmMul = 1.06f, torqueMul = 1.00f, heatMul = 1.00f,
+                burnMul = 1.00f, knockLimit = 18.0f, responseMul = 1.10f,
+                tag = "Refined Baseline",
+            },
+            LiquidType.Kerosene => new EngineFuelProfile
+            {
+                powerMul = 1.03f, rpmMul = 1.12f, torqueMul = 0.94f, heatMul = 1.06f,
+                burnMul = 1.04f, knockLimit = 14.0f, responseMul = 1.15f,
+                tag = "+3% PWR · High RPM · Hot",
+            },
+            LiquidType.Diesel => new EngineFuelProfile
+            {
+                powerMul = 1.05f, rpmMul = 0.96f, torqueMul = 1.12f, heatMul = 1.00f,
+                burnMul = 0.98f, knockLimit = 20.0f, responseMul = 0.95f,
+                tag = "+5% PWR · Torque Grade",
+            },
+            LiquidType.MarineGasOil => new EngineFuelProfile
+            {
+                powerMul = 1.10f, rpmMul = 1.00f, torqueMul = 1.10f, heatMul = 1.04f,
+                burnMul = 0.97f, knockLimit = 21.0f, responseMul = 0.90f,
+                tag = "+10% PWR · Clean Marine",
+            },
+            LiquidType.Gasoline => new EngineFuelProfile
+            {
+                powerMul = 1.07f, rpmMul = 1.22f, torqueMul = 0.88f, heatMul = 1.10f,
+                burnMul = 1.06f, knockLimit = 11.5f, responseMul = 1.25f,
+                tag = "+7% PWR · High RPM · Hot",
+            },
+            _ => new EngineFuelProfile
+            {
+                powerMul = 1.00f, rpmMul = 1.00f, torqueMul = 1.00f, heatMul = 1.00f,
+                burnMul = 1.00f, knockLimit = 14.0f, responseMul = 1.00f,
+                tag = "Standard Grade",
+            },
         };
 
-        private static float GetFuelEnergyFactor(LiquidType fuel) => fuel switch
-        {
-            LiquidType.Gasoline     => 1.08f,
-            LiquidType.Lpg          => 0.96f,
-            LiquidType.Kerosene     => 1.04f,
-            LiquidType.Biofuel      => 0.90f,
-            LiquidType.LiquidFuel   => 1.00f,
-            LiquidType.Diesel       => 1.12f,
-            LiquidType.MarineGasOil => 1.16f,
-            LiquidType.HeavyFuelOil => 1.18f,
-            _                       => 1.00f,
-        };
+        public static float GetFuelKnockLimit(LiquidType fuel) => GetFuelProfile(fuel).knockLimit;
+        public static float GetFuelRpmFactor(LiquidType fuel) => GetFuelProfile(fuel).rpmMul;
+        public static float GetFuelTorqueFactor(LiquidType fuel) => GetFuelProfile(fuel).torqueMul;
+        public static float GetFuelResponseFactor(LiquidType fuel) => GetFuelProfile(fuel).responseMul;
+        /// <summary>The one studio caption for a fuel grade, e.g. "-12% PWR · Heavy Torque".</summary>
+        public static string GetFuelProfileTag(LiquidType fuel) => GetFuelProfile(fuel).tag;
+        private static float GetFuelEnergyFactor(LiquidType fuel) => GetFuelProfile(fuel).powerMul;
+        private static float GetFuelHeatFactor(LiquidType fuel) => GetFuelProfile(fuel).heatMul;
 
-        private static float GetFuelHeatFactor(LiquidType fuel) => fuel switch
+        /// <summary>
+        /// Sustainable heat rejection per kW of shaft power, and the reason a coolant choice
+        /// changes what an engine can HOLD rather than what it can spike to. Air is a thin
+        /// medium with a low ceiling, open-loop water is a solid marine baseline that a hot
+        /// build can still outrun, and a sealed loop carries enough margin to sit at rated
+        /// power indefinitely. Compared against the sheet's own heatPerKw.
+        /// </summary>
+        public static float GetCoolingSustainRatio(EngineCooling cooling) => cooling switch
         {
-            LiquidType.Gasoline     => 1.12f,
-            LiquidType.Lpg          => 0.92f,
-            LiquidType.Kerosene     => 1.08f,
-            LiquidType.Biofuel      => 0.96f,
-            LiquidType.LiquidFuel   => 1.00f,
-            LiquidType.Diesel       => 1.02f,
-            LiquidType.MarineGasOil => 1.06f,
-            LiquidType.HeavyFuelOil => 1.16f,
-            _                       => 1.00f,
+            EngineCooling.Air        => 0.55f,
+            EngineCooling.RawWater   => 0.95f,
+            EngineCooling.ClosedLoop => 1.45f,
+            _                        => 0.55f,
         };
 
         public static float GetCoolingCapacityKw(EngineCooling cooling, EngineScale scale = EngineScale.Small)
@@ -1082,8 +1163,11 @@ namespace VoxelEngine.Maritime
                 ? 1f
                 : Mathf.Lerp(1f, 0.35f, Mathf.InverseLerp(KnockBandC, TripBandC, casingTempC));
 
-            b.actualPowerKw = b.ratedPowerKw * b.airQuality01 * b.powerDerate01;
-            b.actualTorqueNm = b.ratedTorqueNm * b.airQuality01 * b.powerDerate01;
+            // Two independent limits, both real: what the loop can hold when it is hot (the
+            // tier's band against this fuel's heat) and what the casing is doing right now.
+            b.actualPowerKw = b.ratedPowerKw * b.airQuality01 * b.powerDerate01 * b.thermalDerate01;
+            b.actualTorqueNm = b.ratedTorqueNm * b.airQuality01 * b.powerDerate01 * b.thermalDerate01;
+            b.sustainPowerKw = b.ratedPowerKw * b.thermalDerate01;
             b.fuelBurnLps = (b.actualPowerKw * b.sfcKgPerKwh) / 3600f / Mathf.Max(0.5f, s.fuel.DensityKgPerL());
         }
 
@@ -1171,18 +1255,42 @@ namespace VoxelEngine.Maritime
             b.airQuality01 = airQ;
             b.airStarved = air.Source == AirSource.None;
 
+            EngineFuelProfile fuelProfile = GetFuelProfile(s.fuel);
             float fuelE = GetFuelEnergyFactor(s.fuel);
             float fuelH = GetFuelHeatFactor(s.fuel);
-            b.ratedPowerKw = refDisp * 28f * scalePower * configPowerMul * borePowerMul * fuelE * compMul * intakeRatio;
-            b.peakRpm = Mathf.Max(450f, baseRpm * rpmScale);
-            b.ratedTorqueNm = turbine ? b.ratedPowerKw * 1.8f : (b.ratedPowerKw * 9549f) / Mathf.Max(450f, b.peakRpm) * boreTorqueMul;
+            b.fuelPowerMul = fuelE;
+            b.fuelRpmMul = fuelProfile.rpmMul;
+            b.fuelTorqueMul = fuelProfile.torqueMul;
+            b.fuelHeatMul = fuelH;
 
-            b.actualPowerKw = b.ratedPowerKw * airQ;
-            b.actualTorqueNm = b.ratedTorqueNm * airQ;
+            b.ratedPowerKw = refDisp * 28f * scalePower * configPowerMul * borePowerMul * fuelE * compMul * intakeRatio;
+            // 21.5.0 — the fuel sets the ceiling as well as the area under it: a residual fuel
+            // will not turn, a light fraction will, and the torque figure carries the grade's
+            // own low-end bias so the two never trade places.
+            b.peakRpm = Mathf.Max(450f, baseRpm * rpmScale * fuelProfile.rpmMul);
+            b.ratedTorqueNm = turbine
+                ? b.ratedPowerKw * 1.8f * fuelProfile.torqueMul
+                : (b.ratedPowerKw * 9549f) / Mathf.Max(450f, b.peakRpm) * boreTorqueMul * fuelProfile.torqueMul;
 
             b.airDemandLps = b.displacementL * (turbine ? 18f : 7.5f) * Mathf.Max(0.6f, intakeRatio);
             b.heatRejectionKw = b.ratedPowerKw * 0.54f * configHeatMul * fuelH * (0.85f + (s.compressionRatio - 6f) * 0.024f);
-            b.sfcKgPerKwh = Mathf.Clamp((0.26f / (compMul * fuelE)) * (turbine ? 1.18f : 1.0f), 0.14f, 0.58f);
+            b.sfcKgPerKwh = Mathf.Clamp((0.26f / (compMul * fuelE)) * fuelProfile.burnMul * (turbine ? 1.18f : 1.0f), 0.14f, 0.58f);
+
+            // The sustained ceiling: a loop holds rated power only while the engine's own
+            // heat per kW stays inside the tier's band. Cold-start headroom cannot buy this
+            // back - it is the soak figure, not the transient one.
+            b.heatPerKw = b.ratedPowerKw > 0.5f ? b.heatRejectionKw / b.ratedPowerKw : 0f;
+            float sustainAbility = GetCoolingSustainRatio(s.cooling);
+            float heatDemand = Mathf.Max(0.05f, b.heatPerKw);
+            b.coolingHeadroom01 = Mathf.Clamp01(sustainAbility / heatDemand);
+            b.thermalDerate01 = heatDemand <= sustainAbility
+                ? 1f
+                : Mathf.Clamp(sustainAbility / heatDemand, 0.55f, 1f);
+            b.sustainPowerKw = b.ratedPowerKw * b.thermalDerate01;
+
+            b.actualPowerKw = b.ratedPowerKw * airQ * b.thermalDerate01;
+            b.actualTorqueNm = b.ratedTorqueNm * airQ * b.thermalDerate01;
+
             float densityKgL = Mathf.Max(0.5f, s.fuel.DensityKgPerL());
             b.fuelBurnLps = (b.actualPowerKw * b.sfcKgPerKwh) / 3600f / densityKgL;
 

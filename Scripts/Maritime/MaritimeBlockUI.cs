@@ -309,11 +309,24 @@ namespace VoxelEngine.Maritime
             title.style.letterSpacing = 0.6f;
             titleCol.Add(title);
             var specStrip = Text(
-                $"{GridEngineWorks.GetScaleDimsLabel(s.scale)} · {F(b.displacementL, "0.#")} L · {s.fuel.DisplayName().ToUpperInvariant()} · {MassText(eng.TotalMass)}",
+                $"{GridEngineWorks.GetScaleDimsLabel(s.scale)} · {F(b.displacementL, "0.#")} L · {s.fuel.DisplayName().ToUpperInvariant()} {eng.FuelProfileTag.ToUpperInvariant()} · {MassText(eng.TotalMass)}",
                 11, txtDim);
             specStrip.style.letterSpacing = 0.5f;
             specStrip.style.marginTop = 3;
             titleCol.Add(specStrip);
+
+            // 21.5.0 — how much of the rated figure this loop can actually hold, and the one
+            // line that says why when it cannot. Both figures are the sheet's own.
+            float heldPct = (1f - eng.ThermalDerate01) * 100f;
+            var holdStrip = Text(
+                heldPct >= 0.5f
+                    ? $"HELD {F(eng.SustainPowerKw, "0")} kW · THERMAL DERATE {F(heldPct, "0")}% · {eng.CoolingModeLabel}"
+                    : $"HELD {F(eng.SustainPowerKw, "0")} kW · {F(eng.CoolingHeadroom01 * 100f, "0")}% COOLING HEADROOM",
+                10, heldPct >= 0.5f ? ledAmber : txtFaint);
+            holdStrip.style.letterSpacing = 0.4f;
+            holdStrip.style.marginTop = 2;
+            holdStrip.style.whiteSpace = WhiteSpace.Normal;
+            titleCol.Add(holdStrip);
             head.Add(titleCol);
 
             // Annunciator: recessed housing, one lamp, one plain uppercase state word.

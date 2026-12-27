@@ -1,8 +1,8 @@
 # 🏭 IndustrialCrusaders — Factory-Forward Development Roadmap
 
 **Branch:** `Dev`  
-**Current Version:** `21.4.2`
-**Roadmap Version:** `21.4.2`
+**Current Version:** `21.5.0`
+**Roadmap Version:** `21.5.0`
 **Date:** 27-12-2026
 **Status:** Working dev version.
 **Release Notes:** [`Changelog.md`](Changelog.md)
@@ -29,6 +29,11 @@
 ---
 
 ## 0. Recently Done
+
+### 21.5.0 - Fluid-Driven Engine Power: Fuel Grades, Coolant Bands and a Real Thermal Ceiling
+- `Maritime/GridEngineWorks` holds one fuel table with power, RPM, torque, heat, burn, knock and response per grade - residual fuel pulls hard and turns slow, distillate is the workhorse, light fractions turn fastest and run hottest - and `peakRpm`, `ratedTorqueNm`, `heatRejectionKw`, `sfcKgPerKwh` and burn all read it
+- `GetCoolingSustainRatio` gives each loop a sustained band (Air 0.55, RawWater 0.95, ClosedLoop 1.45 heat kW per shaft kW), so `thermalDerate01` / `sustainPowerKw` cap what an engine can HOLD; tier capacities are unchanged, so nothing buildable became refused
+- `Maritime/GridCustomEngine` ramps on load at the fuel's own response and publishes the ramped torque and RPM limits, the studio fuel dial and hero readout plus the placed engine nameplate state the grade caption and the held power or derate percentage, and fuel and coolant still draw pipe-only
 
 ### 21.4.2 - Plumbing Off the Frame: One Walk per Run, Physics Only on Placement
 - `GridSystem/GridLiquidNetwork` answers plumbing reachability once per run and holds it until `SetDirty()` - no time-to-live left in either service - so a tick reads a list instead of re-walking the hull
@@ -73,7 +78,7 @@
 
 ### Open Scope (named with the version that deferred it)
 
-- **Universal shape-based liquid pipe system - stage 4 (21.5.0) only (stages 1-3 shipped in 21.0.0, 21.1.0 and 21.2.0; 21.2.1, 21.3.0 and 21.3.1 completed body ownership, real diameters, live glass cargo, flange snapping, rupture, machined geometry and physical port mating).** Topology stays split by design and is NOT duplicated: `GridLiquidNetwork` owns pipe reachability on a `GridEntity`, `FluidNetworkManager` owns world-placed runs, `GasNetwork` and `GridGasNetwork` own gas, and `WaterPipe` / `GasPipe` are the two blocks those authorities accept. Shipped: the shape set and its shared materials, the dial with the V + scroll binding, and the placement cutover with shape persistence. Remaining: manifold bundles from a pipe endpoint into a `GridCustomEngine` fuel rail, heat-exchanger boss and intake boss over `MakeSweptCubic`.
+- **Universal shape-based liquid pipe system - stage 4 (21.6.0) only (stages 1-3 shipped in 21.0.0, 21.1.0 and 21.2.0; 21.2.1, 21.3.0 and 21.3.1 completed body ownership, real diameters, live glass cargo, flange snapping, rupture, machined geometry and physical port mating).** Topology stays split by design and is NOT duplicated: `GridLiquidNetwork` owns pipe reachability on a `GridEntity`, `FluidNetworkManager` owns world-placed runs, `GasNetwork` and `GridGasNetwork` own gas, and `WaterPipe` / `GasPipe` are the two blocks those authorities accept. Shipped: the shape set and its shared materials, the dial with the V + scroll binding, and the placement cutover with shape persistence. Remaining: manifold bundles from a pipe endpoint into a `GridCustomEngine` fuel rail, heat-exchanger boss and intake boss over `MakeSweptCubic` - deferred past 21.5.0, which spent this round on what the fluids *do* once connected (fuel grade profiles and cooling sustain bands) rather than on the geometry that carries them.
 - **Giant grey drum on the shaft (reported in 20.0.2).** Traced to the rear `BellhousingCollar` lathe (0.258 radius against a 0.228 flywheel) and reduced in 20.0.3 - kept open for playtest confirmation that the drum is gone in-game.
 - **Shaft hub alignment and spin (reported in 20.0.2).** The `OutputBridge` drop collar and the self-spinning spline mesh landed in 20.0.3 - kept open until a placed shaft is confirmed turning at 1444 RPM.
 - **Console overlap, tach clipping and phantom third tank (reported in 20.0.2).** Responsive width, power moved below the tach well and `CollectConnectedTanks` service filtering landed in 20.0.3 - kept open for a 4:3 viewport confirmation.

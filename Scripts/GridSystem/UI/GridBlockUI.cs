@@ -4217,6 +4217,21 @@ namespace VoxelEngine.GridSystem.UI
             heroRow.Add(nmLbl);
             hero.Add(heroRow);
 
+            // 21.5.0 — the sustained figure next to the rated one. A fuel's heat and a cooling
+            // tier's band decide it, so a high-grade fuel on a thin loop reads short here
+            // before it is ever built.
+            float heldPct = (1f - b.thermalDerate01) * 100f;
+            var holdLbl = new Label(heldPct >= 0.5f
+                ? $"HELD {F(b.sustainPowerKw, "0")} kW · THERMAL DERATE {F(heldPct, "0")}% · {F(b.heatPerKw, "0.00")} kW heat per kW"
+                : $"HELD {F(b.sustainPowerKw, "0")} kW · {s.cooling} HEADROOM {F(b.coolingHeadroom01 * 100f, "0")}%");
+            holdLbl.style.fontSize = 10;
+            holdLbl.style.marginTop = 3;
+            holdLbl.style.color = heldPct >= 0.5f
+                ? new Color(0.98f, 0.72f, 0.28f)
+                : new Color(0.42f, 0.78f, 0.86f);
+            holdLbl.style.whiteSpace = WhiteSpace.Normal;
+            hero.Add(holdLbl);
+
             if (b.airStarved)
             {
                 var actLbl = new Label($"ACTUAL: 0 kW — {ew.AirDiagnostics}");
@@ -4376,7 +4391,11 @@ namespace VoxelEngine.GridSystem.UI
                 () => ew.AdjustIntake(-0.5f), () => ew.AdjustIntake(+0.5f),
                 intakeBad, !intakeBad && b.airStarved,
                 intakeBad ? "Exceeds block volume — lower Intake L" : (b.airStarved ? ew.AirDiagnostics : null)));
-            specCard.Add(DialRow("Fuel", s.fuel.DisplayName(), () => ew.CycleFuel(-1), () => ew.CycleFuel(+1)));
+            // 21.5.0 — the dial carries the grade's character and the power delta it buys, so
+            // refining a fuel is a decision and not a rename. The caption is a literal from
+            // the one fuel table in GridEngineWorks.
+            specCard.Add(DialRow("Fuel", $"{s.fuel.DisplayName()} · {VoxelEngine.Maritime.GridEngineWorks.GetFuelProfileTag(s.fuel)}",
+                () => ew.CycleFuel(-1), () => ew.CycleFuel(+1)));
             specCard.Add(DialRow("Compression", $"{F(s.compressionRatio, "0.#")}:1",
                 () => ew.AdjustCompression(-0.5f), () => ew.AdjustCompression(+0.5f),
                 knockBad, false,
