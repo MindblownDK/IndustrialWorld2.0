@@ -318,6 +318,7 @@ namespace VoxelEngine.Maritime
         private static Material _castAlumMat, _castAlumDarkMat, _machSteelMat, _stainlessMat;
         private static Material _darkIronMat, _rubberMat, _siliconeMat, _copperMat, _exhaustMat;
         private static Material _intakeMat, _valveMat, _valveRecessMat, _filterMat, _filterDarkMat, _brassMat, _guideMat;
+        private static Material _stationScreenMat, _stationBeaconMat, _stationLampMat;
         private static readonly List<Texture2D> _cachedTextures = new();
         private static Shader _cachedShader;
 
@@ -327,6 +328,7 @@ namespace VoxelEngine.Maritime
             _castAlumMat = _castAlumDarkMat = _machSteelMat = _stainlessMat = null;
             _darkIronMat = _rubberMat = _siliconeMat = _copperMat = _exhaustMat = null;
             _intakeMat = _valveMat = _valveRecessMat = _filterMat = _filterDarkMat = _brassMat = _guideMat = null;
+            _stationScreenMat = _stationBeaconMat = _stationLampMat = null;
             for (int i = 0; i < _cachedTextures.Count; i++)
                 if (_cachedTextures[i] != null) Object.Destroy(_cachedTextures[i]);
             _cachedTextures.Clear();
@@ -546,6 +548,87 @@ namespace VoxelEngine.Maritime
             _filterMat       = MakePbrMat(64, TexKind.PleatedFilter, new Color(0.48f, 0.13f, 0.12f), 0.00f, 0.03f, 0.08f, 0.14f, 0.48f, 0.12f, new Vector2(2f, 1f));
             _filterDarkMat   = MakePbrMat(32, TexKind.PleatedFilter, new Color(0.24f, 0.06f, 0.06f), 0.00f, 0.02f, 0.05f, 0.10f, 0.42f, 0.10f, new Vector2(2f, 1f));
             _guideMat        = MakePbrMat(16, TexKind.SandCast,      new Color(0.46f, 0.62f, 0.74f), 0.00f, 0.05f, 0.10f, 0.18f, 0.05f, 0.02f, Vector2.one, new Color(0.16f, 0.28f, 0.36f));
+
+            // Cached station-specific display, beacon & warm work-lamp materials (19.0.2).
+            if (_stationScreenMat == null)
+            {
+                var tex = BuildConsoleScreenTexture();
+                _cachedTextures.Add(tex);
+                _stationScreenMat = new Material(_cachedShader) { hideFlags = HideFlags.HideAndDontSave, color = Color.white };
+                ForceOpaqueUrp(_stationScreenMat);
+                if (_stationScreenMat.HasProperty("_BaseColor")) _stationScreenMat.SetColor("_BaseColor", Color.white);
+                if (_stationScreenMat.HasProperty("_BaseMap")) _stationScreenMat.SetTexture("_BaseMap", tex);
+                _stationScreenMat.mainTexture = tex;
+                if (_stationScreenMat.HasProperty("_Smoothness")) _stationScreenMat.SetFloat("_Smoothness", 0.55f);
+                if (_stationScreenMat.HasProperty("_Metallic")) _stationScreenMat.SetFloat("_Metallic", 0.08f);
+                if (_stationScreenMat.HasProperty("_EmissionColor"))
+                {
+                    _stationScreenMat.EnableKeyword("_EMISSION");
+                    if (_stationScreenMat.HasProperty("_EmissionMap")) _stationScreenMat.SetTexture("_EmissionMap", tex);
+                    _stationScreenMat.SetColor("_EmissionColor", new Color(0.52f, 0.78f, 0.88f));
+                }
+            }
+            if (_stationBeaconMat == null)
+            {
+                _stationBeaconMat = new Material(_cachedShader) { hideFlags = HideFlags.HideAndDontSave, color = new Color(0.24f, 0.68f, 0.80f) };
+                ForceOpaqueUrp(_stationBeaconMat);
+                if (_stationBeaconMat.HasProperty("_BaseColor")) _stationBeaconMat.SetColor("_BaseColor", new Color(0.24f, 0.68f, 0.80f));
+                if (_stationBeaconMat.HasProperty("_Smoothness")) _stationBeaconMat.SetFloat("_Smoothness", 0.45f);
+                if (_stationBeaconMat.HasProperty("_Metallic")) _stationBeaconMat.SetFloat("_Metallic", 0.12f);
+                if (_stationBeaconMat.HasProperty("_EmissionColor"))
+                {
+                    _stationBeaconMat.EnableKeyword("_EMISSION");
+                    _stationBeaconMat.SetColor("_EmissionColor", new Color(0.18f, 0.55f, 0.66f));
+                }
+            }
+            if (_stationLampMat == null)
+            {
+                _stationLampMat = new Material(_cachedShader) { hideFlags = HideFlags.HideAndDontSave, color = new Color(0.96f, 0.86f, 0.64f) };
+                ForceOpaqueUrp(_stationLampMat);
+                if (_stationLampMat.HasProperty("_BaseColor")) _stationLampMat.SetColor("_BaseColor", new Color(0.96f, 0.86f, 0.64f));
+                if (_stationLampMat.HasProperty("_Smoothness")) _stationLampMat.SetFloat("_Smoothness", 0.35f);
+                if (_stationLampMat.HasProperty("_Metallic")) _stationLampMat.SetFloat("_Metallic", 0.0f);
+                if (_stationLampMat.HasProperty("_EmissionColor"))
+                {
+                    _stationLampMat.EnableKeyword("_EMISSION");
+                    _stationLampMat.SetColor("_EmissionColor", new Color(0.88f, 0.72f, 0.42f));
+                }
+            }
+        }
+
+        private static Texture2D BuildConsoleScreenTexture()
+        {
+            const int W = 32, H = 16;
+            var tex = new Texture2D(W, H, TextureFormat.RGBA32, false)
+            {
+                hideFlags = HideFlags.HideAndDontSave,
+                wrapMode = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Point,
+            };
+            Color32 bg     = new(12, 20, 30, 255);
+            Color32 border = new(44, 86, 112, 255);
+            Color32 grid   = new(20, 38, 54, 255);
+            Color32 line   = new(66, 198, 224, 255);
+            Color32 bar    = new(52, 204, 138, 255);
+            var px = new Color32[W * H];
+            for (int y = 0; y < H; y++)
+            {
+                for (int x = 0; x < W; x++)
+                {
+                    bool edge = x == 0 || x == W - 1 || y == 0 || y == H - 1;
+                    bool g = (x % 6 == 0) || (y == 5 || y == 10);
+                    px[y * W + x] = edge ? border : (g ? grid : bg);
+                }
+            }
+            // Crisp minimal torque curve + header bar + 2 status ticks (zero Perlin noise)
+            for (int x = 3; x <= 20; x++) px[13 * W + x] = line;
+            int[] curveY = { 3, 4, 6, 7, 9, 10, 10, 9, 8, 7, 5, 4 };
+            for (int i = 0; i < curveY.Length; i++) px[curveY[i] * W + (3 + i)] = line;
+            for (int y = 3; y <= 9; y++) { px[y * W + 23] = bar; px[y * W + 24] = bar; }
+            for (int y = 3; y <= 7; y++) { px[y * W + 27] = line; px[y * W + 28] = line; }
+            tex.SetPixels32(px);
+            tex.Apply(false, true);
+            return tex;
         }
 
         // ── Winding Verification Helpers ─────────────────────────────────────
@@ -747,7 +830,11 @@ namespace VoxelEngine.Maritime
                 AddHexBolt(parent, _brassMat, pos + housingOff + q * new Vector3(0.008f, 0f, 0f), q * Vector3.right, 0.005f, 0.008f, 0.95f);
             }
 
-            public void Flush(EngineWorksRig rig, int layer)
+            public void Flush(EngineWorksRig rig, int layer) => FlushTo(rig.OwnedMeshes, layer, null);
+
+            public void Flush(List<Mesh> ownedMeshes, int layer, List<Renderer> track = null) => FlushTo(ownedMeshes, layer, track);
+
+            private void FlushTo(List<Mesh> ownedMeshes, int layer, List<Renderer> track)
             {
                 for (int i = 0; i < _buckets.Count; i++)
                 {
@@ -760,7 +847,7 @@ namespace VoxelEngine.Maritime
                     mesh.SetColors(b.Col);
                     mesh.SetTriangles(b.T, 0);
                     mesh.RecalculateNormals();
-                    MeshPart(rig, $"Detail_{b.Mat.name}", b.Parent, mesh, Vector3.zero, Quaternion.identity, b.Mat, layer);
+                    StationMeshPart(ownedMeshes, $"Detail_{b.Mat.name}", b.Parent, mesh, Vector3.zero, Quaternion.identity, b.Mat, layer, track);
                 }
                 for (int i = 0; i < _buckets.Count; i++)
                 {
@@ -775,10 +862,10 @@ namespace VoxelEngine.Maritime
 
         // ── Procedural Mesh Helpers ──────────────────────────────────────────
 
-        private static GameObject MeshPart(EngineWorksRig rig, string name, Transform parent,
+        private static GameObject StationMeshPart(List<Mesh> ownedMeshes, string name, Transform parent,
             Mesh mesh, Vector3 pos, Quaternion rot, Material mat, int layer, List<Renderer> track = null)
         {
-            rig.OwnedMeshes.Add(mesh);
+            ownedMeshes.Add(mesh);
             var go = new GameObject(name) { layer = layer };
             var t = go.transform;
             t.SetParent(parent, false);
@@ -793,6 +880,10 @@ namespace VoxelEngine.Maritime
             if (track != null) track.Add(r);
             return go;
         }
+
+        private static GameObject MeshPart(EngineWorksRig rig, string name, Transform parent,
+            Mesh mesh, Vector3 pos, Quaternion rot, Material mat, int layer, List<Renderer> track = null)
+            => StationMeshPart(rig.OwnedMeshes, name, parent, mesh, pos, rot, mat, layer, track);
 
         private static GameObject Prim(string name, Transform parent, PrimitiveType type,
             Vector3 pos, Vector3 scale, Quaternion rot, Material mat, int layer, List<Renderer> track = null)
@@ -1997,6 +2088,387 @@ namespace VoxelEngine.Maritime
                 Vector3.zero, Quaternion.identity, _rubberMat, layer, rig.CoolingRenderers);
             batch.AddHoseClamp(rig.CoolingGroup, lh0 + Vector3.forward * 0.025f, Vector3.forward, 0.024f);
             batch.AddHoseClamp(rig.CoolingGroup, lh3 - Vector3.forward * 0.025f, Vector3.forward, 0.024f);
+        }
+
+        // ════════════════════════════════════════════════════════════════════
+        //  PHYSICAL ENGINE WORKS STATION (19.0.2)
+        //  Reuses persistent PBR caches, DetailBatch, MakeChamferBox, and
+        //  Bishop-frame MakeSweptCubic tubes — zero new Perlin loops, zero
+        //  draw-call bloat, positive scales only, flush floor seating.
+        // ════════════════════════════════════════════════════════════════════
+
+        public sealed class EngineWorksStationRig
+        {
+            public GameObject Root;
+            public Transform StandPivot;
+            public Transform BaseGroup;
+            public Transform GantryGroup;
+            public Transform CabinetGroup;
+            public Transform ConsoleGroup;
+            public readonly List<Renderer> StatusRenderers = new();
+            public readonly List<Renderer> ScreenRenderers = new();
+            public readonly List<Mesh> OwnedMeshes = new();
+            public EngineWorksRig PreviewRig;
+            public int LastSpecHash;
+            public int LastStatusMode = -1;
+            public float TurnAngle;
+
+            private static MaterialPropertyBlock _mpb;
+            private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
+            private static readonly int ColorId = Shader.PropertyToID("_Color");
+            private static readonly int EmissionColorId = Shader.PropertyToID("_EmissionColor");
+
+            /// <summary>Rebuilds the compact miniature engine preview ONLY when the spec signature changes.</summary>
+            public void UpdatePreview(in EngineWorksSpec spec, in EngineBalanceSheet sheet, bool running, int layer)
+            {
+                if (StandPivot == null) return;
+                unchecked
+                {
+                    int h = 17;
+                    h = h * 31 + (int)spec.scale;
+                    h = h * 31 + (int)spec.config;
+                    h = h * 31 + spec.cylinders;
+                    h = h * 31 + (int)spec.cooling;
+                    h = h * 31 + (int)spec.boreStroke;
+                    h = h * 31 + Mathf.RoundToInt(spec.intakeLitres * 10f);
+                    if (h == LastSpecHash && PreviewRig != null) return;
+                    LastSpecHash = h;
+                }
+
+                PreviewRig?.Dispose();
+                PreviewRig = null;
+
+                // Canonical mini build, then dynamically fitted to ~0.34 cell diameter so all
+                // 4 scales & 7 layouts frame cleanly on the turntable without clipping the gantry.
+                PreviewRig = Build(in spec, in sheet, running, 0f, StandPivot, layer,
+                    uniformScale: 0.16f, restRootY: 0f, deckClearanceY: -0.05f);
+                if (PreviewRig == null || PreviewRig.Root == null) return;
+
+                float radius = Mathf.Max(0.85f, PreviewRig.BoundsRadius);
+                float tierBias = spec.scale switch
+                {
+                    EngineScale.Small   => 0.78f,
+                    EngineScale.Medium  => 0.90f,
+                    EngineScale.Large   => 1.02f,
+                    EngineScale.Massive => 1.12f,
+                    _                   => 0.90f,
+                };
+                float targetScale = Mathf.Clamp((0.185f * tierBias) / radius, 0.11f, 0.21f);
+                PreviewRig.Root.transform.localScale = Vector3.one * targetScale;
+
+                // Ground the miniature flush onto the cradle top pad (y = 0.025 in StandPivot space).
+                float minY = float.PositiveInfinity;
+                var renderers = PreviewRig.Root.GetComponentsInChildren<MeshRenderer>(true);
+                for (int i = 0; i < renderers.Length; i++)
+                {
+                    var mf = renderers[i].GetComponent<MeshFilter>();
+                    if (mf == null || mf.sharedMesh == null) continue;
+                    Bounds mb = mf.sharedMesh.bounds;
+                    Vector3 c = mb.center;
+                    Vector3 e = mb.extents;
+                    for (int sx = -1; sx <= 1; sx += 2)
+                    for (int sy = -1; sy <= 1; sy += 2)
+                    for (int sz = -1; sz <= 1; sz += 2)
+                    {
+                        Vector3 wp = renderers[i].transform.TransformPoint(c + Vector3.Scale(e, new Vector3(sx, sy, sz)));
+                        Vector3 lp = StandPivot.InverseTransformPoint(wp);
+                        if (lp.y < minY) minY = lp.y;
+                    }
+                }
+                if (!float.IsInfinity(minY) && !float.IsNaN(minY))
+                {
+                    Vector3 p = PreviewRig.Root.transform.localPosition;
+                    p.y += 0.026f - minY;
+                    PreviewRig.Root.transform.localPosition = p;
+                }
+            }
+
+            /// <summary>Updates slim status beacon strip, column beacon & console tint on state change.</summary>
+            public void ApplyStatus(bool testRunning, bool faultOrStarved)
+            {
+                int mode = testRunning ? 2 : (faultOrStarved ? 1 : 0);
+                if (mode == LastStatusMode) return;
+                LastStatusMode = mode;
+
+                Color baseCol = mode switch
+                {
+                    2 => new Color(0.20f, 0.84f, 0.56f), // emerald — active test run
+                    1 => new Color(0.96f, 0.64f, 0.22f), // amber — mechanical refusal / air starved
+                    _ => new Color(0.26f, 0.66f, 0.78f), // muted cyan/slate — idle ready
+                };
+                Color emitCol = baseCol * (mode == 2 ? 0.92f : mode == 1 ? 0.78f : 0.45f);
+                Color screenEmit = mode switch
+                {
+                    2 => new Color(0.42f, 0.90f, 0.68f),
+                    1 => new Color(0.96f, 0.70f, 0.36f),
+                    _ => new Color(0.46f, 0.74f, 0.86f),
+                };
+
+                if (_mpb == null) _mpb = new MaterialPropertyBlock();
+                for (int i = 0; i < StatusRenderers.Count; i++)
+                {
+                    var r = StatusRenderers[i];
+                    if (r == null) continue;
+                    r.GetPropertyBlock(_mpb);
+                    _mpb.SetColor(BaseColorId, baseCol);
+                    _mpb.SetColor(ColorId, baseCol);
+                    _mpb.SetColor(EmissionColorId, emitCol);
+                    r.SetPropertyBlock(_mpb);
+                }
+                for (int i = 0; i < ScreenRenderers.Count; i++)
+                {
+                    var r = ScreenRenderers[i];
+                    if (r == null) continue;
+                    r.GetPropertyBlock(_mpb);
+                    _mpb.SetColor(EmissionColorId, screenEmit);
+                    r.SetPropertyBlock(_mpb);
+                }
+            }
+
+            /// <summary>Gentle test-run animation called on the existing 0.2 s FixedUpdate cadence.</summary>
+            public void StepTestRun(float dt, float rpm, bool testRunning, float heatRatio01,
+                EngineRefusalFlags refusals, bool airStarved)
+            {
+                if (StandPivot != null)
+                {
+                    if (testRunning)
+                        TurnAngle = Mathf.Repeat(TurnAngle + dt * 26f, 360f);
+                    else
+                        TurnAngle = Mathf.MoveTowardsAngle(TurnAngle, 0f, dt * 60f);
+                    StandPivot.localRotation = Quaternion.Euler(0f, TurnAngle, 0f);
+                }
+                if (PreviewRig != null)
+                {
+                    if (testRunning)
+                        PreviewRig.StepAnimation(dt, rpm, true);
+                    PreviewRig.ApplyStatusTints(refusals, airStarved, heatRatio01, testRunning, dt);
+                }
+            }
+
+            public void Dispose()
+            {
+                PreviewRig?.Dispose();
+                PreviewRig = null;
+                if (Root != null)
+                {
+                    if (Application.isPlaying) Object.Destroy(Root);
+                    else Object.DestroyImmediate(Root);
+                }
+                Root = null;
+                for (int i = 0; i < OwnedMeshes.Count; i++)
+                {
+                    if (OwnedMeshes[i] == null) continue;
+                    if (Application.isPlaying) Object.Destroy(OwnedMeshes[i]);
+                    else Object.DestroyImmediate(OwnedMeshes[i]);
+                }
+                OwnedMeshes.Clear();
+            }
+        }
+
+        /// <summary>Builds the physical Engine Works fabrication station scaled cleanly to <paramref name="cellSize"/>.
+        /// Local +Z is the front operator face (console pedestal, bumpers, open stand access).</summary>
+        public static EngineWorksStationRig BuildStation(Transform parent, int layer, float cellSize)
+        {
+            EnsureMaterials();
+            float cs = Mathf.Max(0.4f, cellSize);
+            var root = new GameObject("EngineWorksStationModel") { layer = layer };
+            root.transform.SetParent(parent, false);
+            root.transform.localPosition = Vector3.zero;
+            root.transform.localScale = Vector3.one * cs;
+
+            var rig = new EngineWorksStationRig { Root = root };
+            rig.BaseGroup    = NewGroup("BaseFrame", root.transform, layer);
+            rig.GantryGroup  = NewGroup("HoistGantry", root.transform, layer);
+            rig.CabinetGroup = NewGroup("PartsBayCabinet", root.transform, layer);
+            rig.ConsoleGroup = NewGroup("OperatorConsole", root.transform, layer);
+            rig.StandPivot   = NewGroup("StandPivot", root.transform, layer);
+
+            var batch = new DetailBatch();
+            var m = rig.OwnedMeshes;
+
+            // ── 1) Heavy Chamfered Base Frame, Anchor Feet & Bumpers ─────────
+            // Grounded dead flush at y = -0.50 in canonical cell units.
+            StationMeshPart(m, "BasePlinth", rig.BaseGroup,
+                MakeChamferBox(0.90f, 0.085f, 0.90f, 0.018f),
+                new Vector3(0f, -0.440f, 0f), Quaternion.identity, _darkIronMat, layer);
+            StationMeshPart(m, "LowerSkirt", rig.BaseGroup,
+                MakeChamferBox(0.84f, 0.025f, 0.84f, 0.008f),
+                new Vector3(0f, -0.487f, 0f), Quaternion.identity, _castAlumDarkMat, layer);
+
+            float[] footPos = { -0.415f, 0.415f };
+            for (int fx = 0; fx < 2; fx++)
+            for (int fz = 0; fz < 2; fz++)
+            {
+                Vector3 fp = new(footPos[fx], -0.486f, footPos[fz]);
+                batch.AddBox(rig.BaseGroup, _darkIronMat, fp, Quaternion.identity, new Vector3(0.13f, 0.028f, 0.13f), 0.82f);
+                // 4 corner anchor bolts per foot (outer corners)
+                batch.AddHexBolt(rig.BaseGroup, _stainlessMat, fp + new Vector3( 0.042f, 0.014f,  0.042f), Vector3.up, 0.011f, 0.012f, 0.96f);
+                batch.AddHexBolt(rig.BaseGroup, _stainlessMat, fp + new Vector3(-0.042f, 0.014f,  0.042f), Vector3.up, 0.011f, 0.012f, 0.96f);
+                batch.AddHexBolt(rig.BaseGroup, _stainlessMat, fp + new Vector3( 0.042f, 0.014f, -0.042f), Vector3.up, 0.011f, 0.012f, 0.96f);
+                batch.AddHexBolt(rig.BaseGroup, _stainlessMat, fp + new Vector3(-0.042f, 0.014f, -0.042f), Vector3.up, 0.011f, 0.012f, 0.96f);
+            }
+
+            // Front (+Z) rubber bumpers & subtle muted brass/amber lip strips
+            batch.AddBox(rig.BaseGroup, _rubberMat, new Vector3(-0.36f, -0.436f, 0.456f), Quaternion.identity, new Vector3(0.16f, 0.048f, 0.026f), 0.88f);
+            batch.AddBox(rig.BaseGroup, _rubberMat, new Vector3( 0.36f, -0.436f, 0.456f), Quaternion.identity, new Vector3(0.16f, 0.048f, 0.026f), 0.88f);
+            batch.AddBox(rig.BaseGroup, _brassMat,  new Vector3( 0.00f, -0.402f, 0.448f), Quaternion.identity, new Vector3(0.56f, 0.014f, 0.018f), 0.85f);
+            batch.AddBox(rig.BaseGroup, _brassMat,  new Vector3( 0.00f, -0.402f,-0.448f), Quaternion.identity, new Vector3(0.76f, 0.014f, 0.018f), 0.80f);
+
+            // ── 2) Recessed Brushed-Steel Dyno Deck & Turntable Stand ────────
+            StationMeshPart(m, "DynoDeck", rig.BaseGroup,
+                MakeChamferBox(0.84f, 0.032f, 0.84f, 0.009f),
+                new Vector3(0f, -0.386f, 0f), Quaternion.identity, _machSteelMat, layer);
+
+            // Subtle longitudinal T-slot guide rails & bolted end clamps
+            for (int r = -2; r <= 2; r++)
+            {
+                float rz = -0.02f;
+                float rx = r * 0.14f;
+                if (Mathf.Abs(rx) > 0.30f) continue;
+                batch.AddBox(rig.BaseGroup, _darkIronMat, new Vector3(rx, -0.368f, rz), Quaternion.identity, new Vector3(0.018f, 0.010f, 0.66f), 0.86f);
+                batch.AddHexBolt(rig.BaseGroup, _stainlessMat, new Vector3(rx, -0.363f, -0.32f), Vector3.up, 0.008f, 0.008f, 0.94f);
+                batch.AddHexBolt(rig.BaseGroup, _stainlessMat, new Vector3(rx, -0.363f,  0.28f), Vector3.up, 0.008f, 0.008f, 0.94f);
+            }
+
+            // Central turntable base ring (fixed) + rotating StandPivot cradle
+            batch.AddRing(rig.BaseGroup, _darkIronMat, new Vector3(0.04f, -0.362f, 0.01f), Vector3.up, 0.21f, 0.16f, 0.022f, 24, 0.88f);
+            rig.StandPivot.localPosition = new Vector3(0.04f, -0.340f, 0.01f);
+            batch.AddDisc(rig.StandPivot, _castAlumDarkMat, Vector3.zero, Vector3.up, 0.175f, 0.022f, 24, 0.92f);
+            batch.AddRing(rig.StandPivot, _stainlessMat, new Vector3(0f, 0.012f, 0f), Vector3.up, 0.172f, 0.145f, 0.012f, 24, 0.95f);
+            for (int a = 0; a < 4; a++)
+            {
+                float ang = a * 90f + 45f;
+                Quaternion rq = Quaternion.Euler(0f, ang, 0f);
+                batch.AddBox(rig.StandPivot, _castAlumMat, rq * new Vector3(0.115f, 0.020f, 0f), rq, new Vector3(0.095f, 0.016f, 0.036f), 0.92f);
+                batch.AddDisc(rig.StandPivot, _brassMat, rq * new Vector3(0.145f, 0.020f, 0f), Vector3.up, 0.015f, 0.024f, 10, 0.92f);
+            }
+
+            // ── 3) Rigid A-Frame Overhead Gantry, Trolley & Winch Hook ───────
+            float[] colX = { -0.39f, 0.39f };
+            for (int c = 0; c < 2; c++)
+            {
+                float cx = colX[c];
+                // Main vertical box column
+                StationMeshPart(m, $"GantryCol_{c}", rig.GantryGroup,
+                    MakeChamferBox(0.068f, 0.77f, 0.072f, 0.012f),
+                    new Vector3(cx, 0.010f, -0.08f), Quaternion.identity, _castAlumDarkMat, layer);
+                // Rear angled A-frame diagonal brace (-Z)
+                batch.AddBox(rig.GantryGroup, _darkIronMat,
+                    new Vector3(cx, -0.02f, -0.23f), Quaternion.Euler(24f, 0f, 0f),
+                    new Vector3(0.044f, 0.72f, 0.048f), 0.86f);
+                // Base gusset plate + bolts
+                batch.AddBox(rig.GantryGroup, _darkIronMat,
+                    new Vector3(cx, -0.34f, -0.08f), Quaternion.identity, new Vector3(0.096f, 0.070f, 0.11f), 0.84f);
+                batch.AddHexBolt(rig.GantryGroup, _stainlessMat, new Vector3(cx + (c == 0 ? -0.034f : 0.034f), -0.32f, -0.04f),
+                    c == 0 ? Vector3.left : Vector3.right, 0.009f, 0.009f, 0.95f);
+                // Upper gusset collar + bolts
+                batch.AddBox(rig.GantryGroup, _darkIronMat,
+                    new Vector3(cx, 0.34f, -0.08f), Quaternion.identity, new Vector3(0.088f, 0.082f, 0.105f), 0.86f);
+                batch.AddHexBolt(rig.GantryGroup, _stainlessMat, new Vector3(cx, 0.34f, -0.024f), Vector3.forward, 0.009f, 0.009f, 0.95f);
+            }
+
+            // Rear cross tie-beam between A-frame legs
+            batch.AddBox(rig.GantryGroup, _darkIronMat, new Vector3(0f, 0.16f, -0.28f), Quaternion.identity, new Vector3(0.76f, 0.042f, 0.042f), 0.84f);
+            // Overhead I-beam hoist bridge (web + top/bottom flanges + end caps)
+            StationMeshPart(m, "HoistBeamWeb", rig.GantryGroup,
+                MakeChamferBox(0.86f, 0.088f, 0.068f, 0.010f),
+                new Vector3(0f, 0.405f, -0.08f), Quaternion.identity, _castAlumDarkMat, layer);
+            batch.AddBox(rig.GantryGroup, _darkIronMat, new Vector3(0f, 0.452f, -0.08f), Quaternion.identity, new Vector3(0.88f, 0.020f, 0.115f), 0.90f);
+            batch.AddBox(rig.GantryGroup, _darkIronMat, new Vector3(0f, 0.358f, -0.08f), Quaternion.identity, new Vector3(0.88f, 0.018f, 0.105f), 0.82f);
+
+            // Beam flange hex bolts & stiffener ribs
+            for (int ri = -2; ri <= 2; ri++)
+            {
+                float rx = ri * 0.16f;
+                batch.AddBox(rig.GantryGroup, _darkIronMat, new Vector3(rx, 0.405f, -0.08f), Quaternion.identity, new Vector3(0.012f, 0.082f, 0.086f), 0.88f);
+                batch.AddHexBolt(rig.GantryGroup, _stainlessMat, new Vector3(rx, 0.405f, -0.040f), Vector3.forward, 0.008f, 0.008f, 0.96f);
+            }
+
+            // Rail-mounted hoist trolley, winch drum, cable & forged hook
+            batch.AddBox(rig.GantryGroup, _darkIronMat, new Vector3(0.04f, 0.332f, -0.04f), Quaternion.identity, new Vector3(0.16f, 0.056f, 0.12f), 0.90f);
+            batch.AddDisc(rig.GantryGroup, _stainlessMat, new Vector3(0.04f, 0.326f, -0.04f), Vector3.right, 0.036f, 0.072f, 16, 0.94f);
+            batch.AddBox(rig.GantryGroup, _stainlessMat, new Vector3(0.04f, 0.228f, -0.04f), Quaternion.identity, new Vector3(0.010f, 0.16f, 0.010f), 0.92f);
+            batch.AddDisc(rig.GantryGroup, _brassMat, new Vector3(0.04f, 0.145f, -0.04f), Vector3.up, 0.020f, 0.026f, 12, 0.94f);
+            // Forged steel hook ring tucked safely above the miniature preview envelope
+            batch.AddRing(rig.GantryGroup, _machSteelMat, new Vector3(0.04f, 0.118f, -0.04f), Vector3.forward, 0.024f, 0.014f, 0.012f, 14, 0.95f);
+
+            // Slim front gantry status beacon strip + right column beacon dome (MPB-driven)
+            StationMeshPart(m, "StatusStrip", rig.GantryGroup,
+                MakeChamferBox(0.52f, 0.016f, 0.018f, 0.004f),
+                new Vector3(0f, 0.405f, -0.034f), Quaternion.identity, _stationBeaconMat, layer, rig.StatusRenderers);
+            StationMeshPart(m, "BeaconDome", rig.GantryGroup,
+                MakeChamferBox(0.050f, 0.058f, 0.050f, 0.014f),
+                new Vector3(0.39f, 0.490f, -0.08f), Quaternion.identity, _stationBeaconMat, layer, rig.StatusRenderers);
+
+            // Compact overhead warm work lamp hood (emissive lens only — zero dynamic shadows)
+            batch.AddBox(rig.GantryGroup, _darkIronMat, new Vector3(-0.18f, 0.340f, 0.01f), Quaternion.Euler(22f, 0f, 0f), new Vector3(0.11f, 0.024f, 0.068f), 0.88f);
+            StationMeshPart(m, "WorkLampLens", rig.GantryGroup,
+                MakeChamferBox(0.088f, 0.010f, 0.048f, 0.003f),
+                new Vector3(-0.18f, 0.326f, 0.016f), Quaternion.Euler(22f, 0f, 0f), _stationLampMat, layer);
+
+            // ── 4) Integrated Parts Bay Cabinet + Swept Copper Manifold ──────
+            Vector3 cabPos = new(-0.31f, -0.195f, -0.18f);
+            StationMeshPart(m, "PartsBayBody", rig.CabinetGroup,
+                MakeChamferBox(0.20f, 0.35f, 0.38f, 0.014f),
+                cabPos, Quaternion.identity, _darkIronMat, layer);
+            // 3 ribbed steel drawer fronts facing +X toward the central assembly deck
+            for (int d = 0; d < 3; d++)
+            {
+                float dy = -0.295f + d * 0.10f;
+                batch.AddBox(rig.CabinetGroup, _castAlumMat, new Vector3(-0.206f, dy, -0.18f), Quaternion.identity, new Vector3(0.016f, 0.080f, 0.32f), 0.92f);
+                batch.AddBox(rig.CabinetGroup, _stainlessMat, new Vector3(-0.194f, dy + 0.012f, -0.18f), Quaternion.identity, new Vector3(0.012f, 0.012f, 0.13f), 0.96f);
+                batch.AddDisc(rig.CabinetGroup, _brassMat, new Vector3(-0.196f, dy + 0.012f, -0.055f), Vector3.right, 0.008f, 0.010f, 8, 0.94f);
+            }
+            // Top chamfered rubber work mat lip on cabinet
+            batch.AddBox(rig.CabinetGroup, _rubberMat, new Vector3(-0.31f, -0.016f, -0.18f), Quaternion.identity, new Vector3(0.19f, 0.014f, 0.36f), 0.85f);
+
+            // Swept Bishop-frame copper pneumatic/lubricant manifold pipes + clamps + brass gauge
+            Vector3 cp0 = new(-0.21f, -0.08f, -0.03f);
+            Vector3 cp3 = new(-0.08f, -0.34f, -0.08f);
+            StationMeshPart(m, "ManifoldPipeA", rig.CabinetGroup,
+                MakeSweptCubic(cp0, cp0 + new Vector3(0.09f, -0.02f, 0.02f), cp3 + new Vector3(-0.04f, 0.14f, 0.02f), cp3, 0.013f, 16, 10, true),
+                Vector3.zero, Quaternion.identity, _copperMat, layer);
+            batch.AddHoseClamp(rig.CabinetGroup, cp0 + new Vector3(0.018f, -0.004f, 0.004f), Vector3.right, 0.013f, 0.010f);
+            batch.AddHoseClamp(rig.CabinetGroup, cp3 + new Vector3(0f, 0.026f, 0f), Vector3.up, 0.013f, 0.010f);
+
+            Vector3 lp0 = new(-0.21f, -0.13f, -0.09f);
+            Vector3 lp3 = new(-0.11f, -0.34f, -0.14f);
+            StationMeshPart(m, "ManifoldPipeB", rig.CabinetGroup,
+                MakeSweptCubic(lp0, lp0 + new Vector3(0.07f, -0.04f, 0f), lp3 + new Vector3(-0.02f, 0.11f, 0f), lp3, 0.010f, 14, 10, true),
+                Vector3.zero, Quaternion.identity, _stainlessMat, layer);
+            // Brass pressure gauge mounted on cabinet front corner (+Z)
+            batch.AddDisc(rig.CabinetGroup, _brassMat, new Vector3(-0.26f, -0.04f, 0.014f), Vector3.forward, 0.032f, 0.022f, 16, 0.96f);
+            batch.AddDisc(rig.CabinetGroup, _machSteelMat, new Vector3(-0.26f, -0.04f, 0.026f), Vector3.forward, 0.024f, 0.006f, 16, 0.98f);
+
+            // ── 5) Front-Right Angled Operator Console Pedestal (+Z face) ─────
+            Vector3 conBase = new(0.28f, -0.37f, 0.27f);
+            batch.AddBox(rig.ConsoleGroup, _darkIronMat, conBase + new Vector3(0f, 0.02f, 0f), Quaternion.identity, new Vector3(0.14f, 0.04f, 0.14f), 0.86f);
+            StationMeshPart(m, "ConsolePost", rig.ConsoleGroup,
+                MakeChamferBox(0.076f, 0.29f, 0.076f, 0.012f),
+                conBase + new Vector3(0f, 0.17f, 0f), Quaternion.identity, _castAlumDarkMat, layer);
+
+            // Angled control lectern pitched toward player standing on +Z
+            Quaternion tilt = Quaternion.Euler(-28f, -14f, 0f);
+            Vector3 headPos = conBase + new Vector3(0f, 0.34f, 0.018f);
+            StationMeshPart(m, "ConsoleHousing", rig.ConsoleGroup,
+                MakeChamferBox(0.24f, 0.16f, 0.072f, 0.014f),
+                headPos, tilt, _darkIronMat, layer);
+            // Subtle backlit dark-slate console screen (low-glare diagnostic texture)
+            StationMeshPart(m, "ConsoleScreen", rig.ConsoleGroup,
+                MakeChamferBox(0.195f, 0.10f, 0.012f, 0.002f),
+                headPos + tilt * new Vector3(0f, 0.016f, 0.036f), tilt, _stationScreenMat, layer, rig.ScreenRenderers);
+            // Tactile buttons + brass emergency-stop collar below the screen
+            batch.AddDisc(rig.ConsoleGroup, _filterMat, headPos + tilt * new Vector3(0.068f, -0.052f, 0.040f), tilt * Vector3.forward, 0.015f, 0.014f, 12, 0.94f);
+            batch.AddRing(rig.ConsoleGroup, _brassMat,  headPos + tilt * new Vector3(0.068f, -0.052f, 0.038f), tilt * Vector3.forward, 0.020f, 0.015f, 0.008f, 12, 0.92f);
+            batch.AddBox(rig.ConsoleGroup, _stainlessMat, headPos + tilt * new Vector3(-0.048f, -0.052f, 0.039f), tilt, new Vector3(0.028f, 0.014f, 0.010f), 0.95f);
+            batch.AddBox(rig.ConsoleGroup, _machSteelMat, headPos + tilt * new Vector3(-0.010f, -0.052f, 0.039f), tilt, new Vector3(0.028f, 0.014f, 0.010f), 0.95f);
+
+            // Flush all merged micro-details into minimal draw calls
+            batch.Flush(m, layer);
+
+            // Initial idle status tint
+            rig.ApplyStatus(false, false);
+            return rig;
         }
     }
 }

@@ -216,6 +216,9 @@ namespace VoxelEngine.Maritime
         private string _statusLine = "ENGINE WORKS · WORKBENCH";
         private string _lastCraftMessage = "";
         private bool _statusDirty = true;
+        private EngineWorksMeshBuilder.EngineWorksStationRig _stationRig;
+        private GameObject _stationColliderHolder;
+        private const string StationColliderHolderName = "__EngineWorksColliders";
 
         public static string Fmt(float v, string format) => v.ToString(format, CultureInfo.InvariantCulture);
 
@@ -369,11 +372,13 @@ namespace VoxelEngine.Maritime
             ClampSpec();
             RefreshAir();
             RecomputeSheet();
+            RebuildStationVisual();
         }
 
         private void OnDisable()
         {
             Active.Remove(this);
+            DestroyStationVisual();
         }
 
         public override void OnPlaced()
@@ -385,11 +390,13 @@ namespace VoxelEngine.Maritime
             ClampSpec();
             RefreshAir();
             RecomputeSheet();
+            RebuildStationVisual();
             _statusDirty = true;
         }
 
         public override void OnRemoved()
         {
+            DestroyStationVisual();
             // Drop any stored parts or waiting crafted engines so nothing is lost.
             if (partsBay != null && NetworkSession.Mode != SessionMode.Client)
             {
@@ -406,6 +413,70 @@ namespace VoxelEngine.Maritime
             base.OnRemoved();
         }
 
+        private void DestroyStationVisual()
+        {
+            _stationRig?.Dispose();
+            _stationRig = null;
+            if (_stationColliderHolder != null)
+            {
+                if (Application.isPlaying) Destroy(_stationColliderHolder);
+                else DestroyImmediate(_stationColliderHolder);
+                _stationColliderHolder = null;
+            }
+        }
+
+        /// <summary>Hides leftover placeholder prefab renderers/colliders, mounts the procedural
+        /// EngineWorksStationRig flush on the block deck, and fits tight compound BoxColliders.</summary>
+        private void RebuildStationVisual()
+        {
+            DestroyStationVisual();
+
+            // Disable ALL pre-existing placeholder renderers & colliders from the base prefab.
+            var existingRenderers = GetComponentsInChildren<Renderer>(true);
+            for (int i = 0; i < existingRenderers.Length; i++)
+                existingRenderers[i].enabled = false;
+            var existingColliders = GetComponentsInChildren<Collider>(true);
+            for (int i = 0; i < existingColliders.Length; i++)
+                existingColliders[i].enabled = false;
+
+            float cs = EffectiveCellSize;
+            _stationRig = EngineWorksMeshBuilder.BuildStation(transform, gameObject.layer, cs);
+            SyncStationVisual();
+
+            // Tight compound BoxColliders hugging the base deck, gantry, cabinet & console pedestal.
+            _stationColliderHolder = new GameObject(StationColliderHolderName) { layer = gameObject.layer };
+            _stationColliderHolder.transform.SetParent(transform, false);
+
+            void AddBox(Vector3 center, Vector3 size)
+            {
+                var col = _stationColliderHolder.AddComponent<BoxCollider>();
+                col.center = center * cs;
+                col.size = size * cs;
+            }
+
+            // Base plinth + brushed-steel dyno deck (flush at y = -0.50)
+            AddBox(new Vector3(0.00f, -0.435f,  0.00f), new Vector3(0.92f, 0.13f, 0.92f));
+            // Left Parts Bay cabinet
+            AddBox(new Vector3(-0.31f, -0.190f, -0.18f), new Vector3(0.22f, 0.37f, 0.40f));
+            // Twin gantry columns + rear A-frame footprint
+            AddBox(new Vector3(-0.39f,  0.015f, -0.12f), new Vector3(0.11f, 0.78f, 0.22f));
+            AddBox(new Vector3( 0.39f,  0.015f, -0.12f), new Vector3(0.11f, 0.78f, 0.22f));
+            // Overhead hoist beam
+            AddBox(new Vector3( 0.00f,  0.405f, -0.08f), new Vector3(0.90f, 0.12f, 0.13f));
+            // Front-right operator console pedestal (+Z operator face)
+            AddBox(new Vector3( 0.28f, -0.180f,  0.27f), new Vector3(0.24f, 0.38f, 0.19f));
+            // Central engine stand cradle envelope
+            AddBox(new Vector3( 0.04f, -0.250f,  0.01f), new Vector3(0.38f, 0.24f, 0.38f));
+        }
+
+        private void SyncStationVisual()
+        {
+            if (_stationRig == null) return;
+            _stationRig.UpdatePreview(in spec, in _sheet, Running, gameObject.layer);
+            bool faultOrStarved = !_sheet.IsMechanicallyValid || _sheet.airStarved;
+            _stationRig.ApplyStatus(Running, faultOrStarved);
+        }
+
         private void FixedUpdate()
         {
             _tickAccum += Time.fixedDeltaTime;
@@ -419,7 +490,14 @@ namespace VoxelEngine.Maritime
                 _airAccum = 0f;
                 RefreshAir();
                 RecomputeSheet();
+                SyncStationVisual();
                 _statusDirty = true;
+            }
+
+            if (_stationRig != null)
+            {
+                float heatRatio = _sheet.coolingCapKw > 1f ? _sheet.heatRejectionKw / _sheet.coolingCapKw : 1f;
+                _stationRig.StepTestRun(dt, _sheet.peakRpm, Running, heatRatio, _sheet.mechRefusals, _sheet.airStarved);
             }
         }
 
@@ -718,14 +796,20 @@ namespace VoxelEngine.Maritime
             if (!on)
             {
                 _testRunning = false;
+                SyncStationVisual();
                 _statusDirty = true;
                 return;
             }
             RefreshAir();
             RecomputeSheet();
-            if (!_sheet.CanRun) return;
+            if (!_sheet.CanRun)
+            {
+                SyncStationVisual();
+                return;
+            }
             // Free prototype dyno run: ZERO materials or fuel needed inside Engine Works!
             _testRunning = true;
+            SyncStationVisual();
             _statusDirty = true;
         }
 
@@ -735,6 +819,7 @@ namespace VoxelEngine.Maritime
             _previewEnv = (EnginePreviewEnv)(((int)_previewEnv + delta % count + count) % count);
             RefreshAir();
             RecomputeSheet();
+            SyncStationVisual();
             _statusDirty = true;
         }
 
@@ -1122,12 +1207,14 @@ namespace VoxelEngine.Maritime
             spec.allowAirFallback = !spec.allowAirFallback;
             RefreshAir();
             RecomputeSheet();
+            SyncStationVisual();
             _statusDirty = true;
         }
 
         private void MarkSpecChanged()
         {
             RecomputeSheet();
+            SyncStationVisual();
             _statusDirty = true;
         }
 
@@ -1149,6 +1236,7 @@ namespace VoxelEngine.Maritime
             ClampSpec();
             RefreshAir();
             RecomputeSheet();
+            SyncStationVisual();
             _statusDirty = true;
         }
     }

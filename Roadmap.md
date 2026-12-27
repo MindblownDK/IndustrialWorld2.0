@@ -1,8 +1,8 @@
 # 🏭 IndustrialCrusaders — Factory-Forward Development Roadmap
 
 **Branch:** `Dev`  
-**Current Version:** `19.0.1`
-**Roadmap Version:** `19.0.1`
+**Current Version:** `19.0.2`
+**Roadmap Version:** `19.0.2`
 **Date:** 27-12-2026
 **Status:** Working dev version.
 **Release Notes:** [`Changelog.md`](Changelog.md)
@@ -30,6 +30,11 @@
 
 ## 0. Recently Done
 
+### 19.0.2 - Physical Engine Works Fabrication Station Mesh, Live Preview & Exact Hitbox
+- Replaced plain GridEngineWorks placeholder box with procedural EngineWorksStationRig reusing persistent static PBR caches, DetailBatch merging, outward winding checks, and Bishop-frame tubes (chamfered bolted plinth, dyno deck, A-frame hoist gantry, Parts Bay cabinet with copper/stainless manifold, angled +Z operator console, warm emissive work-lamp hood)
+- Added spec-hashed miniature engine preview on the central turntable cradle (rebuilt only on spec change) plus MPB-driven beacon strip, dome, and console screen tint (cyan/slate idle, amber fault/no air, emerald test-running) animated only on the 0.2 s FixedUpdate tick
+- Disabled placeholder prefab renderers/colliders, fitted tight compound BoxColliders directly to the station sub-assemblies, and cleanly disposed all per-instance meshes while preserving persistent PBR caches
+
 ### 19.0.1 - Custom Engine Playtest Polish, Exact Hitboxes, BOM Fix & Obsidian Dashboard
 - Disabled leftover placeholder prefab renderers/colliders, grounded procedural engines flush on support decks across all four scales, lifted outdoor PBR contrast, and fitted tight compound BoxColliders directly to built sub-assembly bounds
 - Fixed duplicate Iron Ingot BOM entry by resolving exact authored item IDs (item_ironplate, item_irongear, item_copperwire, item_steelplate, item_circuit/item_advcircuit) and deduplicating merged rows; raised Engine Works Studio right-rail contrast and framed 30×30 px icon wells
@@ -49,11 +54,6 @@
 - Kept studio textures, softbox Cubemap, turntable meshes, and materials in persistent static caches with fast tileable hash noise and pooled DetailBatch buffers
 - Dialed back PBR _BumpScale (0.04-0.12), calibrated neutral aluminum/charcoal iron/satin bronze/matte burgundy filter materials, and softened softbox lighting
 - Replaced corrugated deck grooves and hard floor horizon with a fine matte radial plinth and seamless vignette floor; tucked compact RawWater heat exchanger and slimmed Opposed/timing-cover silhouette
-
-### 18.48.4 - Engine Works Bishop-Frame Pipes, PBR Normals & Softbox Studio
-- Replaced naive pipe framing with Rotation-Minimizing (Bishop) cubic-Bezier tubes resampled by arc length to eliminate pinched bends
-- Added DetailBatch merging hex bolts, washers, ribs, flanges, silicone couplers, stainless hose clamps, and T-junction bosses across all 7 layouts with 3D pleated filter and multi-groove pulleys
-- Generated cached procedural PBR suites (Albedo, Sobel Normal, Metallic/Smoothness), isolated softbox reflection Cubemap around _cam.Render(), and upgraded the radial-brushed dyno deck with 16 perimeter flange bolts
 
 ### Locked Decisions
 - **Networking stack:** Fish-Net (free, MIT, actively maintained, better performance headroom than Mirror, cleaner API than NGO for this scale).

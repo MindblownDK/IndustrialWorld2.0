@@ -1,9 +1,23 @@
 # IndustrialCrusaders — Changelog
 
 **Branch:** `Dev`  
-**Current Version:** `19.0.1`
+**Current Version:** `19.0.2`
 
 All release notes are maintained here so `Roadmap.md` remains focused on planned work and execution status.
+
+### [19.0.2] Physical Engine Works Fabrication Station Mesh, Live Preview & Exact Hitbox
+
+**Type:** PATCH (visual & world-presence upgrade following `19.0.1`). Replaces the plain placeholder block on placed `GridEngineWorks` workbenches with a detailed procedural industrial powertrain fabrication station reusing `EngineWorksMeshBuilder`'s existing persistent static PBR material/texture caches, `DetailBatch` mesh merging, outward winding checks, and Rotation-Minimizing (Bishop) frame tubes.
+
+**GitHub title:** `[19.0.2] Engine Works: detailed procedural fabrication station, live preview & exact hitbox`
+
+#### Added
+
+- **Procedural Engine Works fabrication station** (`Scripts/Maritime/EngineWorksMeshBuilder.cs`, `Scripts/Maritime/GridEngineWorks.cs`) — disables leftover base prefab placeholder `Renderer` and `Collider` components and mounts `EngineWorksStationRig` flush at `y = -0.50 * cellSize` with clear `+Z` operator front orientation. Includes a heavy chamfered dark-iron base plinth with bolted floor anchor feet, rubber bumpers, and muted brass edge rails; recessed brushed-steel dyno deck with T-slot guide rails and a central rotating turntable cradle (`StandPivot`); twin A-frame gantry columns with rear diagonal bracing, bolted gussets, overhead I-beam hoist bridge, trolley, winch drum, cable, forged steel hook, and subtle warm emissive work lamp hood; integrated 3-drawer Parts Bay cabinet with swept Bishop-frame copper and stainless manifold pipes, hose clamps, and brass pressure gauge; and an angled front-right operator console pedestal with recessed backlit diagnostic screen texture, tactile buttons, and emergency-stop collar. Reuses all existing `18.48.5` PBR caches (`_BumpScale 0.04–0.12`, `ForceOpaqueUrp`, zero new Perlin loops, minimal draw calls, positive scales only).
+- **Live spec-aware miniature preview & beacon status feedback** (`Scripts/Maritime/EngineWorksMeshBuilder.cs`, `Scripts/Maritime/GridEngineWorks.cs`) — mounts a compact scaled `EngineWorksMeshBuilder` preview of the active workbench spec onto `StandPivot` (dynamically fitted across all four `EngineScale` tiers and seven layouts, rebuilt only when the spec signature hash changes). Drives the front gantry status strip, column beacon dome, and console screen tint via `MaterialPropertyBlock` (muted cyan/slate idle, amber mechanical refusal or air-starved, emerald active test run) and steps gentle crankshaft/turntable motion only while test-running on the existing `0.2 s` `FixedUpdate()` cadence (zero `Update()` loops, zero per-frame allocations).
+- **Tight compound hitbox & clean disposal** (`Scripts/Maritime/GridEngineWorks.cs`, `Scripts/Maritime/EngineWorksMeshBuilder.cs`) — fits compound `BoxCollider`s directly around the base deck, Parts Bay cabinet, gantry columns, overhead beam, console pedestal, and central stand envelope for accurate collision and crosshair inspection. Disposes all per-instance procedural meshes and the nested miniature preview rig on disable/destroy/remove while keeping shared PBR textures and materials in persistent static caches (cleared only on `SubsystemRegistration`).
+
+---
 
 ### [19.0.1] Custom Engine Playtest Polish: Flush Visuals, Exact Hitboxes, BOM Fix & Obsidian Dashboard
 
