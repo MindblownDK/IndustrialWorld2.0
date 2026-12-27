@@ -1,9 +1,34 @@
 # IndustrialCrusaders — Changelog
 
 **Branch:** `Dev`  
-**Current Version:** `19.0.6`
+**Current Version:** `20.0.0`
 
 All release notes are maintained here so `Roadmap.md` remains focused on planned work and execution status.
+
+### [20.0.0] One Connection Rule, Honest Boiler Feed & Shafts That Grip
+
+**Type:** MAJOR (breaking gameplay rule change; a fresh save is required). Electricity still travels through a ship's own frame, but nothing else does: all liquids and all gases move through pipes only, on a grid and off it. A steam engine can no longer drink from a tank wagon it is not plumbed to, a shaft bolted to the rear face of a big block drives it, and the flywheel finally turns at the speed the tachometer claims.
+
+**GitHub title:** `[20.0.0] Connection rule enforced, pipe-only boilers, true-speed engine spin`
+
+#### Breaking
+
+- **The connection rule is now the same everywhere** — on a grid, electricity may transfer grid-wide through the frame; every liquid and every gas must be piped. Off a grid, everything needs a physical connection: pipes for liquids and gases, wires and cables for power. Nothing teleports. Existing saves are not migrated; start a fresh world.
+
+#### Fixed
+
+- **Boiler feed is plumbed** (`Scripts/GridSystem/GridSteamEngine.cs`) — `SipWater` no longer walks every `GridLiquidTank` on the consist and no longer tops up from any `WaterTower` within six metres of the standpipe. The boiler draws through `GridLiquidNetwork.DrawLiquidFor`, which follows the real pipe run out of the engine's own occupied cells, so a plumbed tank wagon still feeds it on the move and an unplumbed one never does.
+- **No dead wireless gas path remains** (`Scripts/GridSystem/GridGasNetwork.cs`) — deleted the three grid-wide `AvailableGas` / `DrawGas` / `FillGas` helpers. They had no callers and answered without consulting a single pipe; `AvailableGasFor` / `DrawGasFor` / `FillGasFrom` are the only way in, as they already were.
+- **A shaft grips any face of a big machine** (`Scripts/Maritime/MaritimePropulsionSystem.cs`) — `RebuildGraph` now registers every occupied footprint cell of a mechanical block in the adjacency map instead of only the cell it was placed from, so a prop shaft or gearbox clamped to the rear exterior of a `3x3x5` engine joins that engine's chain. Rebuild-time work only, nothing per frame.
+- **The flywheel turns at the speed of the engine** (`Scripts/Maritime/EngineWorksMeshBuilder.cs`, `Scripts/Maritime/GridCustomEngine.cs`) — the crank, fans, auxiliary pulleys and connected shafts no longer run off a fixed `peakRpm / 520` ramp (0.44 revolutions per second at 1444 RPM) on the 0.2 s tick. `StepAnimation` is cosmetic and is now called from `Update` with `Time.deltaTime`, converting `VisualRpm` to revolutions per second, capping it at the 2.6 rev/s readable limit so a 60 Hz display never strobes it backwards, and winding it up over roughly 0.6 s and coasting it down over roughly 2.5 s. An engine at 1444 RPM reads fast and alive, a stopped engine coasts to rest, and no simulation number leaves the accumulator.
+- **Sections 02 and 03 have their headers back** (`Scripts/Maritime/MaritimeBlockUI.cs`) — `02 THERMAL` and `03 INTAKE` existed only as source comments, so the rendered console jumped from `01 OUTPUT` to `04 SUPPLY BAY`. Both are etched in place now, matching the other two.
+
+#### Notes
+
+- Fresh save required: the connection rule is a behaviour break, not a migration.
+- Still open from this round's brief, tracked in `Roadmap.md`: the pipe visual overhaul (connector legs, mating flanges, elbow/T/cross joints, painted band coding, engine port bosses), re-centring the `3x3x5` rear flywheel hub on the output socket centreline, and the console enlargement pass.
+
+---
 
 ### [19.0.6] Pipe-Only Fuel & Coolant, Honest Readouts & Engine-Room Console
 

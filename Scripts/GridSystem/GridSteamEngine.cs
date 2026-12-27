@@ -279,31 +279,17 @@ namespace VoxelEngine.GridSystem
         {
             if (waterStored >= waterCapacity - 0.01f) return;
 
-            // A tank wagon in the consist feeds the boiler on the move.
-            var grid = Grid;
-            if (grid != null)
-            {
-                foreach (var b in grid.AllBlocks)
-                {
-                    if (b is GridLiquidTank tank && tank.liquidType == LiquidType.Water
-                        && tank.stored > 1f && b != this)
-                    {
-                        float take = Mathf.Min(4f * Mathf.Max(dt, 0.01f), tank.stored,
-                            waterCapacity - waterStored);
-                        tank.stored -= take;
-                        waterStored += take;
-                        if (waterStored >= waterCapacity - 0.01f) return;
-                    }
-                }
-            }
-
-            // Platform-side: a water tower within reach of the standpipe.
-            var tower = VoxelEngine.Building.WaterTower.Nearest(transform.position, 6f);
-            if (tower != null)
-            {
-                float take = tower.TakeSome(30f * Mathf.Max(dt, 0.01f));
-                waterStored = Mathf.Min(waterCapacity, waterStored + take);
-            }
+            // 20.0.0 CONNECTION RULE: a boiler drinks from the ship's liquid pipes.
+            // No grid-wide tank siphon, no standpipe that reaches a water tower
+            // without a pipe joining the two - water arrives through plumbing or
+            // the firebox runs dry. GridLiquidNetwork walks the real pipe run out
+            // of this block's own cells, so a footprint tank wagon still feeds it.
+            float need = Mathf.Min(4f * Mathf.Max(dt, 0.01f), waterCapacity - waterStored);
+            if (need <= 0f) return;
+            var liquid = GridLiquidNetwork.Instance;
+            if (liquid == null) return;
+            waterStored = Mathf.Min(waterCapacity,
+                waterStored + liquid.DrawLiquidFor(this, LiquidType.Water, need));
         }
 
         /// <summary>The whistle: one pull, one long two-note cry across the valley.</summary>

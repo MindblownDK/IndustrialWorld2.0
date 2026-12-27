@@ -690,8 +690,10 @@ namespace VoxelEngine.Maritime
 
             StepThermal(dt);
 
-            if (_rig != null && Running)
-                _rig.StepAnimation(dt, _sheet.peakRpm, true);
+            // 20.0.0: rotation is cosmetic, so it no longer happens on this 0.2 s
+            // simulation tick - see Update(), which spins the rig at true speed on
+            // the render frame. Nothing here moved into Update(): fuel, coolant,
+            // heat and torque all still step on this accumulator.
 
             float waste = Running ? _sheet.heatRejectionKw : 0f;
             if (Mathf.Abs(waste - _lastWasteReported) > 0.25f)
@@ -707,6 +709,18 @@ namespace VoxelEngine.Maritime
         /// from the knock band, and a sustained trip shuts the engine down until it has
         /// cooled under <see cref="RecoverTemperatureC"/>. Runs on the 0.2 s accumulator.
         /// </summary>
+        /// <summary>
+        /// Cosmetic spin only. The flywheel, crank, fans and pulleys ease toward the
+        /// live RPM every rendered frame, so an engine at 1444 RPM reads fast and
+        /// alive instead of stepping five times a second. One transform write per
+        /// moving part, no allocations, and it costs nothing at all at rest.
+        /// </summary>
+        private void Update()
+        {
+            if (_rig == null) return;
+            _rig.StepAnimation(Time.deltaTime, _currentRpm, Running);
+        }
+
         private void StepThermal(float dt)
         {
             bool needsCoolant = HasCoolantTank;

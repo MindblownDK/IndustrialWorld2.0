@@ -1,8 +1,8 @@
 # 🏭 IndustrialCrusaders — Factory-Forward Development Roadmap
 
 **Branch:** `Dev`  
-**Current Version:** `19.0.6`
-**Roadmap Version:** `19.0.6`
+**Current Version:** `20.0.0`
+**Roadmap Version:** `20.0.0`
 **Date:** 27-12-2026
 **Status:** Working dev version.
 **Release Notes:** [`Changelog.md`](Changelog.md)
@@ -30,6 +30,11 @@
 
 ## 0. Recently Done
 
+### 20.0.0 - One Connection Rule, Honest Boiler Feed & Shafts That Grip
+- Grid and world share one rule: frame-conducted electricity, pipe-only liquids and gases, real wires and pipes off the grid, and no save migration
+- `GridSteamEngine` drinks through `GridLiquidNetwork.DrawLiquidFor` only, the three dead grid-wide gas helpers are deleted, and `MaritimePropulsionSystem` maps every footprint cell so a shaft grips any exterior face
+- Engine rotation is cosmetic and render-frame: true shaft speed with inertia, capped at the 2.6 rev/s readable limit, while fuel, coolant, heat and torque stay on the 0.2 s accumulator
+
 ### 19.0.6 - Pipe-Only Fuel & Coolant, Honest Readouts & Engine-Room Console
 - Fuel and coolant are pipe-only: GridLiquidNetwork is the single resolver (AvailableLiquidFor / DrawLiquidFor / CollectConnectedTanks), adjacency measures every occupied footprint cell so any exterior face accepts a pipe, and the grid-wide tank fallback is gone
 - Readouts tell the truth: OPEN LOOP vs SEALED from the cooling tier, IDLE 0 kW live vs rated peak heat, and the cooling band follows flow at 8 percent instead of scoring a partly filled buffer as dry
@@ -39,11 +44,6 @@
 - One cooling authority in GridEngineWorks (TryGetCoolantLiquid, CoolantConsumptionLps, ApplyCoolingState): RawWater draws Water, ClosedLoop draws Marine Engine Coolant, Air stays fluid-free, and the buffer drains on the 0.2 s accumulator with a sealed-charge boil-off
 - coolingAvailKw collapses to an absolute DryLoopCoolingKw floor on a dry loop and air cooling scales with real airflow; mass-inertia casing temperature derates output above KnockBandC and hard-trips above TripBandC until RecoverTemperatureC
 - Dashboard, studio dial and the cached inspection StatusLine report the required liquid, live L/s draw, matching coolant tanks and NO COOLANT / DERATED / OVERHEAT / TRIPPED, with named StartRefusalReason refusals and saved ceCasingC / ceThermalTrip
-
-### 19.0.4 - Placement Ghosts for Engine Works & Custom Engines
-- Rebuilt EngineWorksMeshBuilder.BuildStation directly on GridEngineWorks ghosts and payload-scaled EngineWorksMeshBuilder.Build directly on GridCustomEngine ghosts inside GridBuilder.ShowGhost
-- Disposed procedural ghost rigs cleanly on ghost rebuild and OnDestroy, and auto-rebuilt custom engine ghosts when switching held CustomEnginePayload stacks
-- Added GridEngineWorks to HasFrontFace so the operator +Z side displays the FRONT orientation marker before placement
 
 ### 19.0.3 - Engine Works Content Registration, Icon & Tier 2 Research Unlock
 - Registered EngineWorks_Large (GridEngineWorks), MItem_EngineWorks (gitem_engine_works), and 256×256 Icon_EngineWorks.png sprite right alongside CustomEngine_Large
@@ -67,6 +67,10 @@
 > **Repair note (12-11-2026):** this list was truncated in the repository history after milestone 3 - milestones 4-11 and the heading below were merged into that sentence, and have NOT been re-invented here. Their shipped evidence is still recorded per round in `Changelog.md`; section 9.6 keeps pointing at the live multiplayer plan.
 
 ### Open Scope (named with the version that deferred it)
+
+- **Pipe visuals (deferred by 20.0.0).** Connection geometry for liquid and gas runs: cylindrical connector legs flush into the neighbour's exterior face, bolted mating flanges with dark gasket rings, machined end-caps on open ends, smooth constant-diameter elbows/T/crosses/union sleeves, type-strict ports, matte brushed-steel and gunmetal PBR with thin painted band collars (amber-ochre fuel, steel-blue water, desaturated teal coolant, slate gas), and bolted fuel/coolant/intake flange bosses on `Small`/`Medium`/`Large`/`Massive` engines. Rebuild on topology change only; no per-pipe material instances.
+- **Rear flywheel hub centring (deferred by 20.0.0).** Align the procedural flywheel/output hub centre with the mechanical output socket centreline so an attached shaft mates flush dead-centre on the `3x3x5` Massive instead of at a bottom-left edge offset.
+- **Engine-room console enlargement (deferred by 20.0.0).** Scale the placed console up to the full docked height and remaining right-side width alongside Inventory and Equipment, with larger title/section/hero/label/button type, higher secondary-text contrast, and a larger tach dial, thermometer, manifold and sight glasses.
 - **Speed-unit display setting (18.41.0):** add a setting to toggle movement speed display between `m/s` and `km/s` (unimplemented; not started yet).
 - **Team locator runtime acceptance (18.17.0-dev):** confirm in Unity that in a two-player team each player sees the other's marker with their name and live distance, that the marker turns into a screen-edge arrow when the teammate leaves the frame, that it dims when they stand behind terrain or a base wall, that it disappears inside four metres and returns past it, that the health bar appears only once health drops below full and reads DOWN at zero, that a player in no team sees no markers at all, that a third player outside the team never sees one, and that Settings - Interface - World HUD - Team Locator switches the whole layer off and on without a reload.
 - **Team ping runtime acceptance (18.16.0-dev):** CONFIRMED by Thomas on 12-11-2026 ("it works perfectly") - verified in Unity: the ping key (middle mouse by default, rebindable as **Ping Location** in Settings - Keybinds) plants a marker on the point under the crosshair and 60 m out when the crosshair meets nothing, that the pinger's own marker reads cyan with a "You" tag while a teammate's reads amber with their name and live distance, that turning away from a ping turns it into a screen-edge arrow pointing at it, that a second press inside 1.5 s is ignored, that a marker fades out after 8 s, that a player in no team pings alone, that in a two-player session a non-teammate never sees the ping, that a ping claiming a position beyond 300 m of the sender's own avatar is refused in the host log, and that single-player pings apply instantly with no network traffic.

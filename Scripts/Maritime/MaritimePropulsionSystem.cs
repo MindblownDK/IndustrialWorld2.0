@@ -335,6 +335,15 @@ namespace VoxelEngine.Maritime
                 for (int i = 0; i < mechBlocks.Count; i++)
                     if (mechBlocks[i] != null) mechanicalIndexByBlock[mechBlocks[i]] = i;
                 _grid.GetComponent<MechanicalBeltNetwork>()?.CollectMechanicalEdges(mechanicalIndexByBlock, beltEdges);
+
+                // 20.0.0: a shaft clamped to ANY exterior cell of a multi-cell machine
+                // is a physical neighbour of that machine. Before this, only the cell
+                // it was placed from joined the graph, so a prop shaft bolted to the
+                // rear face of a 3x3x5 block span in dead. Register the whole footprint
+                // against the one node - rebuild-time only, nothing per frame.
+                foreach (var cell in _grid.OccupiedCells)
+                    if (cell.Value != null && mechanicalIndexByBlock.TryGetValue(cell.Value, out int footprintIndex))
+                        posToMechIndex[cell.Key] = footprintIndex;
             }
             var chains = BuildChains(mechNodes, mechPositions, mechBlocks, posToMechIndex, beltEdges);
 

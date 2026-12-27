@@ -265,10 +265,31 @@ namespace VoxelEngine.Maritime
             }
         }
 
+        /// <summary>
+        /// Cosmetic rotation only - never called from the simulation tick. The
+        /// flywheel/crank/pulleys are driven from the render frame so 1444 RPM reads
+        /// as a fast, alive spin instead of a 5 Hz step, with inertia so it winds up
+        /// and coasts down, and a readable-rotation cap so a 60 Hz display never
+        /// strobes it backwards.
+        /// </summary>
+        public float VisualRpm { get; private set; }
+
+        private const float VisualRevPerSecCap = 2.6f;
+
         public void StepAnimation(float dt, float rpm, bool running)
         {
-            if (dt <= 0f || !running) return;
-            float angular = Mathf.Clamp(rpm / 520f, 2.5f, 18.0f);
+            if (dt <= 0f) return;
+            if (dt > 0.05f) dt = 0.05f;                 // a hitch must not teleport the crank
+
+            float target = running ? Mathf.Clamp(rpm, 0f, 4000f) : 0f;
+            // Wind up quickly, coast down slowly: a heavy flywheel, not a switch.
+            VisualRpm = Mathf.MoveTowards(VisualRpm, target,
+                (target > VisualRpm ? 2600f : 900f) * dt);
+
+            float revPerSec = VisualRpm * (1f / 60f);
+            if (revPerSec > VisualRevPerSecCap) revPerSec = VisualRevPerSecCap;
+            float angular = revPerSec * Mathf.PI * 2f;
+
             CrankPhase += dt * angular;
             if (CrankPhase > Mathf.PI * 200f) CrankPhase -= Mathf.PI * 200f;
 

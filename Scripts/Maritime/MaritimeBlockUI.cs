@@ -414,6 +414,7 @@ namespace VoxelEngine.Maritime
             var stack = new VisualElement { style = { flexGrow = 1, flexShrink = 1 } };
 
             // 02 THERMAL — graduated casing thermometer.
+            stack.Add(SectionHead("02", "THERMAL", txtDim, txtFaint, hair));
             float liveHeat = eng.LiveHeatKw;
             float availCool = eng.EffectiveCoolingKw;
             float peakHeat = eng.RatedPeakHeatKw;
@@ -497,6 +498,7 @@ namespace VoxelEngine.Maritime
             stack.Add(heatWell);
 
             // 03 INTAKE — segmented manifold bar with named airflow source.
+            stack.Add(SectionHead("03", "INTAKE", txtDim, txtFaint, hair));
             var intakeHead = new VisualElement { style = { flexDirection = FlexDirection.Row, alignItems = Align.Center } };
             intakeHead.style.marginTop = 10;
             var intakeCap = Text("MANIFOLD", 9, txtFaint, true);

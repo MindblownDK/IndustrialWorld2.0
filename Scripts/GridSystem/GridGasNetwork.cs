@@ -64,28 +64,12 @@ namespace VoxelEngine.GridSystem
             return false;
         }
 
-        // ── DESIGN RULE (9.27.0) ──────────────────────────────────────────────
+        // ── DESIGN RULE (20.0.0) ──────────────────────────────────────────────
         // Gas on a grid moves through PIPES ONLY. There is no grid-wide gas pool.
-        // The three grid-wide helpers below bypass pipe topology, have no callers,
-        // and are retained purely so any old serialized reference still compiles.
-        // Use the endpoint-based DrawGasFor / FillGasFor / AvailableGasFor instead,
-        // which walk the actual pipe network out of a block's own gas ports.
-
-        [System.Obsolete("Gas moves through pipes only. Use AvailableGasFor(block, ...) so the pipe topology is respected.")]
-        public float AvailableGas(GridEntity grid, Gas.GasType type, bool includeStockpile = false)
-        {
-            if (grid == null || type == Gas.GasType.None) return 0f;
-            float total = 0f;
-            foreach (var block in grid.AllBlocks)
-            {
-                if (block is GridGasTank tank && tank.Enabled && tank.gasType == type)
-                {
-                    if (!includeStockpile && tank.mode == GridTankMode.Stockpile) continue;
-                    total += Mathf.Max(0f, tank.stored);
-                }
-            }
-            return total;
-        }
+        // The old grid-wide AvailableGas / DrawGas / FillGas helpers walked storage
+        // without asking about a single pipe and were deleted in 20.0.0: use the
+        // endpoint-based AvailableGasFor / DrawGasFor / FillGasFrom / DumpGas, which
+        // walk the actual pipe network out of a block's own gas ports.
 
         public float AvailableGasFor(GridBlock consumer, Gas.GasType type, bool includeStockpile = false)
         {
@@ -281,51 +265,6 @@ namespace VoxelEngine.GridSystem
                 ExpandCachedLinks(grid, topo, from, cardinalCheckAdj: false, visited, queue);
             }
             return pipes;
-        }
-
-        [System.Obsolete("Gas moves through pipes only. Use DrawGasFor(block, ...) so the pipe topology is respected.")]
-        public float DrawGas(GridEntity grid, Gas.GasType type, float litres, bool includeStockpile = false)
-        {
-            // 14.28.1: a client must not move fluid. The host owns a ship's contents
-            // and replicates them; a client running its own transfers mutates state the
-            // host never agreed to - and because an empty tank adopts the type of
-            // whatever is pushed into it, that showed up as two players fighting over a
-            // tank's liquid type, each machine's local plumbing overwriting the other's
-            // choice. Returning zero is honest here: on this machine, nothing moved.
-            if (VoxelEngine.Networking.NetworkSession.Mode
-                == VoxelEngine.Networking.SessionMode.Client) return 0f;
-            if (grid == null || type == Gas.GasType.None || litres <= 0f) return 0f;
-            float drawn = 0f;
-            foreach (var block in grid.AllBlocks)
-            {
-                if (drawn >= litres) break;
-                if (!(block is GridGasTank tank) || !tank.Enabled || tank.gasType != type) continue;
-                if (!includeStockpile && tank.mode == GridTankMode.Stockpile) continue;
-                drawn += tank.Draw(litres - drawn, ignoreStockpile: includeStockpile);
-            }
-            return drawn;
-        }
-
-        [System.Obsolete("Gas moves through pipes only. Use FillGasFrom(block, ...) so the pipe topology is respected.")]
-        public float FillGas(GridEntity grid, Gas.GasType type, float litres)
-        {
-            // 14.28.1: a client must not move fluid. The host owns a ship's contents
-            // and replicates them; a client running its own transfers mutates state the
-            // host never agreed to - and because an empty tank adopts the type of
-            // whatever is pushed into it, that showed up as two players fighting over a
-            // tank's liquid type, each machine's local plumbing overwriting the other's
-            // choice. Returning zero is honest here: on this machine, nothing moved.
-            if (VoxelEngine.Networking.NetworkSession.Mode
-                == VoxelEngine.Networking.SessionMode.Client) return 0f;
-            if (grid == null || type == Gas.GasType.None || litres <= 0f) return 0f;
-            float filled = 0f;
-            foreach (var block in grid.AllBlocks)
-            {
-                if (filled >= litres) break;
-                if (block is GridGasTank tank && tank.Enabled)
-                    filled += tank.Add(type, litres - filled);
-            }
-            return filled;
         }
 
         private IEnumerable<GridGasTank> CachedTanks(GridBlock endpoint, Gas.GasType type, bool forOutput, bool includeStockpile)
