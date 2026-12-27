@@ -323,6 +323,11 @@ namespace VoxelEngine.Building
                 gameObject.AddComponent<VoxelEngine.UI.EnergyPipeShapeWheel>();
             if (GetComponent<VoxelEngine.UI.DataPipeShapeWheel>() == null)
                 gameObject.AddComponent<VoxelEngine.UI.DataPipeShapeWheel>();
+            // 21.1.1: the liquid/gas pipe dial rides the same host as the other build
+            // wheels. Without this it had no component, no Update and therefore no dial
+            // and no prompt - the seven fittings were unreachable while holding a pipe.
+            if (GetComponent<VoxelEngine.UI.LiquidPipeShapeWheel>() == null)
+                gameObject.AddComponent<VoxelEngine.UI.LiquidPipeShapeWheel>();
             // 17.44.0-dev: blocks with no shape variants of their own finally have a
             // build wheel - the placement ring (pattern + lattice step).
             if (GetComponent<VoxelEngine.UI.PlacementWheel>() == null)

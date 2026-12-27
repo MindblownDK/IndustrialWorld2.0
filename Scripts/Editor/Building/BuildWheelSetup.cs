@@ -243,6 +243,7 @@ namespace VoxelEngine.EditorTools
             created += EnsureComponent<VoxelEngine.Simulation.ConveyorShapeWheel>(player, "Conveyor shape wheel", ref present);
             created += EnsureComponent<VoxelEngine.UI.GridShapeWheel>(player, "Grid armour shape wheel", ref present);
             created += EnsureComponent<VoxelEngine.UI.EnergyPipeShapeWheel>(player, "Energy pipe shape wheel", ref present);
+            created += EnsureComponent<VoxelEngine.UI.LiquidPipeShapeWheel>(player, "Liquid pipe shape wheel", ref present);
             created += EnsureComponent<VoxelEngine.Simulation.RoadSurfaceWheel>(player, "Road surface wheel", ref present);
             created += EnsureComponent<VoxelEngine.GridSystem.JumpDriveWheel>(player, "Jump drive destination wheel", ref present);
             created += EnsureComponent<VoxelEngine.UI.GridBuildWheel>(player, "Grid build wheel", ref present);
@@ -255,7 +256,7 @@ namespace VoxelEngine.EditorTools
             EditorUtility.DisplayDialog("Voxel Engine",
                 $"Radial wheel family is wired on '{player.name}'.\n\n" +
                 $"Added: {created}\nAlready present: {present}\n\n" +
-                "Conveyor, grid armour, energy pipe and road surface wheels all open on the Build Wheel key " +
+                "Conveyor, grid armour, energy pipe, liquid pipe and road surface wheels all open on the Build Wheel key " +
                 "while the matching item is held. The grid build wheel opens on the same key while a grid block " +
                 "is held, and the jump drive wheel opens on the Warp Drive key while piloting.",
                 "OK");

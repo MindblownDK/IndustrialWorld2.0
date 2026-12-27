@@ -1,8 +1,8 @@
 # 🏭 IndustrialCrusaders — Factory-Forward Development Roadmap
 
 **Branch:** `Dev`  
-**Current Version:** `21.1.0`
-**Roadmap Version:** `21.1.0`
+**Current Version:** `21.1.1`
+**Roadmap Version:** `21.1.1`
 **Date:** 27-12-2026
 **Status:** Working dev version.
 **Release Notes:** [`Changelog.md`](Changelog.md)
@@ -30,6 +30,11 @@
 
 ## 0. Recently Done
 
+### 21.1.1 - The Pipe Dial Actually Reaches The Player
+- `Building/BuildSystem.Awake` adds `UI/LiquidPipeShapeWheel` on the same host as the other dial adapters, so the seven fittings have an `Update`, a prompt and an open edge for liquid and gas
+- Every adapter now ticks its dial unconditionally and gates only its prompt and its own input, so an open dial always has a way to close; the pipe prompt also stands down while `RadialWheelController.AnyOpen`
+- `LiquidPipeSelection.TryResolvePipeFamily` answers prefab to family once and caches it, the inventory retry is bounded to 0.5 s; patch only, no fresh save
+
 ### 21.1.0 - Pipe Shape Wheel & The V + Scroll Length Contract
 - `UI/LiquidPipeShapeWheel` puts the seven fittings on the shared radial dial with the same keybind, hover styling and dirty-checked prompt as the energy pipe, and syncs `LiquidPipeSelection.Family` from the held pipe
 - V + scroll steps a straight run 1-5 m through `LiquidPipeSelection.AdjustLength`, refused while `UIState.IsBlocking`, with Ctrl still reserved for rotation
@@ -49,11 +54,6 @@
 - `RebuildGraph` books every cell from `AppendFootprintOffsets` in the block rotation, so a shaft on any engine face lands in the engine chain and receives `CurrentRPM`; engine sockets now sit at the rig's `CrankPivot` height
 - `GridDriveShaft` collar shrunk to shaft diameter (a Unity cylinder primitive is diameter, not radius) and the console nameplate formats its own mass with the invariant helper
 - Console tachometer keeps only RPM inside the ring with power and torque beneath, and the chassis is a responsive 40 percent of viewport clamped 560-760
-
-### 20.0.1 - Pipe Snap Crash, Dead Drivetrain & A Console You Can Read
-- `MaritimePortPlanner.PlanPipe` resolves (and creates) `MaritimeVariablePorts` before resolving a service, so aiming or placing liquid and gas pipes on any engine tier no longer throws
-- `MaritimeMechanicalPorts` publishes one output boss per exterior face from the real footprint with an axis-aligned pairing tolerance, `GridCustomEngine` centres the rig on that footprint, and `GridDriveShaft` turns a cosmetic coupling from the reported RPM
-- Engine console enlarged by layout (188 px tach, 36 px thermometer, 20 px manifold, 15 px sight glasses, larger type and lifted secondary contrast) and the mass formatter documented as invariant
 
 ### Locked Decisions
 - **Networking stack:** Fish-Net (free, MIT, actively maintained, better performance headroom than Mirror, cleaner API than NGO for this scale).

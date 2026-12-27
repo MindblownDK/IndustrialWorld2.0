@@ -1,7 +1,7 @@
-// Assets/Scripts/UI/LiquidPipeShapeWheel.cs
+// Assets/Scripts/VoxelEngine/UI/LiquidPipeShapeWheel.cs
 //
 // ╔══════════════════════════════════════════════════════════════════╗
-// ║          LIQUID / GAS PIPE SHAPE WHEEL (21.1.0)                   ║
+// ║          LIQUID / GAS PIPE SHAPE WHEEL (21.1.1)                   ║
 // ║                                                                  ║
 // ║  The seven fittings of Fluids/LiquidPipeMeshBuilder on the same   ║
 // ║  shared radial dial the energy pipe uses: same open/close key,    ║
@@ -11,6 +11,11 @@
 // ║                                                                  ║
 // ║  Still owns V + Scroll length adjustment for the straight pipe,   ║
 // ║  exactly as EnergyPipeShapeWheel does.                            ║
+// ║                                                                  ║
+// ║  21.1.1 - the dial is ticked every frame, including while a block ║
+// ║  is up, because the dial pushes its own UIState block when it     ║
+// ║  opens: skipping the tick on IsBlocking left an open dial with no ║
+// ║  way to close it and no prompt to explain why the world was dead. ║
 // ╚══════════════════════════════════════════════════════════════════╝
 
 using System.Collections.Generic;
@@ -28,6 +33,10 @@ namespace VoxelEngine.UI
 {
     public sealed class LiquidPipeShapeWheel : RadialWheelBase
     {
+        /// <summary>How often a missing inventory is looked for again. A world scan every
+        /// frame for a player that has not spawned yet is work with no answer.</summary>
+        private const float InventoryLookupSeconds = 0.5f;
+
         private struct VariantDescriptor
         {
             public LiquidPipeVariant Variant;
@@ -39,17 +48,18 @@ namespace VoxelEngine.UI
         // straight, the two bends, the two junctions, the termination and the valve.
         private static readonly VariantDescriptor[] Descriptors =
         {
-            new VariantDescriptor { Variant = LiquidPipeVariant.Straight,     Title = "STRAIGHT",   Blurb = "Straight run. Hold V and scroll to set 1-5 m." },
-            new VariantDescriptor { Variant = LiquidPipeVariant.ElbowRight,   Title = "90 ELBOW",   Blurb = "Ninety-degree horizontal turn to the right." },
-            new VariantDescriptor { Variant = LiquidPipeVariant.ElbowUp,      Title = "90 RISER",   Blurb = "Ninety-degree vertical bend going upward." },
-            new VariantDescriptor { Variant = LiquidPipeVariant.Tee,          Title = "T-JUNCTION", Blurb = "Three-way junction: through run plus one side branch." },
-            new VariantDescriptor { Variant = LiquidPipeVariant.Cross,        Title = "4-WAY CROSS",Blurb = "Planar four-way cross with a port on every face." },
-            new VariantDescriptor { Variant = LiquidPipeVariant.EndCap,       Title = "END-CAP",    Blurb = "Bolted termination: one port, machined closed cap." },
-            new VariantDescriptor { Variant = LiquidPipeVariant.ValveCoupler, Title = "VALVE GLASS",Blurb = "Inline valve body with a sight-glass band." }
+            new VariantDescriptor { Variant = LiquidPipeVariant.Straight,     Title = "STRAIGHT",    Blurb = "Straight run. Hold V and scroll to set 1-5 m." },
+            new VariantDescriptor { Variant = LiquidPipeVariant.ElbowRight,   Title = "90 ELBOW",    Blurb = "Ninety-degree horizontal turn to the right." },
+            new VariantDescriptor { Variant = LiquidPipeVariant.ElbowUp,      Title = "90 RISER",    Blurb = "Ninety-degree vertical bend going upward." },
+            new VariantDescriptor { Variant = LiquidPipeVariant.Tee,          Title = "T-JUNCTION",  Blurb = "Three-way junction: through run plus one side branch." },
+            new VariantDescriptor { Variant = LiquidPipeVariant.Cross,        Title = "4-WAY CROSS", Blurb = "Planar four-way cross with a port on every face." },
+            new VariantDescriptor { Variant = LiquidPipeVariant.EndCap,       Title = "END-CAP",     Blurb = "Bolted termination: one port, machined closed cap." },
+            new VariantDescriptor { Variant = LiquidPipeVariant.ValveCoupler, Title = "VALVE GLASS", Blurb = "Inline valve body with a sight-glass band." }
         };
 
         private Inventory _inventory;
         private VisualElement _host;
+        private float _nextInventoryLookup;
 
         private void Awake()
         {
@@ -73,26 +83,29 @@ namespace VoxelEngine.UI
 
         private void Update()
         {
-            if (_inventory == null) _inventory = FindAnyObjectByType<Inventory>();
+            // Lazily resolved and retried, so a wheel that woke before the player did still
+            // finds its inventory - but at a human rate, not once per frame forever.
+            if (_inventory == null && Time.unscaledTime >= _nextInventoryLookup)
+            {
+                _nextInventoryLookup = Time.unscaledTime + InventoryLookupSeconds;
+                _inventory = FindAnyObjectByType<Inventory>();
+            }
 
-            bool holding = TryGetHeldPipe(out _, out PipeFamily family);
+            bool holding = TryGetHeldPipe(out PipeFamily family);
 
             // The held item IS the family: a water pipe drives the liquid rule, a gas pipe
             // the gas rule. There is no separate toggle to forget to set.
             if (holding) LiquidPipeSelection.Family = family;
 
-            // Never fight a panel, a menu or a seat for the scroll wheel.
-            if (UIState.IsBlocking)
-            {
-                HideCachedPrompt();
-                return;
-            }
+            // Resize only over an unblocked world: a menu, a seat or another dial must not
+            // let V + scroll stretch a pipe behind it.
+            if (holding && !_wheel.IsOpen && !UIState.IsBlocking) HandleLengthAdjust();
 
-            if (holding && !_wheel.IsOpen) HandleLengthAdjust();
-
+            // Ticked unconditionally. The dial pushes its own UIState block on open, so
+            // testing IsBlocking before this call would freeze an open dial forever.
             _wheel.Tick(InputAction.BuildWheel, holding);
 
-            if (holding && !_wheel.IsOpen)
+            if (holding && !_wheel.IsOpen && !RadialWheelController.AnyOpen && !UIState.IsBlocking)
             {
                 string key = GameSettings.GetKey(InputAction.BuildWheel);
                 // The prompt state folds the length in as well, so stretching a straight
@@ -139,11 +152,18 @@ namespace VoxelEngine.UI
                 null, UITheme.AccentCyan);
         }
 
+        /// <summary>
+        /// Retried on every call and never caches a null: the UI root can be missing when a
+        /// scene loads, and a dial that gave up on the first miss would never appear again.
+        /// </summary>
         private VisualElement ResolveHost()
         {
             if (_host != null && _host.panel != null) return _host;
             var controller = GameUIController.Instance;
-            var document = controller != null ? controller.GetComponent<UIDocument>() : FindAnyObjectByType<UIDocument>();
+            var document = controller != null
+                ? controller.GetComponentInChildren<UIDocument>(true)
+                : null;
+            if (document == null) document = FindAnyObjectByType<UIDocument>();
             _host = document != null ? document.rootVisualElement : null;
             return _host;
         }
@@ -175,33 +195,21 @@ namespace VoxelEngine.UI
         }
 
         /// <summary>
-        /// True when the held block carries a liquid or gas pipe. Same lookup the builder
-        /// uses, so the wheel and the placer always agree on what counts as a pipe - no
-        /// placement logic is touched here.
+        /// True when the held block carries a liquid or gas pipe, with the family that pipe
+        /// belongs to. Every liquid tier is one WaterPipe prefab and every gas tier one
+        /// GasPipe prefab, so the prefab is the only thing that has to be asked - and it is
+        /// asked once, then cached, because this runs every frame.
         /// </summary>
-        private bool TryGetHeldPipe(out BlockItem block, out PipeFamily family)
+        private bool TryGetHeldPipe(out PipeFamily family)
         {
-            block = null;
             family = PipeFamily.Liquid;
             if (_inventory == null) return false;
 
             var stack = _inventory.ActiveStack;
-            if (stack == null || stack.IsEmpty || !(stack.item is BlockItem b) || b.placedPrefab == null)
+            if (stack == null || stack.IsEmpty || !(stack.item is BlockItem block) || block.placedPrefab == null)
                 return false;
 
-            if (b.placedPrefab.GetComponentInChildren<WaterPipe>(true) != null)
-            {
-                block = b;
-                family = PipeFamily.Liquid;
-                return true;
-            }
-            if (b.placedPrefab.GetComponentInChildren<VoxelEngine.Gas.GasPipe>(true) != null)
-            {
-                block = b;
-                family = PipeFamily.Gas;
-                return true;
-            }
-            return false;
+            return LiquidPipeSelection.TryResolvePipeFamily(block.placedPrefab, out family);
         }
     }
 }

@@ -5,6 +5,7 @@
 // Power/EnergyPipeSelection, deliberately identical in shape so BuildSystem and
 // GridBuilder can read either one the same way.
 
+using System.Collections.Generic;
 using UnityEngine;
 using VoxelEngine.Maritime;
 
@@ -17,6 +18,10 @@ namespace VoxelEngine.Fluids
     /// </summary>
     public static class LiquidPipeSelection
     {
+        // Which family a placed prefab belongs to, resolved once per prefab. Null means
+        // "asked already, not a pipe". Cleared with the rest of the statics.
+        private static readonly Dictionary<int, PipeFamily?> s_prefabFamily = new Dictionary<int, PipeFamily?>(8);
+
         public static LiquidPipeVariant Variant { get; set; } = LiquidPipeVariant.Straight;
 
         public static int StraightLength { get; set; } = LiquidPipeDefinition.MinStraightSteps;
@@ -35,6 +40,39 @@ namespace VoxelEngine.Fluids
         public static float StraightLengthMetres => LiquidPipeDefinition.StraightLengthFor(StraightLength);
 
         public static bool IsStraight => Variant == LiquidPipeVariant.Straight;
+
+        /// <summary>
+        /// True when a placed prefab carries a liquid or gas pipe, and which family it is.
+        /// Every liquid tier is authored on one WaterPipe prefab and every gas tier on one
+        /// GasPipe prefab, so the prefab answers for the whole tier. The answer is cached
+        /// per prefab: the callers ask this every frame while an item is held, and a
+        /// component walk per frame to learn something that cannot change is wasted work.
+        /// </summary>
+        public static bool TryResolvePipeFamily(GameObject prefab, out PipeFamily family)
+        {
+            family = PipeFamily.Liquid;
+            if (prefab == null) return false;
+
+            int key = prefab.GetInstanceID();
+            PipeFamily? cached;
+            if (s_prefabFamily.TryGetValue(key, out cached))
+            {
+                if (!cached.HasValue) return false;
+                family = cached.Value;
+                return true;
+            }
+
+            PipeFamily? resolved = null;
+            if (prefab.GetComponentInChildren<WaterPipe>(true) != null)
+                resolved = PipeFamily.Liquid;
+            else if (prefab.GetComponentInChildren<VoxelEngine.Gas.GasPipe>(true) != null)
+                resolved = PipeFamily.Gas;
+
+            s_prefabFamily[key] = resolved;
+            if (!resolved.HasValue) return false;
+            family = resolved.Value;
+            return true;
+        }
 
         public static string GetVariantDisplayName(LiquidPipeVariant v)
         {
@@ -67,6 +105,7 @@ namespace VoxelEngine.Fluids
             Variant = LiquidPipeVariant.Straight;
             StraightLength = LiquidPipeDefinition.MinStraightSteps;
             Family = PipeFamily.Liquid;
+            s_prefabFamily.Clear();
         }
     }
 }

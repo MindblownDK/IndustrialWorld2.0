@@ -1,9 +1,30 @@
 # IndustrialCrusaders — Changelog
 
 **Branch:** `Dev`  
-**Current Version:** `21.1.0`
+**Current Version:** `21.1.1`
 
 All release notes are maintained here so `Roadmap.md` remains focused on planned work and execution status.
+
+### [21.1.1] The Pipe Dial Actually Reaches The Player
+
+**Type:** PATCH. Stage 2 compiled but never ran: nothing ever added the component, so the seven fittings had no `Update`, no prompt and no open edge in either family. This round makes the dial live and closes the three faults that would have surfaced next.
+
+**GitHub title:** `[21.1.1] Attach the pipe dial and let it close again`
+
+#### Fixed
+
+- **The dial was never attached** — `Building/BuildSystem.Awake` adds `ConveyorShapeWheel`, `RoadSurfaceWheel`, `EnergyPipeShapeWheel`, `DataPipeShapeWheel` and `PlacementWheel` to its own host and had no line for `UI/LiquidPipeShapeWheel`, so in Play Mode the component did not exist at all: no `Update`, therefore no prompt and no dial, whether a liquid pipe or a gas pipe was in hand. It is now added on the same host behind the same `GetComponent` guard, and the authored player is kept in step by `Editor/Building/BuildWheelSetup`, which already wires the rest of the dial family.
+- **An open dial could never close** — `Update` returned on `UIState.IsBlocking` before ticking the dial, and the dial pushes its own `UIState` block the moment it opens. The first open would have frozen the world behind a dial that was never ticked again, with no way to release it. The tick now runs unconditionally and only the prompt and the length binding stay gated.
+- **The prompt was guarded less strictly than its siblings** — the readout now also stands down while `RadialWheelController.AnyOpen`, matching every other `RadialWheelBase` adapter, so a pipe prompt cannot draw over another dial's.
+- **The inventory retry was unthrottled** — a wheel that woke before the player did re-ran `FindAnyObjectByType<Inventory>()` every frame. It retries at 0.5 s instead: a late-spawned player is still picked up, without a per-frame world scan.
+- **Family resolution is cached, not re-walked** — `LiquidPipeSelection.TryResolvePipeFamily` is now the single answer to "is this prefab a pipe, and which family", resolved once per prefab and cleared with the rest of the statics. Every liquid tier is carried by the one `WaterPipe` prefab and every gas tier by the one `GasPipe` prefab, so one cached answer covers the whole tier list; the per-frame held-item check became a dictionary lookup instead of a component walk.
+
+#### Notes
+
+- Patch only: no placement change, no schema change, **no fresh save required**.
+- Stage 3 (the `BuildSystem` / `GridBuilder` cutover) and stage 4 (manifold bundles) are untouched and still queued.
+
+---
 
 ### [21.1.0] Pipe Shape Wheel & The V + Scroll Length Contract
 
