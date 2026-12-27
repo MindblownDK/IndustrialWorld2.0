@@ -41,7 +41,6 @@ namespace VoxelEngine.GridSystem
             new Vector3Int(0, 0, 1), new Vector3Int(0, 0, -1)
         };
 
-        private const float TankCacheTtl = 0.15f;
         private static readonly Dictionary<long, (float time, List<GridGasTank> tanks)> s_tankCache = new();
         private static long TankCacheKey(GridBlock endpoint, Gas.GasType type, bool forOutput, bool includeStockpile)
         {
@@ -49,6 +48,10 @@ namespace VoxelEngine.GridSystem
             return ((long)id << 24) ^ ((long)(int)type << 8) ^ ((forOutput ? 1L : 0L) << 4) ^ (includeStockpile ? 1L : 0L);
         }
         public void SetDirty() { s_tankCache.Clear(); _topo.Clear(); _seedMemo.Clear(); }
+
+        /// <summary>Play Mode without domain reload must not keep a gas answer alive.</summary>
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetStatics() => s_tankCache.Clear();
 
         private void Awake()
         {
@@ -270,7 +273,9 @@ namespace VoxelEngine.GridSystem
         private IEnumerable<GridGasTank> CachedTanks(GridBlock endpoint, Gas.GasType type, bool forOutput, bool includeStockpile)
         {
             long key = TankCacheKey(endpoint, type, forOutput, includeStockpile);
-            if (s_tankCache.TryGetValue(key, out var cached) && Time.time - cached.time < TankCacheTtl)
+            // Held until SetDirty says the plumbing changed. A time-to-live shorter than the
+            // pipe ticker's slow period meant every tick re-walked every endpoint.
+            if (s_tankCache.TryGetValue(key, out var cached))
             {
                 for (int i = 0; i < cached.tanks.Count; i++)
                 {
@@ -697,6 +702,40 @@ namespace VoxelEngine.GridSystem
             return BlocksTouchGas(endpoint, pipe);
         }
 
+        /// <summary>
+        /// Two blocks that are not pipes are gas-linked only when they stand on the same grid
+        /// in cells that share a face. There is no radius here on purpose: the old proximity
+        /// test let a pipe lying against a tank pull gas out of it, and a face contact is the
+        /// strictest reading of "these two block each other" that still lets a machine feed
+        /// the tank it is bolted to.
+        /// </summary>
+        private static bool BlocksTouchGas(GridBlock a, GridBlock b)
+        {
+            if (a == null || b == null || a == b) return false;
+            var grid = a.Grid;
+            if (grid == null || !ReferenceEquals(grid, b.Grid)) return false;
+
+            var cells = grid.OccupiedCells;
+            foreach (var cell in cells)
+            {
+                if (cell.Value != b) continue;
+                Vector3Int key = cell.Key;
+                if (FilledBy(cells, key + Vector3Int.right, a)) return true;
+                if (FilledBy(cells, key + Vector3Int.left, a)) return true;
+                if (FilledBy(cells, key + Vector3Int.up, a)) return true;
+                if (FilledBy(cells, key + Vector3Int.down, a)) return true;
+                if (FilledBy(cells, key + Vector3Int.forward, a)) return true;
+                if (FilledBy(cells, key + Vector3Int.back, a)) return true;
+            }
+            return false;
+        }
+
+        private static bool FilledBy(IReadOnlyDictionary<Vector3Int, GridBlock> cells,
+            Vector3Int key, GridBlock block)
+        {
+            return cells.TryGetValue(key, out GridBlock found) && found != null && found == block;
+        }
+
         /// <summary>True when any open flange of this pipe is plugged onto a named socket of the target.</summary>
         private static bool PipeMatesPublishedPort(VoxelEngine.Gas.GasPipe gasPipe, GridBlock target)
         {
@@ -733,62 +772,34 @@ namespace VoxelEngine.GridSystem
             if (a == null || b == null || a == b) return false;
             var pa = a.GetComponentInChildren<VoxelEngine.Gas.GasPipe>(true);
             var pb = b.GetComponentInChildren<VoxelEngine.Gas.GasPipe>(true);
-            if (pa == null || pb == null) return false;
-
-            float tolerance = VoxelEngine.Fluids.PipeSnap.MateTolerance * VoxelEngine.Fluids.PipeSnap.MateTolerance;
-            for (int i = 0; i < VoxelEngine.Fluids.PipeSnap.MaxPorts; i++)
-            {
-                if (!VoxelEngine.Fluids.PipeSnap.TryGetPortPose(pa, i, out Vector3 posA, out Vector3 normalA, out _)) continue;
-                for (int j = 0; j < VoxelEngine.Fluids.PipeSnap.MaxPorts; j++)
-                {
-                    if (!VoxelEngine.Fluids.PipeSnap.TryGetPortPose(pb, j, out Vector3 posB, out Vector3 normalB, out _)) continue;
-                    if ((posA - posB).sqrMagnitude > tolerance) continue;
-                    if (Vector3.Dot(normalA, normalB) <= -VoxelEngine.Fluids.PipeSnap.MatingFacing) return true;
-                }
-            }
-            return false;
+            // One owner for "these two pipes are one run": Fluids/PipeSnap answers it for
+            // both families, so a liquid run and a gas run can never disagree about it.
+            return VoxelEngine.Fluids.PipeSnap.PipesMated(pa, pb);
         }
 
-        /// <summary>True when the two blocks occupy touching cells of the same grid.</summary>
-        private static bool BlocksTouchGas(GridBlock a, GridBlock b)
-        {
-            if (a == null || b == null) return false;
-            var grid = a.Grid;
-            if (grid == null || b.Grid != grid) return false;
-            float cs = grid.gridSize.CellSize();
-            float step2 = cs * cs * 1.35f;
-            foreach (var cellA in grid.OccupiedCells)
-            {
-                if (cellA.Value != a) continue;
-                Vector3 wa = grid.GridToWorld(cellA.Key);
-                foreach (var cellB in grid.OccupiedCells)
-                {
-                    if (cellB.Value != b) continue;
-                    if ((grid.GridToWorld(cellB.Key) - wa).sqrMagnitude <= step2) return true;
-                }
-            }
-            return false;
-        }
+        private static readonly System.Collections.Generic.List<Vector3> s_gasFaces =
+            new System.Collections.Generic.List<Vector3>(16);
 
-        /// <summary>
-        /// True when this pipe is genuinely plumbed into the target: plugged onto one of its
-        /// authored gas sockets, or plugged straight into one of its cell faces.
-        /// </summary>
         private static bool PipeReachesTarget(GridBlock pipeBlock, GridBlock target, float cs)
         {
             if (pipeBlock == null || target == null) return false;
             var gasPipe = pipeBlock.GetComponentInChildren<VoxelEngine.Gas.GasPipe>(true);
             if (gasPipe == null) return false;
 
+            // A flange seated flat on one of the target's own exterior faces counts, so a
+            // machine with no authored socket on that face can still be fed by a real run.
+            s_gasFaces.Clear();
             var grid = target.Grid;
             if (grid != null)
             {
                 foreach (var cell in grid.OccupiedCells)
                 {
                     if (cell.Value != target) continue;
+                    s_gasFaces.Add(grid.GridToWorld(cell.Key));
                     if (VoxelEngine.Fluids.PipeSnap.IsPluggedIntoCell(gasPipe, grid.GridToWorld(cell.Key), cs))
                         return true;
                 }
+                if (VoxelEngine.Fluids.PipeSnap.FlangeMeetsBlockFace(gasPipe, s_gasFaces, cs)) return true;
             }
             else if (VoxelEngine.Fluids.PipeSnap.IsPluggedIntoCell(gasPipe, target.transform.position, cs))
             {
@@ -807,12 +818,16 @@ namespace VoxelEngine.GridSystem
             float radius = origin.IsPrecisionAttachment
                 ? Mathf.Max(GridSize.Large.CellSize() * 1.5f, 3.25f)
                 : Mathf.Max(origin.EffectiveCellSize, GridSize.Small.CellSize()) * 2.0f;
+#if UNITY_EDITOR
+            VoxelEngine.Fluids.PipeFlowDriver.NoteProbe();
+#endif
             int hitCount = Physics.OverlapSphereNonAlloc(origin.transform.position, radius, s_gasProbe, ~0, QueryTriggerInteraction.Collide);
             for (int i = 0; i < hitCount; i++)
             {
                 var col = s_gasProbe[i];
                 if (col == null) continue;
-                var block = col.GetComponentInParent<GridBlock>();
+                if (!col.TryGetComponent(out GridBlock block))
+                    block = col.GetComponentInParent<GridBlock>();
                 if (block == null || block == origin || block.Grid != grid) continue;
                 if (!IsGasPipe(block)) continue;
                 if (s_gasProximityResult.Contains(block)) continue;
@@ -829,12 +844,16 @@ namespace VoxelEngine.GridSystem
             float radius = origin.IsPrecisionAttachment
                 ? Mathf.Max(GridSize.Large.CellSize() * 1.5f, 3.25f)
                 : Mathf.Max(origin.EffectiveCellSize, GridSize.Small.CellSize()) * 2.0f;
+#if UNITY_EDITOR
+            VoxelEngine.Fluids.PipeFlowDriver.NoteProbe();
+#endif
             int hitCount = Physics.OverlapSphereNonAlloc(origin.transform.position, radius, s_gasProbe, ~0, QueryTriggerInteraction.Collide);
             for (int i = 0; i < hitCount; i++)
             {
                 var col = s_gasProbe[i];
                 if (col == null) continue;
-                var block = col.GetComponentInParent<GridBlock>();
+                if (!col.TryGetComponent(out GridBlock block))
+                    block = col.GetComponentInParent<GridBlock>();
                 if (block == null || block == origin || block.Grid != grid) continue;
                 if (s_gasProximityResult.Contains(block)) continue;
                 s_gasProximityResult.Add(block);

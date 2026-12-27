@@ -1,8 +1,8 @@
 # 🏭 IndustrialCrusaders — Factory-Forward Development Roadmap
 
 **Branch:** `Dev`  
-**Current Version:** `21.4.0`
-**Roadmap Version:** `21.4.0`
+**Current Version:** `21.4.2`
+**Roadmap Version:** `21.4.2`
 **Date:** 27-12-2026
 **Status:** Working dev version.
 **Release Notes:** [`Changelog.md`](Changelog.md)
@@ -30,6 +30,16 @@
 
 ## 0. Recently Done
 
+### 21.4.2 - Plumbing Off the Frame: One Walk per Run, Physics Only on Placement
+- `GridSystem/GridLiquidNetwork` answers plumbing reachability once per run and holds it until `SetDirty()` - no time-to-live left in either service - so a tick reads a list instead of re-walking the hull
+- Empty in the tick: no overlap query, no component lookup, no lambda, no iterator and no per-call list, because a pipe resolves its `GridBlock` on wake and registers itself in the block-to-pipe cache (`NotePipe` / `ForgetPipe`)
+- `Fluids/PipeFlowDriver` carries an editor-only guardrail that reports a tick only if it both exceeds 4 ms and issues more than 50 physics queries, at most once per two seconds
+
+### 21.4.1 - Instruments on a Diet, Pipes That Actually Block, Runs That Reach the Engine
+- One snapshot of a run per slow tick in `Fluids/PipeTelemetry`, shared by the cargo scan and every gauge on that run, with the ticker's slow pass edge-triggered; ghost gauges mount no pointers and never register, and a settled pointer writes no transform
+- `LiquidPipeMeshBuilder` publishes the capsule volume of every fitting and `Fluids/PipeSnap` measures against it, so pipe-vs-pipe and pipe-vs-solid are real clearance tests (only a flush flange-to-flange joint passes) on the world and grid paths, and a socket normal must leave its own block
+- `Fluids/PipeSnap.PipesMated` is the one "these two pipes are one run" rule and `FlangeMeetsBlockFace` adds a real exterior-face seat, which is the continuity `GridLiquidNetwork` was missing - a plumbed tank reaches the engine again with no wireless fallback
+
 ### 21.4.0 - Industrial Inline Instruments: Flow and Pressure Gauges, Energy Wattmeter
 - `LiquidPipeVariant.FlowGauge` and `EnergyPipeVariant.Wattmeter` are inline fittings on the existing dials: flanged gauge spool with manifold neck, cast dial housing, printed face, pane and pointers; bonded energy coupling with ceramic collars, copper bus clamps and a twin-dial enclosure with a status pip
 - `Fluids/PipeTelemetry` reports measured flow (storage delta over the slow interval) and derived pressure (`rho * g * h` from the tank's own fill and the `LiquidType` density table, plus a powered pump's velocity head) and `Power/EnergyTelemetry` reports network watts with tier volts less a load droop, so no reading is randomised or eased
@@ -49,11 +59,6 @@
 - `Networks/PipeVisualBuilder` retires itself on any object carrying a `WaterPipe` or `GasPipe`, so the legacy `HidePrebakedMesh` can no longer destroy the shaped body; the ghost, world, grid, restore and replication seams all stamp through `ApplyShape`
 - `LiquidPipeMeshBuilder.BarrelRadiusFor` owns a heavy liquid main (0.115 m) and a slim gas line (0.055 m) with every fitting a ratio of its barrel, and a glass pipe adds a transparent shell plus a cargo core fed once per rebuild by `FluidNetwork` / `GasNetwork` and animated by one shared `FlowTicker`
 - Patch only, no fresh save; stage 4 stays queued
-
-### 21.2.0 - Universal Shape-Pipe Placement Cutover
-- `Building/BuildSystem` stamps the wheel's variant, length and family onto liquid and gas pipes at the ghost, world and grid placement seams, so the ghost and the placed block are the same fitting
-- `WaterPipe` and `GasPipe` draw `LiquidPipeMeshBuilder.GetSharedMesh` geometry with `GetSharedMaterials` and a mesh-fitted collider; the arm visual and its four hundred lines of neighbour guessing are deleted, while item pipes and the wire/data systems keep `PipeVisualBuilder`
-- Pipe shape persists through a flagged additive payload for world and grid blocks and travels on the `BlockSync` snapshot; breaking, fresh save required, and no topology owner changed
 
 ### Locked Decisions
 - **Networking stack:** Fish-Net (free, MIT, actively maintained, better performance headroom than Mirror, cleaner API than NGO for this scale).

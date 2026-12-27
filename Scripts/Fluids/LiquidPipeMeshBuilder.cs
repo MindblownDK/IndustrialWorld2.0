@@ -428,6 +428,7 @@ namespace VoxelEngine.Fluids
                 for (int i = 0; i < pair.Value.Length && i < DialSubmesh; i++) DestroyObject(pair.Value[i]);
             }
             s_materialCache.Clear();
+            s_capsuleCache.Clear();
 
             foreach (var pair in s_coreCache) DestroyObject(pair.Value);
             s_coreCache.Clear();
@@ -653,6 +654,111 @@ namespace VoxelEngine.Fluids
         /// placement snap to prove a fitting does not clip into a hull, and by the rupture
         /// check to know where a severed run would open.
         /// </summary>
+        /// <summary>
+        /// One solid lump of a fitting: a capsule (a segment with a radius), plus the port
+        /// whose flange plate it represents. This is the ONE answer to "how much space does
+        /// this pipe occupy", so placement clearance, pipe-vs-pipe overlap and the solid
+        /// probe all measure the same body the mesh actually draws.
+        /// </summary>
+        public struct Capsule
+        {
+            public Vector3 A;
+            public Vector3 B;
+            public float Radius;
+            /// <summary>0-3 when this capsule is the flange plate at that port, else -1.</summary>
+            public int Port;
+        }
+
+        private static readonly Dictionary<int, Capsule[]> s_capsuleCache = new Dictionary<int, Capsule[]>(32);
+        private static readonly List<Vector3> s_capsulePath = new List<Vector3>(32);
+
+        /// <summary>
+        /// Capsule volume of one fitting in its own local space, cached per variant/length/
+        /// family. The body comes from the same centreline the barrel is swept along and the
+        /// plates come from the published endpoints, so a fitting can never occupy a space
+        /// its mesh does not - and a housing, bonnet or wheel is added explicitly because it
+        /// is wider than the barrel it sits on.
+        /// </summary>
+        public static void SampleCapsules(PipeFamily family, LiquidPipeVariant variant, int straightLength,
+            List<Capsule> dst)
+        {
+            if (dst == null) return;
+            dst.Clear();
+            Capsule[] cached = CapsuleSet(family, variant, straightLength);
+            for (int i = 0; i < cached.Length; i++) dst.Add(cached[i]);
+        }
+
+        /// <summary>The cached capsule set, so a placement test allocates nothing per frame.</summary>
+        public static Capsule[] CapsuleSet(PipeFamily family, LiquidPipeVariant variant, int straightLength)
+        {
+            int step = Mathf.Clamp(straightLength,
+                LiquidPipeDefinition.MinStraightSteps, LiquidPipeDefinition.MaxStraightSteps);
+            int tier = family == PipeFamily.Gas ? 1 : 0;
+            int key = ((int)variant * 64) + (step * 2) + tier;
+            if (s_capsuleCache.TryGetValue(key, out Capsule[] cached) && cached != null) return cached;
+
+            Capsule[] built = BuildCapsules(family, variant, step);
+            s_capsuleCache[key] = built;
+            return built;
+        }
+
+        private static Capsule[] BuildCapsules(PipeFamily family, LiquidPipeVariant variant, int step)
+        {
+            Dims d = DimsFor(family);
+            float bore = d.Bore;
+            float plate = d.PlateOuter;
+            var list = new List<Capsule>(24);
+
+            void Body(Vector3 a, Vector3 b, float radius)
+                => list.Add(new Capsule { A = a, B = b, Radius = radius, Port = -1 });
+            void Blob(Vector3 centre, float radius)
+                => list.Add(new Capsule { A = centre, B = centre, Radius = radius, Port = -1 });
+
+            // 1. The barrel and every arm, from the swept centreline.
+            SampleCentreline(variant, step, s_capsulePath);
+            if (s_capsulePath.Count == 1) Body(s_capsulePath[0], s_capsulePath[0], bore);
+            for (int i = 0; i + 1 < s_capsulePath.Count; i++)
+                Body(s_capsulePath[i], s_capsulePath[i + 1], bore);
+
+            // 2. Fittings that are fatter than their barrel.
+            switch (variant)
+            {
+                case LiquidPipeVariant.ValveCoupler:
+                {
+                    float bodyR = bore * 1.46f;
+                    Body(new Vector3(0f, 0f, 0.300f), new Vector3(0f, 0f, 0.700f), bodyR);
+                    float neckBase = bodyR * 0.62f;
+                    float wheelY = neckBase + 0.078f + 0.030f + 0.110f;
+                    Body(new Vector3(0f, neckBase, 0.5f), new Vector3(0f, wheelY, 0.5f), bore * 0.90f);
+                    Blob(new Vector3(0f, wheelY, 0.5f), bore * 1.10f);
+                    break;
+                }
+
+                case LiquidPipeVariant.FlowGauge:
+                {
+                    GaugeLayout g = GaugeFor(d);
+                    Body(new Vector3(0f, 0f, g.BodyFrom), new Vector3(0f, 0f, g.BodyTo), g.BodyR);
+                    // Neck and housing: the part a neighbouring pipe or a hull actually hits.
+                    Body(new Vector3(0f, g.NeckBase, 0.5f),
+                        new Vector3(0f, g.NeckTop + g.HousingH + 0.010f, 0.5f), g.HousingR);
+                    break;
+                }
+            }
+
+            // 3. Every port contributes its flange plate as a sphere on the face.
+            List<EndpointInfo> ports = GetLocalEndpoints(variant, step);
+            for (int i = 0; i < ports.Count && i < PipeSnap.MaxPorts; i++)
+                list.Add(new Capsule
+                {
+                    A = ports[i].Position,
+                    B = ports[i].Position,
+                    Radius = plate,
+                    Port = i
+                });
+
+            return list.ToArray();
+        }
+
         public static void SampleCentreline(LiquidPipeVariant variant, int straightLength, List<Vector3> dst)
         {
             if (dst == null) return;
@@ -662,8 +768,14 @@ namespace VoxelEngine.Fluids
             switch (variant)
             {
                 case LiquidPipeVariant.Straight:
-                case LiquidPipeVariant.FlowGauge:
                     SampleLine(dst, Vector3.zero, Vector3.forward * length);
+                    break;
+
+                // The gauge is a unit fitting with its ports at 0 and 1, exactly like the
+                // valve coupler. Sampling it as a full run put 4 m of phantom barrel - and
+                // phantom collision - behind a housing that is only 1 m long.
+                case LiquidPipeVariant.FlowGauge:
+                    SampleLine(dst, Vector3.zero, Vector3.forward);
                     break;
 
                 case LiquidPipeVariant.ElbowRight:

@@ -1,9 +1,55 @@
 # IndustrialCrusaders — Changelog
 
 **Branch:** `Dev`  
-**Current Version:** `21.4.0`
+**Current Version:** `21.4.2`
 
 All release notes are maintained here so `Roadmap.md` remains focused on planned work and execution status.
+
+### [21.4.2] Plumbing Off the Frame: One Walk per Run, Physics Only on Placement
+
+**Type:** PATCH (save-compatible). A flow gauge, selected or just placed, made the shared pipe ticker the most expensive `Update()` in the frame. One profiled frame measured 370.14 ms and 14.9 MB of garbage inside it: 15,594 overlap-sphere queries, 133,942 failed component lookups and 259,904 allocations. The tick now performs none of those.
+
+#### Fixed
+
+- **The cause, exactly.** `Fluids/PipeFlowDriver`'s one ticker calls `SlowTick()` every 0.4 s, which asks every glass pipe what cargo it is carrying. A grid pipe is a `GridBlock` in its own right, and the reachability memo was keyed by that block with a 0.15 s time-to-live - shorter than the tick period itself - so *every* pipe re-walked the whole hull on *every* tick, and the bridged corridor answer under it had a 0.6 s lifetime for the same effect. Per pipe the walk fanned out into `PipeAdjacency.ProbeCardinal` at six axes times five cells per visited pipe, plus two overlapping seeds per endpoint, each hit running `GetComponent<WaterTank>()` and then `GetComponentInParent<WaterTank>()` on a collider that was almost never a tank - which is the editor's null-miss counter, once per hit, 133,942 times in one frame. That is the arithmetic behind 15,594 queries, and it is why a single gauge was enough to trigger it: a gauge only has to start the ticker.
+- **One answer per run, held until the plumbing changes.** `GridLiquidNetwork.ResolvePlumbing` builds a `Plumbing` answer - the reached grid tanks, the bridged world tanks and the set of blocks the walk covered - on first ask, and every other block on that same run reads that answer. The time-to-live is gone: `SetDirty()` is now the only thing that invalidates reachability, and it clears the answers, the bridge cache, the block-to-pipe cache and the component-walk sets together. `SetDirty` is fired by placement, rotation and removal, and by a pipe waking or sleeping, so a run is walked when it is built and not while it is used. Two disjoint runs on one grid still get two answers, because an answer only serves the blocks it actually walked.
+- **A readout reads state, never topology.** Reachability is the cached part; what a tank is holding is read at the moment of the transfer through `IsDrawableNow`, so a tank that has been drained, retyped, disabled or set to stockpile drops out of a reading immediately instead of at the next rebuild. A destroyed tank is a null reference the same test rejects.
+- **No component lookup on a frame.** `WaterPipe` and `GasPipe` resolve their `GridBlock` once, when they wake, and remember it; `GridLiquidNetwork` keeps the block-to-pipe answer in a dictionary a pipe fills on enable (`NotePipe`) and empties on sleep (`ForgetPipe`), including the negative answer, so a plumbing walk never scans a child hierarchy or logs a null miss. The remaining lookups are `TryGetComponent` with the parent form as a fallback, on the rebuild path only.
+- **No allocation in the walk.** The connected-tank resolver no longer returns an iterator: it returns the answer's own list, which removes the per-call list, the per-call `yield` state machine and the shared scratch buffer that could be refilled by a re-entrant readout. The corridor probe's lambda - a delegate plus a capture object per pipe per walk - is a static handler, and the per-call `RemoveAll(t => t == null)` is a reverse loop.
+- **The tick tells you if it ever regresses.** An editor-only guardrail counts the physics queries the fluid path issues and the wall time of the tick, and speaks up once per two seconds only when a tick both costs more than 4 ms and issues more than 50 queries. It is silent in a healthy frame, compiles out of a player build, and its counters reset with the rest of the driver on `SubsystemRegistration`.
+
+#### Changed
+
+- `GridSystem/GridLiquidNetwork` owns plumbing reachability end to end - the answer, its membership, its invalidation - and `GridSystem/GridGasNetwork` drops its own time-to-live for the same reason, so both services answer a question once per topology change.
+- `Fluids/PipeFlowDriver` owns the guardrail, because it owns the tick that has to stay cheap.
+- No new serialized fields: an existing save loads unchanged.
+
+---
+
+### [21.4.1] Instruments on a Diet, Pipes That Actually Block, Runs That Reach the Engine
+
+**Type:** PATCH (save-compatible). Fixes the frame cost a gauge brought with it, restores real clearance between pipes and between a pipe and a hull, and repairs the link that stopped a plumbed tank from feeding an engine.
+
+#### Fixed
+
+- **A gauge no longer costs frames.** Three separate causes, all on the read path:
+  - *The ticker ran a full hull refresh for a dry line.* An instrument asked the pipe ticker to start so its pointers would have a clock, and that ticker's slow pass re-read the cargo of every glass pipe in the world - a reachability walk per service per pipe - whether or not anything was flowing. The tick is now edge-triggered by the work it has: the cargo pass is skipped when there is no cargo to resolve, and the walk itself is memoised.
+  - *Every gauge walked the network for itself.* A sample asked `GridLiquidNetwork` for the connected tank list twice - once for the litres, once for the head - and the cargo scan asked it seven times, once per liquid a hull tank can hold. One snapshot of a run is now built per slow tick and shared by every gauge standing on it, so twelve gauges on one tank cost one walk instead of twelve, and a cargo scan costs one sweep instead of seven. The cursor read-out reads the same snapshot.
+  - *A ghost registered itself as an instrument.* The ghost's pointers are mounted after the instantiate flag has already been cleared, so a ghost gauge joined the instrument list, sampled a preview, and turned the ticker on as soon as the shape wheel was touched. A ghost now mounts the printed face and the pane and no moving parts at all, is never added to the pipe list, and is never a snap target, a cargo reader or a wall.
+  - A settled pointer now writes no transform at all - a gauge on a steady line costs one exponential and two compares per frame - and the pointer's eased angle is remembered so the first settled frame does not rewrite it.
+- **Pipes block pipes, and a pipe cannot be buried in a hull.** The blanket "pipes never block pipes" bypass is gone, replaced by real geometry:
+  - `LiquidPipeMeshBuilder` publishes the capsule volume of every fitting - barrel, elbow arms, valve spool and bonnet, gauge spool and dial housing, plus each port's flange plate - from the same numbers the mesh is built from, cached per variant, length and family. A fitting therefore occupies exactly the space it draws.
+  - Pipe against pipe is measured capsule to capsule. Two runs may touch at one flush joint - opposing open ports on the same plane - and nowhere else: a side stab, a barrel crossed mid-run or a ghost sitting halfway down an existing barrel is refused, and the ghost says BLOCKED - PIPE OVERLAP instead of turning green.
+  - Pipe against solid is a capsule sweep at the real radius, on the world path and on the grid path alike, instead of 0.25 m centreline samples that skipped the flange zone entirely - which is how a rotated pipe used to bury a flange in a tank wall. The one plate that is allowed to overlap is the entry flange of a snapped pose, because that plate is the seat.
+  - A socket normal must point away from the block that owns it. An authored facing that came out inverted used to lay the whole run back through the tank interior; the direction is now taken from the host's own geometry before it is used, on the grid path and on the published-socket path.
+- **Water reaches a custom engine again.** The break was in the continuity rule, not in the tank plumbing: `GridLiquidNetwork` decided that two blocks were the same run by asking whether a flange sat within 0.8 of a cell of the *other* block, and a 1 m segment puts its far port exactly one cell from its own pivot - so a run of segments read as a chain of islands, and nothing downstream of the first segment was ever reachable. Two pipes are now one run only when they are joined flange to flange at opposing open ports, the rule `GridGasNetwork` already used and now shares from the same owner, and a flange seated flat on any exterior face of a machine's own footprint counts as plumbed to it. Nothing wireless returns: a pipe still has to be physically on the machine, and a pipe pointed at a hull across open air still carries nothing.
+
+#### Changed
+
+- `Fluids/PipeSnap` owns the clearance rules and `Fluids/LiquidPipeMeshBuilder` owns the volume they measure, so a barrel, a housing and a flange are sized in exactly one place.
+- `Fluids/PipeFlowDriver` opens the slow tick before anything samples it, which is what makes one snapshot per run possible.
+
+---
 
 ### [21.4.0] Industrial Inline Instruments: Flow and Pressure Gauges, Energy Wattmeter
 

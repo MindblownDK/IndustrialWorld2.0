@@ -61,19 +61,6 @@ namespace VoxelEngine.Fluids
         private const string CoreName = "PipeCore";
         private const string PointersName = "GaugePointers";
 
-        // The seven liquids a hull tank can hold, tried in order when a grid endpoint is asked
-        // what it could draw. No allocation and no reflection: a fixed, literal table.
-        private static readonly LiquidType[] ServiceTypes =
-        {
-            LiquidType.Water,
-            LiquidType.Diesel,
-            LiquidType.CrudeOil,
-            LiquidType.MarineGasOil,
-            LiquidType.MarineEngineCoolant,
-            LiquidType.HeavyFuelOil,
-            LiquidType.RefinedOil
-        };
-
         private Transform _body;
         private MeshFilter _filter;
         private MeshRenderer _renderer;
@@ -85,6 +72,10 @@ namespace VoxelEngine.Fluids
         private Material _coreMaterial;
         private bool _flowRegistered;
         private InstrumentNeedle _gauge;
+        // Resolved once, on wake. GetComponentInParent per readout was a per-frame lookup on
+        // every pipe in the world - and a miss on the parent is what the editor reports as a
+        // null-component error, thousands of times a frame.
+        private GridBlock _gridBlock;
 
         private void Awake()
         {
@@ -106,13 +97,28 @@ namespace VoxelEngine.Fluids
                 PurgeLegacyVisuals();
                 RebuildVisuals();
             }
-            if (!All.Contains(this)) All.Add(this);
+            // A placement ghost is a preview, not a pipe: it must not be a snap target, a
+            // block target or a cargo reader. Everything that walks All would otherwise be
+            // fighting the preview that is following the player's crosshair.
+            if (!VoxelEngine.Building.BuildSystem.IsCreatingGhost
+                && !VoxelEngine.Building.BuildSystem.IsGhostHierarchy(transform)
+                && !All.Contains(this))
+            {
+                All.Add(this);
+                // The hull this pipe plugs into, cached once and told to the reachability owner
+                // so a plumbing walk never has to scan a child hierarchy to find a pipe.
+                GridLiquidNetwork.Instance?.SetDirty();
+                _gridBlock = ResolveGridBlock();
+                if (_gridBlock != null) GridLiquidNetwork.NotePipe(_gridBlock, this);
+            }
         }
 
         protected override void OnDisable()
         {
             base.OnDisable();
             All.Remove(this);
+            if (_gridBlock != null) GridLiquidNetwork.ForgetPipe(_gridBlock);
+            GridLiquidNetwork.Instance?.SetDirty();
         }
 
         private void OnDestroy()
@@ -295,24 +301,27 @@ namespace VoxelEngine.Fluids
                 }
             }
 
-            var gridNetwork = GridLiquidNetwork.Instance;
-            var gridBlock = GetGridBlock();
-            if (gridNetwork == null || gridBlock == null) return;
-
-            for (int t = 0; t < ServiceTypes.Length; t++)
-            {
-                if (gridNetwork.AvailableLiquidFor(gridBlock, ServiceTypes[t]) <= 0.01f) continue;
-                fluid = ServiceTypes[t];
-                charged = true;
-                return;
-            }
+            // One sweep per endpoint per slow tick, shared with the instruments, instead of
+            // seven hull walks per glass pipe. This is the single hottest read in the pipe
+            // system and it used to run for every segment on every tick.
+            GridBlock gridBlock = GetGridBlock();
+            if (gridBlock == null) return;
+            if (!PipeTelemetry.TryReadGridService(gridBlock, out LiquidType found, out float litres)) return;
+            if (litres <= 0.01f) return;
+            fluid = found;
+            charged = true;
         }
 
         internal GridBlock GetGridBlock()
         {
-            var block = GetComponent<GridBlock>();
-            if (block == null) block = GetComponentInParent<GridBlock>();
-            return block;
+            if (_gridBlock == null) _gridBlock = ResolveGridBlock();
+            return _gridBlock;
+        }
+
+        private GridBlock ResolveGridBlock()
+        {
+            if (TryGetComponent(out GridBlock own)) return own;
+            return GetComponentInParent<GridBlock>();
         }
 
         /// <summary>
@@ -474,6 +483,12 @@ namespace VoxelEngine.Fluids
                 return;
             }
             if (_body == null) return;
+            // A ghost gets the printed face and the pane, never the moving parts.
+            if (VoxelEngine.Building.BuildSystem.IsGhostHierarchy(transform))
+            {
+                DestroyInstrument();
+                return;
+            }
             if (!LiquidPipeMeshBuilder.TryGetGaugeDial(family,
                     out Vector3 pivot, out Vector3 normal, out float primaryLength, out float secondaryLength))
                 return;

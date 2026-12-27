@@ -474,7 +474,23 @@ namespace VoxelEngine.Building
             AlreadyThere,      // a placed block, a frame or a conduit already occupies the cell
             NoRoom,            // the probe found something solid in the volume
             NotOnMachineFace,  // a grid item aimed at a machine, but not on a face or an open port
-            PipeBlocked        // a pipe run whose barrel would pass through something solid
+            PipeBlocked,       // a pipe run whose barrel would pass through something solid
+            PipeOverlap        // a pipe run that would cross another pipe, not meet it
+        }
+
+        /// <summary>
+        /// The ghost currently being previewed, or null. Public so the systems a ghost carries
+        /// can tell "this is a preview" from "this is placed": an instrument on a ghost must
+        /// not register itself, and a clearance test must never treat a ghost as a wall.
+        /// </summary>
+        public static Transform GhostRoot { get; private set; }
+
+        /// <summary>True when <paramref name="t"/> is the live placement ghost or inside it.</summary>
+        public static bool IsGhostHierarchy(Transform t)
+        {
+            Transform root = GhostRoot;
+            if (root == null || t == null) return false;
+            return t == root || t.IsChildOf(root);
         }
 
         private PlacementRefusal _lastRefusalHinted = PlacementRefusal.None;
@@ -489,6 +505,7 @@ namespace VoxelEngine.Building
             PlacementRefusal.NoRoom => "No room here",
             PlacementRefusal.NotOnMachineFace => "Not a machine face",
             PlacementRefusal.PipeBlocked => "BLOCKED",
+            PlacementRefusal.PipeOverlap => "BLOCKED - PIPE OVERLAP",
             _ => "Cannot place here"
         };
 
@@ -499,6 +516,7 @@ namespace VoxelEngine.Building
             PlacementRefusal.AlreadyThere => "Another structure or conduit already occupies this cell.",
             PlacementRefusal.NoRoom => "Something solid is in the way - a machine, a building, a pipe or another player.",
             PlacementRefusal.PipeBlocked => "The run would pass through a hull, a machine or the ground. Rotate it or move it clear.",
+            PlacementRefusal.PipeOverlap => "This run would cross another pipe. Two pipes may only meet flange to flange at an open port - turn it round or pick a free port.",
             PlacementRefusal.NotOnMachineFace => "Aim at the machine's face or at one of its open ports.",
             _ => "This cell is not available."
         };
@@ -589,6 +607,7 @@ namespace VoxelEngine.Building
             if (_ghost == null || _ghostItem != block)
             {
                 if (_ghost != null) Destroy(_ghost);
+                GhostRoot = null;
                 try
                 {
                     IsCreatingGhost = true;
@@ -599,6 +618,7 @@ namespace VoxelEngine.Building
                     IsCreatingGhost = false;
                 }
                 _ghost.name = "BuildGhost";
+                GhostRoot = _ghost.transform;
                 _ghostItem = block;
                 _ghostConveyor = _ghost.GetComponentInChildren<VoxelEngine.Simulation.ConveyorBelt>(true);
                 if (_ghostConveyor != null)
@@ -909,7 +929,7 @@ namespace VoxelEngine.Building
         {
             HoldingBlock = false;
             HeldBlockName = string.Empty;
-            if (_ghost != null) { Destroy(_ghost); _ghost = null; _ghostItem = null; }
+            if (_ghost != null) { Destroy(_ghost); _ghost = null; _ghostItem = null; GhostRoot = null; }
             _ghostConveyor = null;
             PlacementOptions.ApplyItemDefaultPattern(-1);   // 18.14.0-dev: nothing held, no item default
             _appliedGhostMaterial = null;
@@ -3335,8 +3355,17 @@ namespace VoxelEngine.Building
             // The roll key carries no axis of its own once a pipe is mated, so all three step
             // counts fold into one spin about the port axis.
             int rollSteps = _rotSteps.x + _rotSteps.y + _rotSteps.z;
-            return VoxelEngine.Fluids.PipeSnap.TryResolvePose(family.Value, hit.point, rollSteps, out pos, out rot);
+            bool snapped = VoxelEngine.Fluids.PipeSnap.TryResolvePose(family.Value, hit.point, rollSteps,
+                out pos, out rot, out Object mate);
+            // Remembered for IsPlacementValid: a mated segment is allowed to touch exactly the
+            // pipe it mated onto, and its entry plate is allowed to sit on the seat.
+            _pipeSnapMate = snapped ? mate : null;
+            _pipeSnapSeated = snapped;
+            return snapped;
         }
+
+        private Object _pipeSnapMate;
+        private bool _pipeSnapSeated;
 
         /// <summary>
         /// The service a held block belongs to, read from the prefab's own pipe component.
@@ -5422,10 +5451,17 @@ namespace VoxelEngine.Building
                     VoxelEngine.Fluids.LiquidPipeDefinition.MinStraightSteps,
                     VoxelEngine.Fluids.LiquidPipeDefinition.MaxStraightSteps);
                 var pipeVariant = VoxelEngine.Fluids.LiquidPipeSelection.Variant;
-                if (VoxelEngine.Fluids.PipeSnap.IsBlocked(pipeFamily.Value, pipeVariant, pipeSteps,
-                        pos, rot, ~0, transform.root))
+                // 21.4.1: the blanket "pipes never block pipes" bypass is gone. The probe
+                // walks the fitting's own capsule volume (flange plates included) and then
+                // measures the new run against every placed pipe, so a side stab, a barrel
+                // crossed mid-run or a body buried in a tank is refused instead of drawn.
+                bool blocked = VoxelEngine.Fluids.PipeSnap.IsBlocked(pipeFamily.Value, pipeVariant, pipeSteps,
+                    pos, rot, ~0, transform.root, _pipeSnapMate, _pipeSnapSeated);
+                if (blocked)
                 {
-                    refusal = PlacementRefusal.PipeBlocked;
+                    bool overlapsPipe = VoxelEngine.Fluids.PipeSnap.OverlapsPipe(pipeFamily.Value, pipeVariant,
+                        pipeSteps, pos, rot, _pipeSnapMate, _pipeSnapSeated);
+                    refusal = overlapsPipe ? PlacementRefusal.PipeOverlap : PlacementRefusal.PipeBlocked;
                     return false;
                 }
             }

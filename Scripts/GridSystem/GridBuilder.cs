@@ -2783,6 +2783,11 @@ namespace VoxelEngine.GridSystem
                 (Vector3)SnapToCardinalAxis(hitBlock.transform.InverseTransformPoint(port.position)));
             Vector3 outWorld = MaritimePorts.PortOutwardWorld(port, fallbackAxisWorld);
             if (outWorld.sqrMagnitude < 1e-6f) return false;
+            // 21.4.1: a socket normal must point AWAY from the block that owns it. An authored
+            // facing that came out inverted used to lay the whole run back through the tank
+            // wall; the direction is taken from the host's own geometry before it is used.
+            if (Vector3.Dot(outWorld, port.position - hitBlock.transform.position) < 0f)
+                outWorld = -outWorld;
 
             Vector3 gridLocalPort = grid.transform.InverseTransformPoint(port.position);
             Vector3Int outAxis = SnapToCardinalAxis(grid.transform.InverseTransformDirection(outWorld));
@@ -2792,13 +2797,36 @@ namespace VoxelEngine.GridSystem
             if (snappedCell == hitBlock.GridPos) snappedCell = hitBlock.GridPos + outAxis;
             if (!grid.CanPlace(snappedCell)) return false;
 
-            gridPos = snappedCell;
-            worldPos = port.position;
             Vector3 upAxis = Mathf.Abs(Vector3.Dot(outWorld, grid.transform.up)) > 0.95f
                 ? grid.transform.forward
                 : grid.transform.up;
-            rotation = Quaternion.LookRotation(outWorld, upAxis.normalized);
+            Quaternion seatRotation = Quaternion.LookRotation(outWorld, upAxis.normalized);
+
+            // 21.4.1: the same solid clearance the world path uses. The seated flange plate is
+            // skipped because that face IS the seat; everything behind it - barrel, elbows,
+            // gauge housing - has to fit in the space it is about to occupy.
+            if (!PipeFitsAt(family, port.position, seatRotation, hitBlock)) return false;
+
+            gridPos = snappedCell;
+            worldPos = port.position;
+            rotation = seatRotation;
             return true;
+        }
+
+        /// <summary>
+        /// True when the held pipe's own swept volume fits where the socket pose puts it.
+        /// Shared by the grid socket snap and the variable-port plan so a hull pipe and a
+        /// world pipe are judged by one rule.
+        /// </summary>
+        private static bool PipeFitsAt(PipeFamily family, Vector3 position, Quaternion rotation, GridBlock host)
+        {
+            var variant = VoxelEngine.Fluids.LiquidPipeSelection.Variant;
+            int steps = VoxelEngine.Fluids.LiquidPipeSelection.StraightLength;
+            Object mate = null;
+            if (VoxelEngine.Fluids.PipeSnap.IsBlocked(family, variant, steps, position, rotation,
+                    ~0, host != null ? host.transform : null, mate, true)) return false;
+            return !VoxelEngine.Fluids.PipeSnap.OverlapsPipe(family, variant, steps, position,
+                rotation, mate, true);
         }
 
         private bool TryFindNearestNamedPort(Transform root, string[] names, Vector3 hitPoint, out Transform port)

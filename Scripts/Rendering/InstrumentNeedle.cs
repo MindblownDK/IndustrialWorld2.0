@@ -31,6 +31,11 @@ namespace VoxelEngine.Rendering
         private float _primaryFullScale = 1f;
         private float _secondaryFullScale = 1f;
         private bool _registered;
+        private float _writtenPrimary = float.NaN;
+        private float _writtenSecondary = float.NaN;
+
+        /// <summary>A pointer this close to its target has nothing left to draw.</summary>
+        private const float SettledDegrees = 0.05f;
 
         /// <summary>
         /// Builds the pointer pair under <paramref name="parent"/>. Pivots and the dial
@@ -70,6 +75,8 @@ namespace VoxelEngine.Rendering
             needle._primary = needle.CreatePointer("Pointer_Primary", pivotPrimary, primaryLength, false);
             needle._secondary = needle.CreatePointer("Pointer_Secondary", pivotSecondary, secondaryLength, true);
             needle.ApplyRotation();
+            needle._writtenPrimary = needle._primaryAngle;
+            needle._writtenSecondary = needle._secondaryAngle;
             return needle;
         }
 
@@ -123,7 +130,14 @@ namespace VoxelEngine.Rendering
             float k = 1f - Mathf.Exp(-EaseRate * dt);
             _primaryAngle = Mathf.Lerp(_primaryAngle, _primaryTarget, k);
             _secondaryAngle = Mathf.Lerp(_secondaryAngle, _secondaryTarget, k);
+            // A settled pointer is a still pointer: it writes no transform at all, so a gauge
+            // standing on a steady line costs an exp() and two compares per frame and nothing
+            // else. It writes again the moment a reading moves.
+            if (Mathf.Abs(_primaryAngle - _writtenPrimary) < SettledDegrees
+                && Mathf.Abs(_secondaryAngle - _writtenSecondary) < SettledDegrees) return;
             ApplyRotation();
+            _writtenPrimary = _primaryAngle;
+            _writtenSecondary = _secondaryAngle;
         }
 
         private void ApplyRotation()
@@ -148,9 +162,12 @@ namespace VoxelEngine.Rendering
 
         private void OnEnable()
         {
-            // A placement ghost is instantiated with its behaviours still attached; an
-            // instrument on a ghost would otherwise register itself for a single frame.
+            // A placement ghost carries its behaviours, and its pointers are mounted after the
+            // instantiate flag has already been cleared - so both signals are checked. An
+            // instrument on a ghost must never register, never sample and never start the
+            // ticker: that preview follows the crosshair and is rebuilt on every wheel turn.
             if (VoxelEngine.Building.BuildSystem.IsCreatingGhost) return;
+            if (VoxelEngine.Building.BuildSystem.IsGhostHierarchy(transform)) return;
             if (!Application.isPlaying) return;
 
             // One clock for the whole system: the pipe ticker already exists, so an instrument

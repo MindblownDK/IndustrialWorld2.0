@@ -402,6 +402,13 @@ namespace VoxelEngine.Power
                 return;
             }
 
+            // A ghost gets the dial faces and the pip, never the moving parts.
+            if (VoxelEngine.Building.BuildSystem.IsGhostHierarchy(transform))
+            {
+                DestroyInstrument();
+                return;
+            }
+
             EnergyPipeMeshBuilder.GetWattmeterDials(out Vector3 voltPivot, out Vector3 wattPivot,
                 out Vector3 normal, out float pointerLength);
             if (_meterNeedles == null)

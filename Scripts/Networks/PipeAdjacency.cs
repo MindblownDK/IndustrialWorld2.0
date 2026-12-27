@@ -273,6 +273,9 @@ namespace VoxelEngine.Networks
                 for (int k = 1; k <= maxCells; k++)
                 {
                     Vector3 centre = origin + dir * (step * k);
+#if UNITY_EDITOR
+                    VoxelEngine.Fluids.PipeFlowDriver.NoteProbe();
+#endif
                     int count = Physics.OverlapSphereNonAlloc(centre, radius, buffer,
                         ~0, QueryTriggerInteraction.Collide);
                     for (int i = 0; i < count; i++)

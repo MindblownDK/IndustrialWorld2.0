@@ -76,33 +76,104 @@ namespace VoxelEngine.GridSystem
         public float AvailableLiquidFor(GridBlock endpoint, LiquidType type)
         {
             float total = 0f;
-            foreach (var tank in CachedTanks(endpoint, type, requireExistingType: true))
+            var tanks = CachedTanks(endpoint, type, requireExistingType: true);
+            for (int i = 0; i < tanks.Count; i++)
+            {
+                GridLiquidTank tank = tanks[i];
+                if (!IsDrawableNow(tank, type, requireType: true)) continue;
                 total += Mathf.Max(0f, tank.stored);
-            CollectBridgedClassicTanks(endpoint, type, forDraw: true, s_bridgedTanks);
-            foreach (var tank in s_bridgedTanks)
-                total += Mathf.Max(0f, tank.StoredLitres);
+            }
+            var classic = ClassicTanks(endpoint, type, forDraw: true);
+            for (int i = 0; i < classic.Count; i++) total += Mathf.Max(0f, classic[i].StoredLitres);
             return total;
         }
 
         public float SpaceForLiquidFrom(GridBlock endpoint, LiquidType type)
         {
             float total = 0f;
-            foreach (var tank in CachedTanks(endpoint, type, requireExistingType: false))
+            var tanks = CachedTanks(endpoint, type, requireExistingType: false);
+            for (int i = 0; i < tanks.Count; i++)
+            {
+                GridLiquidTank tank = tanks[i];
+                if (!IsDrawableNow(tank, type, requireType: false)) continue;
                 total += Mathf.Max(0f, tank.capacity - tank.stored);
-            CollectBridgedClassicTanks(endpoint, type, forDraw: false, s_bridgedTanks);
-            foreach (var tank in s_bridgedTanks)
-                total += Mathf.Max(0f, tank.capacityLitres - tank.StoredLitres);
+            }
+            var classic = ClassicTanks(endpoint, type, forDraw: false);
+            for (int i = 0; i < classic.Count; i++)
+                total += Mathf.Max(0f, classic[i].capacityLitres - classic[i].StoredLitres);
             return total;
         }
 
         private static readonly Dictionary<long, (float time, List<GridLiquidTank> tanks)> s_tankCache = new();
-        private const float TankCacheTtl = 0.15f;
+
+        /// <summary>
+        /// One answered plumbing question, held until the plumbing actually changes. A grid
+        /// pipe is its own GridBlock, so a per-endpoint time-to-live cache was re-walking the
+        /// whole hull once per pipe per service per tick - which is where fifteen thousand
+        /// overlap probes in a single frame came from. An answer now remembers which blocks
+        /// it covers, so every other pipe on the same run reads it instead of repeating it.
+        /// </summary>
+        private sealed class Plumbing
+        {
+            public GridEntity Grid;
+            public LiquidType Type;
+            public bool RequireExistingType;
+            public readonly List<GridLiquidTank> Tanks = new List<GridLiquidTank>(8);
+            public readonly List<VoxelEngine.Fluids.WaterTank> Classic =
+                new List<VoxelEngine.Fluids.WaterTank>(4);
+            public readonly HashSet<GridBlock> Members = new HashSet<GridBlock>();
+        }
+
+        private static readonly List<Plumbing> s_plumbing = new List<Plumbing>(8);
+        private static readonly List<GridLiquidTank> s_noTanks = new List<GridLiquidTank>(0);
+        private static readonly List<VoxelEngine.Fluids.WaterTank> s_noClassic =
+            new List<VoxelEngine.Fluids.WaterTank>(0);
+        private static readonly Dictionary<GridBlock, VoxelEngine.Fluids.WaterPipe> s_pipeOfBlock =
+            new Dictionary<GridBlock, VoxelEngine.Fluids.WaterPipe>(64);
         private static long TankCacheKey(GridBlock endpoint, LiquidType type, bool forOutput)
         {
             var id = endpoint != null ? endpoint.GetEntityId().GetHashCode() : 0;
             return ((long)id << 16) ^ ((long)(int)type << 1) ^ (forOutput ? 1L : 0L);
         }
-        public void SetDirty() => s_tankCache.Clear();
+        /// <summary>
+        /// The plumbing changed - a pipe, tank, machine or port was placed, rotated or
+        /// removed. This is the ONLY thing that invalidates reachability, so the walks below
+        /// run on a topology change and never on a frame.
+        /// </summary>
+        public void SetDirty()
+        {
+            s_tankCache.Clear();
+            s_bridgeCache.Clear();
+            s_plumbing.Clear();
+            s_pipeOfBlock.Clear();
+        }
+
+        /// <summary>Play Mode without domain reload must not keep any plumbing answer alive.</summary>
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetStatics()
+        {
+            s_tankCache.Clear();
+            s_bridgeCache.Clear();
+            s_plumbing.Clear();
+            s_pipeOfBlock.Clear();
+            s_visitedPipes.Clear();
+            s_walkedPipes.Clear();
+            s_classicSeeds.Clear();
+            s_classicVisited.Clear();
+            s_classicQueue.Clear();
+        }
+
+        /// <summary>A pipe block joined the hull. Registered once, on enable.</summary>
+        public static void NotePipe(GridBlock block, VoxelEngine.Fluids.WaterPipe pipe)
+        {
+            if (block != null && pipe != null) s_pipeOfBlock[block] = pipe;
+        }
+
+        /// <summary>A pipe block left the hull.</summary>
+        public static void ForgetPipe(GridBlock block)
+        {
+            if (block != null) s_pipeOfBlock.Remove(block);
+        }
 
         public float DrawLiquidFor(GridBlock endpoint, LiquidType type, float litres)
         {
@@ -116,18 +187,21 @@ namespace VoxelEngine.GridSystem
                 == VoxelEngine.Networking.SessionMode.Client) return 0f;
             if (litres <= 0f) return 0f;
             float drawn = 0f;
-            foreach (var tank in CachedTanks(endpoint, type, requireExistingType: true))
+            var tanks = CachedTanks(endpoint, type, requireExistingType: true);
+            for (int i = 0; i < tanks.Count; i++)
             {
                 if (drawn >= litres) break;
+                GridLiquidTank tank = tanks[i];
+                if (!IsDrawableNow(tank, type, requireType: true)) continue;
                 drawn += tank.Remove(litres - drawn);
             }
             if (drawn < litres)
             {
-                CollectBridgedClassicTanks(endpoint, type, forDraw: true, s_bridgedTanks);
-                foreach (var tank in s_bridgedTanks)
+                var bridged = ClassicTanks(endpoint, type, forDraw: true);
+                for (int i = 0; i < bridged.Count; i++)
                 {
                     if (drawn >= litres) break;
-                    drawn += tank.TakeSome(type, litres - drawn);
+                    drawn += bridged[i].TakeSome(type, litres - drawn);
                 }
             }
             return drawn;
@@ -145,20 +219,23 @@ namespace VoxelEngine.GridSystem
                 == VoxelEngine.Networking.SessionMode.Client) return 0f;
             if (litres <= 0f) return 0f;
             float filled = 0f;
-            foreach (var tank in CachedTanks(endpoint, type, requireExistingType: false))
+            var tanks = CachedTanks(endpoint, type, requireExistingType: false);
+            for (int i = 0; i < tanks.Count; i++)
             {
                 if (filled >= litres) break;
+                GridLiquidTank tank = tanks[i];
+                if (!IsDrawableNow(tank, type, requireType: false)) continue;
                 if (tank.liquidType != type && tank.stored > 0.001f) continue;
                 if (tank.stored <= 0.001f) tank.liquidType = type;
                 filled += tank.Add(litres - filled);
             }
             if (filled < litres)
             {
-                CollectBridgedClassicTanks(endpoint, type, forDraw: false, s_bridgedTanks);
-                foreach (var tank in s_bridgedTanks)
+                var bridged = ClassicTanks(endpoint, type, forDraw: false);
+                for (int i = 0; i < bridged.Count; i++)
                 {
                     if (filled >= litres) break;
-                    filled += tank.AddSome(type, litres - filled);
+                    filled += bridged[i].AddSome(type, litres - filled);
                 }
             }
             // If tanks are full and liquid is combustible, dump surplus to reachable flare stacks
@@ -170,13 +247,12 @@ namespace VoxelEngine.GridSystem
         }
 
         private const int ClassicWalkCap = 512;
-        private static readonly List<VoxelEngine.Fluids.WaterTank> s_bridgedTanks = new(8);
         private static readonly List<Vector3> s_classicSeeds = new(8);
         private static readonly HashSet<VoxelEngine.Fluids.WaterPipe> s_classicVisited = new();
         private static readonly Queue<VoxelEngine.Fluids.WaterPipe> s_classicQueue = new();
         private static readonly Collider[] s_classicProbe = new Collider[32];
 
-        private const float BridgeCacheTtl = 0.6f;
+        // No time-to-live: the bridge answer is cleared by SetDirty along with everything else.
         private static readonly Dictionary<long, (float time, List<VoxelEngine.Fluids.WaterTank> tanks)> s_bridgeCache = new();
 
         private static void CollectBridgedClassicTanks(GridBlock endpoint, LiquidType type,
@@ -186,10 +262,12 @@ namespace VoxelEngine.GridSystem
             if (endpoint == null) return;
 
             long key = ((long)endpoint.GetEntityId().GetHashCode() << 8) ^ (((long)(int)type << 1) | (forDraw ? 1L : 0L));
-            if (s_bridgeCache.TryGetValue(key, out var cached)
-                && Time.time - cached.time < BridgeCacheTtl)
+            if (s_bridgeCache.TryGetValue(key, out var cached))
             {
-                cached.tanks.RemoveAll(t => t == null);
+                // A destroyed tank is dropped without a lambda: this runs off the frame path,
+                // but a per-call closure is still a per-call allocation.
+                for (int i = cached.tanks.Count - 1; i >= 0; i--)
+                    if (cached.tanks[i] == null) cached.tanks.RemoveAt(i);
                 for (int i = 0; i < cached.tanks.Count; i++) outTanks.Add(cached.tanks[i]);
                 return;
             }
@@ -223,12 +301,16 @@ namespace VoxelEngine.GridSystem
             for (int c = 0; c < s_classicSeeds.Count; c++)
             {
                 float radius = c < s_classicSeeds.Count - 1 ? cs * 1.6f : endpoint.EffectiveCellSize * 1.35f;
+#if UNITY_EDITOR
+                VoxelEngine.Fluids.PipeFlowDriver.NoteProbe();
+#endif
                 int hitCount = Physics.OverlapSphereNonAlloc(s_classicSeeds[c], radius, s_classicProbe, ~0, QueryTriggerInteraction.Collide);
                 for (int i = 0; i < hitCount; i++)
                 {
                     var col = s_classicProbe[i];
                     if (col == null) continue;
-                    var pipe = col.GetComponentInParent<VoxelEngine.Fluids.WaterPipe>();
+                    if (!col.TryGetComponent(out VoxelEngine.Fluids.WaterPipe pipe))
+                        pipe = col.GetComponentInParent<VoxelEngine.Fluids.WaterPipe>();
                     if (pipe != null && s_classicVisited.Add(pipe)) s_classicQueue.Enqueue(pipe);
                 }
             }
@@ -266,52 +348,125 @@ namespace VoxelEngine.GridSystem
             if (usable) outTanks.Add(tank);
         }
 
+        private static LiquidType s_corridorType;
+        private static bool s_corridorForDraw;
+        private static List<VoxelEngine.Fluids.WaterTank> s_corridorOut;
+        private static readonly System.Func<Collider, bool> s_corridorVisit = VisitClassicCorridor;
+
+        private static bool VisitClassicCorridor(Collider col)
+        {
+            if (col == null) return false;
+            if (!col.TryGetComponent(out VoxelEngine.Fluids.WaterTank tank))
+                tank = col.GetComponentInParent<VoxelEngine.Fluids.WaterTank>();
+            if (tank != null) TryAddBridgedTank(tank, s_corridorType, s_corridorForDraw, s_corridorOut);
+            return false;
+        }
+
         private static void ProbeClassicTankCorridor(VoxelEngine.Fluids.WaterPipe pipe, LiquidType type,
             bool forDraw, List<VoxelEngine.Fluids.WaterTank> outTanks)
         {
             if (pipe == null) return;
-            var block = pipe.GetComponentInParent<GridBlock>();
+            var block = pipe.GetGridBlock();
             float step = block != null && block.Grid != null
                 ? block.Grid.gridSize.CellSize()
                 : PipeAdjacency.DefaultGridSize;
             Transform frame = block != null && block.Grid != null ? block.Grid.transform : null;
+            // A static handler, not a closure: the old lambda allocated a delegate and a
+            // capture object per pipe per walk, and the two GetComponent calls per collider
+            // - both mostly failing - are what filled the editor log's null-miss counter.
+            s_corridorType = type;
+            s_corridorForDraw = forDraw;
+            s_corridorOut = outTanks;
             PipeAdjacency.ProbeCardinal(pipe.transform.position, frame, step, 5,
-                s_classicRowProbe, col =>
-                {
-                    var tank = col.GetComponent<VoxelEngine.Fluids.WaterTank>();
-                    if (tank == null) tank = col.GetComponentInParent<VoxelEngine.Fluids.WaterTank>();
-                    if (tank != null) TryAddBridgedTank(tank, type, forDraw, outTanks);
-                    return false;
-                }, radiusScale: 2.2f);
+                s_classicRowProbe, s_corridorVisit, radiusScale: 2.2f);
         }
 
         private static readonly List<Vector3> s_endpointPoints = new(8);
 
-        private IEnumerable<GridLiquidTank> CachedTanks(GridBlock endpoint, LiquidType type, bool requireExistingType)
+        /// <summary>
+        /// The answer for this endpoint, built on first ask and then shared by every block on
+        /// the same run. Returns the answer's own list - no copy, no shared scratch buffer, so
+        /// a readout can never see a buffer another readout is halfway through refilling.
+        /// </summary>
+        private static Plumbing ResolvePlumbing(GridBlock endpoint, LiquidType type, bool requireExistingType)
         {
-            long key = TankCacheKey(endpoint, type, requireExistingType);
-            if (s_tankCache.TryGetValue(key, out var cached) && Time.time - cached.time < TankCacheTtl)
+            if (endpoint == null) return null;
+            GridEntity grid = endpoint.Grid;
+            for (int i = 0; i < s_plumbing.Count; i++)
             {
-                for (int i = 0; i < cached.tanks.Count; i++)
-                    if (cached.tanks[i] != null) yield return cached.tanks[i];
-                yield break;
+                Plumbing known = s_plumbing[i];
+                if (known.Type != type || known.RequireExistingType != requireExistingType) continue;
+                if (!ReferenceEquals(known.Grid, grid)) continue;
+                if (!known.Members.Contains(endpoint)) continue;
+                return known;
             }
 
-            var fresh = new List<GridLiquidTank>(8);
+            var answer = new Plumbing
+            {
+                Grid = grid,
+                Type = type,
+                RequireExistingType = requireExistingType
+            };
+            answer.Members.Add(endpoint);
+            s_walkedPipes.Clear();
             foreach (var tank in ConnectedTanks(endpoint, type, requireExistingType))
-                if (tank != null) fresh.Add(tank);
-            s_tankCache[key] = (Time.time, fresh);
-            for (int i = 0; i < fresh.Count; i++)
-                yield return fresh[i];
+            {
+                if (tank == null) continue;
+                answer.Tanks.Add(tank);
+                if (tank.TryGetComponent(out GridBlock block)) answer.Members.Add(block);
+            }
+            for (int i = 0; i < s_walkedPipes.Count; i++) answer.Members.Add(s_walkedPipes[i]);
+
+            // The bridged world tanks are part of the same answer: a hull run can draw through
+            // its own pipes into a tank that is not a grid block, and that corridor walk is
+            // the single most expensive thing in the plumbing system. It runs here, once per
+            // run per topology change, and never inside a readout.
+            CollectBridgedClassicTanks(endpoint, type, requireExistingType, answer.Classic);
+
+            s_plumbing.Add(answer);
+            return answer;
         }
 
-        private IEnumerable<GridLiquidTank> ConnectedTanks(GridBlock endpoint, LiquidType type, bool requireExistingType)
+        /// <summary>
+        /// Is this tank usable for this service right now? Reachability is the cached part;
+        /// the tank's own state is read at the moment of the transfer, so a drained, retyped,
+        /// disabled or stockpiled tank drops out immediately instead of at the next rebuild.
+        /// </summary>
+        private static bool IsDrawableNow(GridLiquidTank tank, LiquidType type, bool requireType)
+        {
+            if (tank == null || !tank.Enabled) return false;
+            if (tank.mode == GridTankMode.Stockpile) return false;
+            if (requireType) return tank.liquidType == type;
+            return tank.liquidType == type || tank.stored <= 0.001f;
+        }
+
+        private static List<GridLiquidTank> CachedTanks(GridBlock endpoint, LiquidType type,
+            bool requireExistingType)
+        {
+            var answer = ResolvePlumbing(endpoint, type, requireExistingType);
+            return answer != null ? answer.Tanks : s_noTanks;
+        }
+
+        /// <summary>The bridged world tanks of the endpoint's run, walked once per topology.</summary>
+        private static List<VoxelEngine.Fluids.WaterTank> ClassicTanks(GridBlock endpoint,
+            LiquidType type, bool forDraw)
+        {
+            var answer = ResolvePlumbing(endpoint, type, forDraw);
+            return answer != null ? answer.Classic : s_noClassic;
+        }
+
+        /// <summary>Pipe blocks the last component walk visited, so an answer knows its run.</summary>
+        private static readonly List<GridBlock> s_walkedPipes = new List<GridBlock>(64);
+        private static readonly HashSet<GridBlock> s_visitedPipes = new HashSet<GridBlock>();
+
+        private static IEnumerable<GridLiquidTank> ConnectedTanks(GridBlock endpoint, LiquidType type, bool requireExistingType)
         {
             var grid = endpoint != null ? endpoint.Grid : null;
             if (grid == null) yield break;
 
             float cs = grid.gridSize.CellSize();
-            var visitedPipes = new HashSet<GridBlock>();
+            var visitedPipes = s_visitedPipes;
+            visitedPipes.Clear();
             var yieldedTanks = new HashSet<GridLiquidTank>();
             var corridorTanks = new List<GridLiquidTank>(4);
             var queue = new Queue<GridBlock>();
@@ -321,6 +476,7 @@ namespace VoxelEngine.GridSystem
                 if (pipe == null || WrenchBlacklist.IsBlocked(endpoint.gameObject, pipe.gameObject)
                     || !visitedPipes.Add(pipe)) return;
                 queue.Enqueue(pipe);
+                s_walkedPipes.Add(pipe);
             }
 
             CollectPlumbingPoints(endpoint, s_endpointPoints);
@@ -341,13 +497,13 @@ namespace VoxelEngine.GridSystem
                 {
                     if (IsLiquidPipe(adjacent)
                         && !WrenchBlacklist.IsBlocked(pipeBlock.gameObject, adjacent.gameObject)
-                        && visitedPipes.Add(adjacent)) queue.Enqueue(adjacent);
+                        && visitedPipes.Add(adjacent)) { queue.Enqueue(adjacent); s_walkedPipes.Add(adjacent); }
                 }
                 foreach (var pipe in ProximityBlocks(grid, pipeBlock, cs, liquidOnly: true))
                 {
                     if (!AreDetailPipesCardinalLinked(grid, pipeBlock, pipe)) continue;
                     if (!WrenchBlacklist.IsBlocked(pipeBlock.gameObject, pipe.gameObject)
-                        && visitedPipes.Add(pipe)) queue.Enqueue(pipe);
+                        && visitedPipes.Add(pipe)) { queue.Enqueue(pipe); s_walkedPipes.Add(pipe); }
                 }
 
                 foreach (var adjacent in UnifiedGridTopology.AdjacentBlocks(grid, pipeBlock))
@@ -442,10 +598,21 @@ namespace VoxelEngine.GridSystem
             var water = pipe.GetComponentInChildren<VoxelEngine.Fluids.WaterPipe>(true);
             if (water != null)
             {
-                // Cheapest test first: a flange plugged into one of the target's own cells.
+                // 21.4.1: two pipes are one run only when they are joined flange to flange.
+                // A cell-centre proximity guess broke a real chain into islands - a 1 m
+                // segment puts its far port exactly one cell from its own pivot, so no
+                // segment ever "reached" the next one and nothing arrived at the engine.
+                var endpointPipe = endpoint != null
+                    ? endpoint.GetComponentInChildren<VoxelEngine.Fluids.WaterPipe>(true)
+                    : null;
+                if (endpointPipe != null)
+                    return VoxelEngine.Fluids.PipeSnap.PipesMated(endpointPipe, water);
+
+                // A flange seated flat on one of the target's own exterior faces, or plugged
+                // into one of its own cells, or on an authored socket.
+                if (VoxelEngine.Fluids.PipeSnap.FlangeMeetsBlockFace(water, points, cs)) return true;
                 for (int i = 0; i < points.Count; i++)
                     if (VoxelEngine.Fluids.PipeSnap.IsPluggedIntoCell(water, points[i], cs)) return true;
-                // Then the authored sockets, which cost a child scan.
                 return PipeMatesPublishedPort(water, endpoint);
             }
 
@@ -467,6 +634,10 @@ namespace VoxelEngine.GridSystem
                 Vector3 fallback = child.position - rootPos;
                 Vector3 outward = VoxelEngine.Maritime.MaritimePorts.PortOutwardWorld(child,
                     fallback.sqrMagnitude > 1e-6f ? fallback.normalized : Vector3.up);
+                // An authored facing that came out inverted would make a correctly seated
+                // pipe read as "not mated" and silently starve the machine it feeds.
+                if (fallback.sqrMagnitude > 1e-6f && Vector3.Dot(outward, fallback) < 0f)
+                    outward = -outward;
                 if (VoxelEngine.Fluids.PipeSnap.IsPluggedIntoSocket(water, child.position, outward)) return true;
             }
             return false;
@@ -536,8 +707,10 @@ namespace VoxelEngine.GridSystem
         {
             dst.Clear();
             if (endpoint == null || endpoint.Grid == null) return;
-            foreach (var tank in CachedTanks(endpoint, type, requireExistingType: false))
+            var tanks = CachedTanks(endpoint, type, requireExistingType: false);
+            for (int i = 0; i < tanks.Count; i++)
             {
+                GridLiquidTank tank = tanks[i];
                 if (tank == null) continue;
                 // An empty tank carries no type, so it used to answer for every service at
                 // once: one 0 L hull tank rendered as a fuel row AND a coolant row, which is
@@ -566,12 +739,16 @@ namespace VoxelEngine.GridSystem
                 : (isDetail
                     ? Mathf.Max(GridSize.Large.CellSize() * 1.5f, 3.25f)
                     : Mathf.Max(originCell, GridSize.Small.CellSize()) * 2.0f);
+#if UNITY_EDITOR
+            VoxelEngine.Fluids.PipeFlowDriver.NoteProbe();
+#endif
             int hitCount = Physics.OverlapSphereNonAlloc(origin.transform.position, radius, s_liquidProbe, ~0, QueryTriggerInteraction.Collide);
             for (int i = 0; i < hitCount; i++)
             {
                 var col = s_liquidProbe[i];
                 if (col == null) continue;
-                var block = col.GetComponentInParent<GridBlock>();
+                if (!col.TryGetComponent(out GridBlock block))
+                    block = col.GetComponentInParent<GridBlock>();
                 if (block == null || block == origin || block.Grid != grid) continue;
                 if (liquidOnly && !IsLiquidPipe(block)) continue;
                 if (s_proximityResult.Contains(block)) continue;
@@ -624,9 +801,27 @@ namespace VoxelEngine.GridSystem
             string[] portPrefixes, float detailStep)
             => PipeReachesTank(pipe, tank, detailStep > 0.0001f ? detailStep : GridSize.Small.CellSize());
 
+        /// <summary>
+        /// Is this block a liquid pipe? Answered from the registry a pipe fills on enable,
+        /// and from ONE cached resolve otherwise - never from a fresh child scan inside a
+        /// walk. A block that is not a pipe remembers that too, until the plumbing changes.
+        /// </summary>
         private static bool IsLiquidPipe(GridBlock block)
         {
-            return block != null && block.GetComponentInChildren<VoxelEngine.Fluids.WaterPipe>(true) != null;
+            if (block == null) return false;
+            // A stored null is a real answer - "not a pipe" - and it stays answered until
+            // SetDirty. Re-resolving it would repeat the child scan this cache exists to avoid.
+            if (s_pipeOfBlock.TryGetValue(block, out VoxelEngine.Fluids.WaterPipe cached))
+                return cached != null;
+
+            if (block.TryGetComponent(out VoxelEngine.Fluids.WaterPipe own))
+            {
+                s_pipeOfBlock[block] = own;
+                return true;
+            }
+            var found = block.GetComponentInChildren<VoxelEngine.Fluids.WaterPipe>(true);
+            s_pipeOfBlock[block] = found;
+            return found != null;
         }
 
         /// <summary>True when a flare stack reachable from this endpoint can destroy liquid right now.</summary>

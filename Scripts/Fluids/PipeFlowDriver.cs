@@ -34,6 +34,21 @@ namespace VoxelEngine.Fluids
         private static Runner s_runner;
         private static float s_slowAt;
 
+#if UNITY_EDITOR
+        // Play Mode guardrail. Steady state has to stay silent: it only speaks up when a tick
+        // both costs real time and hits the physics scene, which is the exact shape of the
+        // regression that made the pipe ticker the most expensive Update in the frame.
+        private const int ProbeBudget = 50;
+        private const float TickBudgetMs = 4f;
+        private const float ReportSeconds = 2f;
+        private static int s_probes;
+        private static float s_nextReport;
+        private static string s_lastReport;
+
+        /// <summary>Counts one physics query on the fluid path. Editor builds only.</summary>
+        public static void NoteProbe() => s_probes++;
+#endif
+
         /// <summary>
         /// Adds or removes one user of a flowing cargo material. A material is only scrolled
         /// while at least one pipe is actually moving cargo through it, so an idle factory
@@ -58,6 +73,11 @@ namespace VoxelEngine.Fluids
         {
             s_flowing.Clear();
             s_slowAt = 0f;
+#if UNITY_EDITOR
+            s_probes = 0;
+            s_nextReport = 0f;
+            s_lastReport = null;
+#endif
             InstrumentDriver.Reset();
             if (s_runner != null)
             {
@@ -88,6 +108,10 @@ namespace VoxelEngine.Fluids
         {
             private void Update()
             {
+#if UNITY_EDITOR
+                s_probes = 0;
+                float startedAt = Time.realtimeSinceStartup;
+#endif
                 float now = Time.unscaledTime;
                 bool slow = false;
                 if (now - s_slowAt >= SlowSeconds)
@@ -106,8 +130,25 @@ namespace VoxelEngine.Fluids
                 // has no glass core, so it registers no flow material at all.
                 if (Application.isPlaying) PipeRupture.Tick(Time.deltaTime);
 
-                if (s_flowing.Count == 0) return;
-                Scroll(Time.unscaledDeltaTime);
+                if (s_flowing.Count > 0) Scroll(Time.unscaledDeltaTime);
+
+#if UNITY_EDITOR
+                float spentMs = (Time.realtimeSinceStartup - startedAt) * 1000f;
+                if ((s_probes > ProbeBudget || spentMs > TickBudgetMs)
+                    && now >= s_nextReport)
+                {
+                    s_nextReport = now + ReportSeconds;
+                    string report = "PipeFlowDriver slow tick: " + s_probes + " physics queries, "
+                        + spentMs.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)
+                        + " ms";
+                    // Once per report window, and only when the string actually changed shape.
+                    if (report != s_lastReport)
+                    {
+                        s_lastReport = report;
+                        Debug.LogWarning("[21.4.2] " + report + " - plumbing work is running on a frame.");
+                    }
+                }
+#endif
             }
         }
 
@@ -151,6 +192,10 @@ namespace VoxelEngine.Fluids
 
         private static void SlowTick()
         {
+            // One snapshot per run, opened once and shared by the cargo scan and by every
+            // gauge that samples on this tick - the reason a hull full of gauges costs one
+            // tank walk instead of one per instrument.
+            PipeTelemetry.BeginTick();
             WaterPipe.RefreshCarriedCargo();
             VoxelEngine.Gas.GasPipe.RefreshCarriedCargo();
             PipeRupture.SlowTick();

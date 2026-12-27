@@ -81,6 +81,8 @@ namespace VoxelEngine.Gas
         private MeshRenderer _coreRenderer;
         private Material _coreMaterial;
         private InstrumentNeedle _gauge;
+        // Resolved once, on wake, so a readout never does a parent lookup per tick.
+        private GridBlock _gridBlock;
         private bool _flowRegistered;
 
         private void Awake()
@@ -100,7 +102,16 @@ namespace VoxelEngine.Gas
                 PurgeLegacyVisuals();
                 RebuildVisuals();
             }
-            if (!All.Contains(this)) All.Add(this);
+            // A placement ghost is a preview, not a pipe: it is never a snap target and never
+            // a cargo reader.
+            if (!VoxelEngine.Building.BuildSystem.IsCreatingGhost
+                && !VoxelEngine.Building.BuildSystem.IsGhostHierarchy(transform)
+                && !All.Contains(this))
+            {
+                All.Add(this);
+                _gridBlock = ResolveGridBlock();
+                GridGasNetwork.Instance?.SetDirty();
+            }
 
             if (VoxelEngine.Building.BuildSystem.IsCreatingGhost) return;
             GasNetwork.EnsureInstance();
@@ -111,6 +122,7 @@ namespace VoxelEngine.Gas
         {
             All.Remove(this);
             GasNetwork.Instance?.Unregister(this);
+            GridGasNetwork.Instance?.SetDirty();
         }
 
         private void OnDestroy()
@@ -280,6 +292,12 @@ namespace VoxelEngine.Gas
                 return;
             }
             if (_body == null) return;
+            // A ghost gets the printed face and the pane, never the moving parts.
+            if (VoxelEngine.Building.BuildSystem.IsGhostHierarchy(transform))
+            {
+                DestroyInstrument();
+                return;
+            }
             if (!LiquidPipeMeshBuilder.TryGetGaugeDial(family,
                     out Vector3 pivot, out Vector3 normal, out float primaryLength, out float secondaryLength))
                 return;
@@ -372,24 +390,25 @@ namespace VoxelEngine.Gas
                 }
             }
 
-            var gridNetwork = GridGasNetwork.Instance;
-            var gridBlock = GetGridBlock();
-            if (gridNetwork == null || gridBlock == null) return;
-
-            for (int i = 0; i < ServiceTypes.Length; i++)
-            {
-                if (gridNetwork.AvailableGasFor(gridBlock, ServiceTypes[i]) <= 0.01f) continue;
-                gas = ServiceTypes[i];
-                charged = true;
-                return;
-            }
+            // One sweep per endpoint per slow tick, shared with the instruments.
+            GridBlock gridBlock = GetGridBlock();
+            if (gridBlock == null) return;
+            if (!VoxelEngine.Fluids.PipeTelemetry.TryReadGridGas(gridBlock, out GasType found, out float stored)) return;
+            if (stored <= 0.01f) return;
+            gas = found;
+            charged = true;
         }
 
         internal GridBlock GetGridBlock()
         {
-            var block = GetComponent<GridBlock>();
-            if (block == null) block = GetComponentInParent<GridBlock>();
-            return block;
+            if (_gridBlock == null) _gridBlock = ResolveGridBlock();
+            return _gridBlock;
+        }
+
+        private GridBlock ResolveGridBlock()
+        {
+            if (TryGetComponent(out GridBlock own)) return own;
+            return GetComponentInParent<GridBlock>();
         }
 
         /// <summary>
