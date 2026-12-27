@@ -1,9 +1,52 @@
 # IndustrialCrusaders — Changelog
 
 **Branch:** `Dev`  
-**Current Version:** `20.0.2`
+**Current Version:** `21.0.0`
 
 All release notes are maintained here so `Roadmap.md` remains focused on planned work and execution status.
+
+### [21.0.0] One Universal Pipe: Shape Set, Length Contract, Shared Materials
+
+**Type:** MAJOR (opens the universal pipe system; stage 1 of four). The liquid pipe finally has a shape vocabulary of its own - seven fittings, the same discrete length contract the energy pipe already uses, and four shared material groups per mesh - so grids and world-placed runs can be built from one set of parts. Placement is untouched in this round, so an existing world still loads; the breaking switch lands with stage 3.
+
+**GitHub title:** `[21.0.0] Universal pipe stage 1: seven shapes, length contract, shared materials`
+
+#### Added
+
+- **`Fluids/LiquidPipeDefinition`** — the liquid twin of `Power/ElectricalPipeDefinition`: display name, tier tint, auto-connect radius, constant barrel radius, and the discrete `MinStraightSteps = 1` / `MaxStraightSteps = 5` contract that the V + scroll binding will drive. Its `family` field reuses the existing `PipeFamily` enum from `Maritime/MaritimeVariablePorts` rather than inventing a second service enum, so a pipe and a machine port already agree on what may mate with them. `BandColorFor` holds the muted service palette: amber-ochre for fuel and hydrocarbon, steel-blue for water, desaturated teal for marine coolant, slate for gas.
+- **`Fluids/LiquidPipeSelection`** — the player-facing shape and straight-length state, deliberately identical in shape to `Power/EnergyPipeSelection` so `BuildSystem` and `GridBuilder` can read either without special cases. Reset on `RuntimeInitializeLoadType.SubsystemRegistration`, so Play Mode without domain reload never keeps a stale held shape.
+- **`Fluids/LiquidPipeMeshBuilder`** — seven procedural fittings built from one geometry core: `Straight` (1-5 m), `ElbowRight`, `ElbowUp`, `Tee`, `Cross`, `EndCap` (bolted termination with a machined stepped dome and a six-stud ring) and `ValveCoupler` (casting plus sight-glass band). Elbows are a quarter circle sampled through a **Bishop-framed sweep**, so the bend is constant diameter with no pinch and no twist; every flange is a machined body with both faces closed, a dark rubber gasket ring and six studs, and open ends terminate in a bolted cap. `GetLocalEndpoints` publishes each variant's port positions and normals from the same numbers the mesh is built from, so the shape wheel and the topology hookup will never re-derive geometry.
+- **Four shared material groups per mesh** — every build writes shell / trim / gasket / band into four submeshes, and the caller assigns four cached materials. No pipe creates a material instance, all scales are positive, and each face passes through a single `AddTri` that flips winding to face the intended surface normal, so no winding convention is guessed anywhere.
+
+#### Notes
+
+- Placement is unchanged in this round: the existing pipe block and both topology authorities (`GridLiquidNetwork` on grids, `FluidNetworkManager` off them) are untouched, so **no fresh save is required yet**. The breaking placement change arrives with stage 3.
+- Gas will share this exact geometry set: the only gas-specific rule is the `PipeFamily` field, which is already on the definition.
+
+---
+
+### [20.0.3] The Real Grey Drum, Clamps That Wrap & A Console That Gives Way
+
+**Type:** PATCH (defect fixes following `20.0.2`; no rule change). The grey drum turned out not to be the coupling at all, the hose clamps sat off their pipe, the exhaust collector ended in an open lip, the console still overran the Equipment panel on a narrow view and listed one empty tank twice.
+
+**GitHub title:** `[20.0.3] Real drum found, clamps wrap the pipe, collector capped, console gives way`
+
+#### Fixed
+
+- **The grey drum was the bellhousing, not the coupling** (`Scripts/Maritime/EngineWorksMeshBuilder.cs`) — the rear `BellhousingCollar` lathe ran out to a **0.258** radius against a flywheel ring of 0.228, so it read as a solid grey drum wider than the flywheel and clipped across its top half. That is why shrinking the shaft collar changed nothing: the drum was never the collar. The collar is now a stepped 0.120-0.176 profile with its bolt ring pulled in to match, staying inside the flywheel it sits behind.
+- **Shaft sits on the hub, not its top edge** (`Scripts/Maritime/GridCustomEngine.cs`) — the crankshaft hub rides above the deck row a one-cell shaft occupies, so the two could never line up by grid maths alone. A compact stepped drop collar (`OutputBridge`) is now built in block-local space from the shaft row up to the measured `CrankPivot` height, with a flange where the shaft mates and a machined cap at the hub. Both endpoints are read from the rig, never assumed, so it lands on the six-bolt hub on every tier.
+- **The visible shaft mesh turns** (`Scripts/Maritime/GridDriveShaft.cs`) — the collar spun but the spline mesh it was bolted to did not. The shaft's own mesh child now rotates about its centred local Z axis, and only when its pivot already sits on the block centre, so it can rotate rather than orbit.
+- **Hose clamps wrap their pipe** (`Scripts/Maritime/EngineWorksMeshBuilder.cs`) — the clamps on the lower copper transfer pipe were positioned 12 mm outboard of the tube's straight run and their screw housings were pinned to whatever `FromToRotation` left pointing up, which is what read as a sideways clamp. They now sit on the pipe's straight run, and `AddHoseClamp` takes a housing roll so the worm-gear housing parks outboard of the tube while the band stays concentric.
+- **Exhaust collector is capped** (`Scripts/Maritime/EngineWorksMeshBuilder.cs`) — the collector ended in an open hollow lip past the last runner junction. A machined dark end disc closes it and a matching collar ring seats flush on the seam, so the glowing manifold terminates cleanly on every layout.
+- **Console never overruns the dock** (`Scripts/Maritime/MaritimeBlockUI.cs`) — the fixed 560 floor is what pushed MASSIVE I16 across the Equipment panel on a 4:3 Game view. Width is now `38%` of the viewport clamped `420-720` with a `400` floor and a hard `720` cap, so it shrinks instead of overlapping. Power and torque were also pushed a further clear 16 px below the tachometer well; the load arc is drawn to a 74 px radius inside a 188 px well, so the readout now starts below the well entirely.
+- **One tank, one row** (`Scripts/GridSystem/GridLiquidNetwork.cs`) — `CollectConnectedTanks` accepted tanks regardless of their contents, so a single empty (`LiquidType.None`) hull tank answered for fuel and coolant at once and rendered as a phantom third row, and the multi-cell corridor scan could reach one vessel through two of its own faces. The collector now lists only tanks that hold the requested service and dedupes by instance before the panel sees the list.
+
+#### Notes
+
+- No save schema change.
+- Still open: the translucent `LiquidPortMarker` orbs on a tank are authored prefab children (born by `EnsureGridTankPorts`), not leftovers from a pipe, so they need a real adjacency test before they can be pruned per face. That belongs with the connector-leg pass in `PipeVisualBuilder` and is tracked in `Roadmap.md`.
+
+---
 
 ### [20.0.2] Drivetrain Actually Turns & A Console That Fits Its Numbers
 

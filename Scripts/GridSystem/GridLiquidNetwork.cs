@@ -459,7 +459,18 @@ namespace VoxelEngine.GridSystem
             dst.Clear();
             if (endpoint == null || endpoint.Grid == null) return;
             foreach (var tank in CachedTanks(endpoint, type, requireExistingType: false))
-                if (tank != null) dst.Add(tank);
+            {
+                if (tank == null) continue;
+                // An empty tank carries no type, so it used to answer for every service at
+                // once: one 0 L hull tank rendered as a fuel row AND a coolant row, which is
+                // the phantom third tank in the supply bay. Only a tank that actually holds
+                // this service is listed; an unassigned tank is the player's to fill.
+                if (tank.liquidType != type) continue;
+                // A multi-cell corridor scan can reach the same vessel through two of its
+                // faces, so dedupe by instance before the panel ever sees the list.
+                if (dst.Contains(tank)) continue;
+                dst.Add(tank);
+            }
         }
 
         private static IEnumerable<GridBlock> ProximityBlocks(GridEntity grid, GridBlock origin, float cs, bool liquidOnly)

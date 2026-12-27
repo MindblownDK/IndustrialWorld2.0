@@ -21,6 +21,8 @@ namespace VoxelEngine.Maritime
         public float CurrentRPM { get; private set; }
 
         private Transform _coupling;
+        private Transform _bodySpin;
+        private Quaternion _bodySpinBase = Quaternion.identity;
         private Renderer _couplingRenderer;
         private Renderer _bodyRenderer;
         private bool _visualBuilt;
@@ -51,6 +53,20 @@ namespace VoxelEngine.Maritime
             _visualBuilt = true;
 
             _bodyRenderer = GetComponentInChildren<MeshRenderer>(true);
+
+            // Spin the shaft's own spline mesh as well as the collar, so the part the
+            // player actually sees turning is the part the drivetrain drives. It is only
+            // safe when that mesh's pivot already sits on the block centre - a mesh offset
+            // from the centre would orbit the block instead of rotating about its axis.
+            if (_bodyRenderer != null && _bodyRenderer.transform != transform)
+            {
+                Transform body = _bodyRenderer.transform;
+                if (body.localPosition.sqrMagnitude <= 0.0004f)
+                {
+                    _bodySpin = body;
+                    _bodySpinBase = body.localRotation;
+                }
+            }
 
             var go = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
             go.name = "ShaftCoupling";
@@ -104,6 +120,8 @@ namespace VoxelEngine.Maritime
             if (_phase > Mathf.PI * 200f) _phase -= Mathf.PI * 200f;
 
             _coupling.localRotation = CouplingPose(_phase);
+            if (_bodySpin != null)
+                _bodySpin.localRotation = _bodySpinBase * Quaternion.AngleAxis(_phase * Mathf.Rad2Deg, Vector3.forward);
         }
 
         public override void PopulateMaritimeNode(ref MechanicalNode node)

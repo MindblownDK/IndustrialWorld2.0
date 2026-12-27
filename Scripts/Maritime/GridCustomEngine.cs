@@ -139,6 +139,7 @@ namespace VoxelEngine.Maritime
         private CombustionAir _lastAir;
         private EngineWorksRig _rig;
         private GameObject _colliderHolder;
+        private GameObject _outputBridge;
         private float _tickAccum;
         private float _airAccum;
         private float _gridFuelAvailL;
@@ -527,6 +528,8 @@ namespace VoxelEngine.Maritime
                 _rig.Root.transform.localPosition = p;
             }
 
+            BuildOutputBridge(cs);
+
             // 4) Fit tight compound BoxColliders directly to the real procedural sub-assemblies.
             _colliderHolder = new GameObject(ColliderHolderName) { layer = gameObject.layer };
             _colliderHolder.transform.SetParent(transform, false);
@@ -548,6 +551,73 @@ namespace VoxelEngine.Maritime
                 fb.size = new Vector3(fp.x * cs * 0.85f, fp.y * cs * 0.85f, fp.z * cs * 0.85f);
                 fb.center = new Vector3(0f, (fp.y - 1) * cs * 0.5f, 0f);
             }
+        }
+
+        /// <summary>
+        /// The crankshaft hub rides above the deck row that a one-cell shaft occupies, so a
+        /// shaft bolted to the rear face met the flywheel at its upper edge. This builds a
+        /// compact stepped drop collar in block-local space from the shaft row up to the
+        /// measured crank height - both endpoints are read from the rig, never assumed, so
+        /// it lands on the six-bolt hub on every tier. Built once, disposed with the block.
+        /// </summary>
+        private void BuildOutputBridge(float cs)
+        {
+            if (_rig == null || _rig.Root == null || _rig.CrankPivot == null) return;
+            if (_outputBridge != null) return;
+
+            var source = _rig.Root.GetComponentInChildren<MeshRenderer>(true);
+            if (source == null || source.sharedMaterial == null) return;
+
+            var fp = GridEngineWorks.GetFootprintSize(spec.scale);
+            float centreZ = (-fp.z / 2 + (fp.z - 1) * 0.5f) * cs;
+            float rearZ = centreZ + fp.z * 0.5f * cs;
+            float crankY = transform.InverseTransformPoint(_rig.CrankPivot.position).y;
+
+            var holder = new GameObject("OutputBridge") { layer = gameObject.layer };
+            _outputBridge = holder;
+            holder.transform.SetParent(transform, false);
+            holder.transform.localPosition = new Vector3(0f, 0f, rearZ);
+
+            Material mat = source.sharedMaterial;
+
+            // Vertical link between the shaft row and the hub centreline.
+            if (Mathf.Abs(crankY) > cs * 0.08f)
+            {
+                var link = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                link.name = "BridgeLink";
+                link.layer = gameObject.layer;
+                StripCollider(link);
+                link.transform.SetParent(holder.transform, false);
+                link.transform.localPosition = new Vector3(0f, crankY * 0.5f, 0f);
+                link.transform.localScale = new Vector3(cs * 0.24f, Mathf.Abs(crankY) * 0.5f, cs * 0.24f);
+                var lr = link.GetComponent<MeshRenderer>();
+                if (lr != null) lr.sharedMaterial = mat;
+            }
+
+            // Flange where the shaft mates, and a machined cap at the hub.
+            MakeBridgeFlange(holder.transform, mat, cs * 0.21f, cs * 0.07f, 0f, cs);
+            MakeBridgeFlange(holder.transform, mat, cs * 0.17f, cs * 0.06f, crankY, cs);
+        }
+
+        private void MakeBridgeFlange(Transform parent, Material mat, float radius, float halfLength,
+            float y, float cs)
+        {
+            var go = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            go.name = "BridgeFlange";
+            go.layer = gameObject.layer;
+            StripCollider(go);
+            go.transform.SetParent(parent, false);
+            go.transform.localPosition = new Vector3(0f, y, 0f);
+            go.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+            go.transform.localScale = new Vector3(radius * 2f, halfLength, radius * 2f);
+            var r = go.GetComponent<MeshRenderer>();
+            if (r != null) r.sharedMaterial = mat;
+        }
+
+        private static void StripCollider(GameObject go)
+        {
+            var col = go.GetComponent<Collider>();
+            if (col != null) { col.enabled = false; Destroy(col); }
         }
 
         private void AddGroupCollider(Transform group, bool excludeNestedGroups)

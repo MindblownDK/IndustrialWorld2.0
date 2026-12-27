@@ -1,8 +1,8 @@
 # 🏭 IndustrialCrusaders — Factory-Forward Development Roadmap
 
 **Branch:** `Dev`  
-**Current Version:** `20.0.2`
-**Roadmap Version:** `20.0.2`
+**Current Version:** `21.0.0`
+**Roadmap Version:** `21.0.0`
 **Date:** 27-12-2026
 **Status:** Working dev version.
 **Release Notes:** [`Changelog.md`](Changelog.md)
@@ -30,6 +30,16 @@
 
 ## 0. Recently Done
 
+### 21.0.0 - One Universal Pipe: Shape Set, Length Contract, Shared Materials
+- `LiquidPipeDefinition` + `LiquidPipeSelection` + `LiquidPipeMeshBuilder` land the shared shape set: seven fittings, a 1-5 m straight-length contract, port offsets published from the mesh numbers, and `PipeFamily` reused rather than duplicated
+- Every mesh is four submeshes (shell / trim / gasket / band) so a pipe shares four cached materials and creates none, with Bishop-framed elbows, machined bolted flanges, rubber gasket rings and a machined end-cap
+- Placement untouched, so existing worlds still load; the breaking switch to the shape pipe is stage 3
+
+### 20.0.3 - The Real Grey Drum, Clamps That Wrap & A Console That Gives Way
+- The grey drum was the rear `BellhousingCollar` lathe at 0.258 radius against a 0.228 flywheel, not the shaft coupling; it is now a 0.120-0.176 stepped profile with a matching bolt ring
+- `GridCustomEngine` builds an `OutputBridge` drop collar from the measured `CrankPivot` height, `GridDriveShaft` turns its own spline mesh, clamps sit on the pipe run with a housing roll, and the exhaust collector ends in a machined cap
+- Console width shrinks to 420 before it can touch the dock, power and torque sit clear below the tach well, and `CollectConnectedTanks` lists only tanks holding the requested service, deduped by instance
+
 ### 20.0.2 - Drivetrain Actually Turns & A Console That Fits Its Numbers
 - `RebuildGraph` books every cell from `AppendFootprintOffsets` in the block rotation, so a shaft on any engine face lands in the engine chain and receives `CurrentRPM`; engine sockets now sit at the rig's `CrankPivot` height
 - `GridDriveShaft` collar shrunk to shaft diameter (a Unity cylinder primitive is diameter, not radius) and the console nameplate formats its own mass with the invariant helper
@@ -45,16 +55,6 @@
 - `GridSteamEngine` drinks through `GridLiquidNetwork.DrawLiquidFor` only, the three dead grid-wide gas helpers are deleted, and `MaritimePropulsionSystem` maps every footprint cell so a shaft grips any exterior face
 - Engine rotation is cosmetic and render-frame: true shaft speed with inertia, capped at the 2.6 rev/s readable limit, while fuel, coolant, heat and torque stay on the 0.2 s accumulator
 
-### 19.0.6 - Pipe-Only Fuel & Coolant, Honest Readouts & Engine-Room Console
-- Fuel and coolant are pipe-only: GridLiquidNetwork is the single resolver (AvailableLiquidFor / DrawLiquidFor / CollectConnectedTanks), adjacency measures every occupied footprint cell so any exterior face accepts a pipe, and the grid-wide tank fallback is gone
-- Readouts tell the truth: OPEN LOOP vs SEALED from the cooling tier, IDLE 0 kW live vs rated peak heat, and the cooling band follows flow at 8 percent instead of scoring a partly filled buffer as dry
-- Placed panel rebuilt as a machined console: stamped nameplate, annunciator lamp, etched section indices, Painter2D tachometer / graduated thermometer / segmented manifold, two-column supply bay with sight glasses and a recessed switchgear footer
-
-### 19.0.3 - Engine Works Content Registration, Icon & Tier 2 Research Unlock
-- Registered EngineWorks_Large (GridEngineWorks), MItem_EngineWorks (gitem_engine_works), and 256×256 Icon_EngineWorks.png sprite right alongside CustomEngine_Large
-- Added Recipe_MEngineWorks using real existing items (Steel Plate, Iron Plate, Iron Gear, Copper Wire, Electronic Circuit) plus item description
-- Unlocked Engine Works in Tier 2 Steam & Internal Combustion (res_maritime_combustion) with EnsureResearchUnlock repair for existing nodes
-
 ### Locked Decisions
 - **Networking stack:** Fish-Net (free, MIT, actively maintained, better performance headroom than Mirror, cleaner API than NGO for this scale).
 - **Topology:** client-server ONLY. First target is a **listen server** (one player hosts, 2-8 players total). **Dedicated headless servers** come after the listen-server milestone works. **True P2P is permanently out of scope.**
@@ -68,7 +68,13 @@
 
 ### Open Scope (named with the version that deferred it)
 
-- **Coiled clamp rings and exhaust collector collars (found in 20.0.2).** The stainless worm-gear clamp on the lower copper oil transfer pipe is rotated 90 degrees off its pipe axis, and the rear-most exhaust collector ring sits at a gapped pipe end where the last header tube pulls away. Owner is `Maritime/EngineWorksMeshBuilder`; needs the clamp tangent basis fixed and the collector capped past the last runner.
+- **Universal shape-based liquid pipe system - stages 2-4 (stage 1 shipped in 21.0.0).** Topology stays split by design and is NOT duplicated: `GridLiquidNetwork` owns pipe reachability on a `GridEntity`, `FluidNetworkManager` owns world-placed runs, and `WaterPipe` is the one block both accept. Stage 1 shipped the shape set (`LiquidPipeDefinition` / `LiquidPipeSelection` / `LiquidPipeMeshBuilder`, seven fittings, 1-5 m contract, four shared material groups). Remaining: *(2)* `UI/LiquidPipeShapeWheel` on the existing `RadialWheelBase` with the repo's V + scroll binding and the shared ghost/rotation state; *(3)* retarget `BuildSystem` and `GridBuilder` at the variant block and retire the `Fluids/WaterPipe` arm visual plus `BuildSystem`'s liquid auto-connect at lines 971, 1022, 1379-1430, 3155-3174 and 3960 - this is the breaking placement switch that needs a fresh save; *(4)* manifold bundles from a pipe endpoint into a `GridCustomEngine` fuel rail, heat-exchanger boss and intake boss over `MakeSweptCubic`. Gas shares the stage-1 geometry already; only its `PipeFamily` field differs.
+- **Giant grey drum on the shaft (reported in 20.0.2).** Traced to the rear `BellhousingCollar` lathe (0.258 radius against a 0.228 flywheel) and reduced in 20.0.3 - kept open for playtest confirmation that the drum is gone in-game.
+- **Shaft hub alignment and spin (reported in 20.0.2).** The `OutputBridge` drop collar and the self-spinning spline mesh landed in 20.0.3 - kept open until a placed shaft is confirmed turning at 1444 RPM.
+- **Console overlap, tach clipping and phantom third tank (reported in 20.0.2).** Responsive width, power moved below the tach well and `CollectConnectedTanks` service filtering landed in 20.0.3 - kept open for a 4:3 viewport confirmation.
+- **Sideways lower copper clamp and open exhaust collector tip (reported in 20.0.2).** Housing roll plus the cap and flush collar landed in 20.0.3 - kept open for a visual confirmation across all seven layouts.
+- **Orphaned tank port orb (owner found in 20.0.3).** The translucent blue orb on a Liquid Tank is a `LiquidPortMarker` child authored on the prefab by `EnsureGridTankPorts`, one per face, not a leftover from a removed pipe. Pruning it needs a per-face adjacency test, so it belongs with the connector-leg pass in stage 4.
+- **Tank port orbs (owner found in 20.0.3).** The translucent blue orb on a Liquid Tank is a `LiquidPortMarker` child authored on the prefab by `EnsureGridTankPorts`, one per face, not a leftover from a removed pipe. Pruning it needs a per-face adjacency test, so it belongs with the connector-leg pass below rather than a blind hide.
 - **Orphaned tank connector stub (found in 20.0.2).** Removing a pipe that fed a liquid or gas tank leaves a translucent round connector on the tank face. Needs a prune pass on the neighbour visual when a pipe is removed or dismantled, without clearing ports that still have a pipe.
 - **Pipe visuals (still open after 20.0.1).** Connection geometry for liquid and gas runs: cylindrical connector legs flush into the neighbour's exterior face, bolted mating flanges with dark gasket rings, machined end-caps on open ends, smooth constant-diameter elbows/T/crosses/union sleeves, type-strict ports, matte brushed-steel and gunmetal PBR with thin painted band collars (amber-ochre fuel, steel-blue water, desaturated teal coolant, slate gas), and bolted flange bosses on the procedural engine mesh itself. The mesh owner is `Networks/PipeVisualBuilder.RebuildFromScratch`; 20.0.1 published the engine's real face sockets for it to mate onto.
 - **Speed-unit display setting (18.41.0):** add a setting to toggle movement speed display between `m/s` and `km/s` (unimplemented; not started yet).

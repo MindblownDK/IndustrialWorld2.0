@@ -285,10 +285,12 @@ namespace VoxelEngine.Maritime
 
             // ── Chassis ─────────────────────────────────────────────────
             var root = new VisualElement { name = "CustomEngineConsole" };
-            // Roughly two fifths of the viewport, held between a readable floor and a
-            // cap that still leaves the Inventory/Equipment dock untouched.
-            root.style.width = Mathf.Clamp(Screen.width * 0.40f, 560f, 760f);
-            root.style.minWidth = 520;
+            // Two fifths of the viewport, but able to shrink: a hard 560 floor was what
+            // made MASSIVE I16 ride over the Equipment panel on a 4:3 Game view. It gives
+            // way down to 400 before it would ever touch the dock.
+            root.style.width = Mathf.Clamp(Screen.width * 0.38f, 420f, 720f);
+            root.style.minWidth = 400;
+            root.style.maxWidth = 720;
             root.style.flexGrow = 0;
             root.style.flexShrink = 0;
             root.style.alignSelf = Align.Center;
@@ -417,7 +419,9 @@ namespace VoxelEngine.Maritime
             // Only the RPM lives inside the ring now. Power and torque sit beneath the dial
             // on their own line, so no number can touch the load arc.
             var powerRow = new VisualElement { style = { flexDirection = FlexDirection.Row, alignItems = Align.Center } };
-            powerRow.style.marginTop = 8;
+            // Clear of the load arc's stroke, with margin to spare: the ring is drawn to a
+            // 74 px radius inside a 188 px well, so this row must start below 188.
+            powerRow.style.marginTop = 16;
             var kwBig = Text($"{F(kwNow, "0")} kW", 18, eng.Running ? txt : txtDim, true);
             powerRow.Add(kwBig);
             var kwSub = Text($"OF {F(kwRated, "0")} kW · {F(eng.CurrentTorque, "0")} N·m", 11, txtDim);
