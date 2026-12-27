@@ -1,9 +1,36 @@
 # IndustrialCrusaders — Changelog
 
 **Branch:** `Dev`  
-**Current Version:** `21.3.1`
+**Current Version:** `21.4.0`
 
 All release notes are maintained here so `Roadmap.md` remains focused on planned work and execution status.
+
+### [21.4.0] Industrial Inline Instruments: Flow and Pressure Gauges, Energy Wattmeter
+
+**Type:** MINOR (save-compatible). Two new inline instrument fittings - a liquid/gas flow and pressure gauge on the fluid pipe dial, and a voltage and load wattmeter on the energy pipe dial - with every number sourced from live network state and every pointer driven by the one pipe ticker.
+
+#### Added
+
+- **Flow gauge (liquid and gas).** A new `LiquidPipeVariant.FlowGauge` fitting on the existing shape wheel, so a gauge is a pipe like any other: same flanges, same ports, same snapping, same wall and grid placement, both services, solid or glass. The body is a heavy flanged spool with machined shoulders, stiffening collars and a service band, a manifold neck rising square off it, and a cast dial housing on top with a chamfered bezel rim, a recessed printed face, six cap screws seated inside the rim, and a protective pane over the face.
+- **The gauge reads real numbers.** Flow is the litres actually moving: the change in the storage the run is plugged into, measured between two slow ticks over the time between them, so a still line reads still because nothing is moving (a still line is not a low reading, it is zero). Pressure is hydrostatic head - `rho * g * h`, with `rho` from the game's own `LiquidType.DensityKgPerL` table, `h` the height of the connected tank's liquid surface above the gauge, taken from that tank's own fill and scale - plus the velocity head of a powered pump's rated output through the pipe's own bore. Gas pressure is the storage fill referred to the line's own rated pressure, with one standard bulk tank as the reference unit. Nothing is randomised, nothing is sampled from `Time`, and nothing twitches: every number only moves when the tank, the pump or the bus actually moves.
+- **Energy wattmeter.** A new `EnergyPipeVariant.Wattmeter` inline coupling on the energy dial: both conductors run straight through with ribbed ceramic end collars and heavy copper bus clamps, and an upright enclosure carries a bezelled dial per reading, corner cap screws, a recessed pane and a status pip - emerald when the bus is live, amber when the conduit is over its own rating, slate when there is nothing to carry.
+- **Wattage and voltage are both measured, not invented.** Wattage is the larger of the network's own produced and consumed watts for the tick, which is the energy that bus is actually moving. Voltage is the tier's nominal bus voltage - a new `nominalVolts` field on `ElectricalPipeDefinition`, with a per-tier fallback so an asset authored earlier still reads sensibly - less a 12% droop across the conduit's own rating, which is conductor loss written in volts instead of a magic constant. No source, no volts.
+- **Aim at one and it tells you everything.** The inspection card answers before any generic block text: for a gauge, the service name, state (FLOWING / PRESSURIZED / STATIC / EMPTY / RUPTURED), pressure in bar and kPa, flow in litres per second and the run's rating; for a wattmeter, state (LIVE / IDLE / NO SOURCE / OVERLOAD), volts, watts or kilowatts, load percentage and the conduit rating. Every value is formatted with the invariant culture, so a comma decimal separator can never appear in a machine readout.
+
+#### Changed
+
+- **One owner for instrument art.** `Rendering/InstrumentFace` builds and caches every dial ground procedurally at 256 px from the same full-scale range its pointer is normalised against - outer pressure or volt scale with tick marks and green/amber/red zone arcs, inner flow scale where the dial has one, printed numbers generated from the real range with a built-in 3x5 bitmap font - plus the shared pointer mesh, the two pointer colours, the pane and the three status pip colours. A liquid dial and a gas dial print different scales from the same tint, so the service is part of the material cache key.
+- **One clock for pointers.** `Rendering/InstrumentDriver` eases every pointer and re-samples every instrument, and it owns no timer: `Fluids/PipeFlowDriver`, the ticker the pipe system already had, drives it - fast pass every frame easing toward the target with an exponential approach, slow pass every 0.4 s asking each instrument to read its line. An instrument that is bolted to a dry line asks the same ticker to start rather than bringing a second driver into the world. No pipe, gauge, meter or needle owns an `Update()`, and the fast path allocates nothing at all.
+- **Pointers are children, not geometry.** A needle has to turn, so it cannot live in a mesh that every gauge in the world shares. Each instrument mounts its own pointer pair under its own body from the shared needle mesh and the two shared pointer materials, positioned from the exact numbers the mesh builder used for its dial, so the pointers can never be mounted anywhere the housing was not built. They are destroyed with the block and dropped from the registry as they are found.
+- **No new save fields.** Both new variants are stored by the enum value each pipe already persists and restored through the existing `Enum.IsDefined` guard, so a gauge or a meter survives a save and a reload with its exact pose, shape and service, and an older save loads unchanged.
+- **`EnergyPipeMeshBuilder` now clears its own caches.** It cached materials and tier textures with no reset, so a Play Mode session without a domain reload could hand a stale material to a new meter; the cache is dropped on `SubsystemRegistration` like every other static render cache.
+
+#### Notes
+
+- Stage 4 manifold bundles stay deferred to 21.5.0. This round adds instrumentation only: no new pipe item, no second wheel, no second geometry builder and no parallel manager.
+- A gauge fitted to a line that has never been flange-mated reads empty by design - it is measuring the storage it is plumbed into, and it is plumbed into nothing.
+
+---
 
 ### [21.3.1] Keyword Space, Machined Pipes, Real Plumbing
 

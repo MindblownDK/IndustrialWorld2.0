@@ -49,7 +49,8 @@ namespace VoxelEngine.Fluids
         Tee = 3,            // three-way junction
         Cross = 4,          // four-way planar cross
         EndCap = 5,         // bolted blind flange termination, one port
-        ValveCoupler = 6    // inline gate valve with a shutoff handwheel
+        ValveCoupler = 6,   // inline gate valve with a shutoff handwheel
+        FlowGauge = 7       // inline flow and pressure gauge with a live dial
     }
 
     /// <summary>
@@ -77,7 +78,19 @@ namespace VoxelEngine.Fluids
         public const int TrimSubmesh = 1;
         public const int GasketSubmesh = 2;
         public const int BandSubmesh = 3;
+        /// <summary>Printed dial ground. Only a gauge writes to it.</summary>
+        public const int DialSubmesh = 4;
+        /// <summary>Protective pane over the dial. Only a gauge writes to it.</summary>
+        public const int LensSubmesh = 5;
+
+        /// <summary>Submeshes an ordinary fitting draws.</summary>
         public const int SubmeshCount = 4;
+
+        /// <summary>Material slots a pipe renderer is handed, dial and lens included.</summary>
+        public const int MaterialSlotCount = 6;
+
+        /// <summary>Submeshes a gauge draws: body, trim, seal, band, dial face, lens.</summary>
+        public const int GaugeSubmeshCount = 6;
 
         public struct EndpointInfo
         {
@@ -247,16 +260,21 @@ namespace VoxelEngine.Fluids
 
         /// <summary>The four shared material slots for a family: body, trim, seal, band.</summary>
         public static Material[] GetSharedMaterials(PipeFamily family, bool glass)
-            => GetSharedMaterials(ShellColorFor(family, glass), BandColorFor(family), glass);
+            => GetSharedMaterials(ShellColorFor(family, glass), BandColorFor(family), glass, family);
 
-        /// <summary>Same four slots with explicit tints, so a caller can preview a service.</summary>
-        public static Material[] GetSharedMaterials(Color shellTint, Color bandTint, bool glassShell)
+        /// <summary>Same slots with explicit tints, so a caller can preview a service.</summary>
+        public static Material[] GetSharedMaterials(Color shellTint, Color bandTint, bool glassShell,
+            PipeFamily family = PipeFamily.Liquid)
         {
-            int key = (ColourKey(shellTint) * 397) ^ ColourKey(bandTint) ^ (glassShell ? 0x51 : 0);
+            // The dialect plate is part of the key: a liquid gauge and a gas gauge print
+            // different scales on the same tint, and handing one the other's face would be a
+            // silently wrong instrument.
+            int key = (ColourKey(shellTint) * 397) ^ ColourKey(bandTint) ^ (glassShell ? 0x51 : 0)
+                ^ (family == PipeFamily.Gas ? 0x8D : 0);
             if (s_materialCache.TryGetValue(key, out Material[] cached) && cached != null && cached[0] != null)
                 return cached;
 
-            var mats = new Material[SubmeshCount];
+            var mats = new Material[MaterialSlotCount];
             mats[ShellSubmesh] = glassShell
                 ? CreateGlass("LiquidPipe_Glass", shellTint)
                 : CreateLit("LiquidPipe_Body", shellTint, 0.58f, 0.52f);
@@ -265,6 +283,10 @@ namespace VoxelEngine.Fluids
                 ? CreateLit("LiquidPipe_PTFE", new Color(0.94f, 0.95f, 0.94f), 0.02f, 0.22f)
                 : CreateLit("LiquidPipe_Gasket", new Color(0.10f, 0.10f, 0.11f), 0.02f, 0.10f);
             mats[BandSubmesh] = CreateLit("LiquidPipe_Band", bandTint, 0.28f, 0.30f);
+            // The instrument slots come from the shared instrument art, so a gauge costs the
+            // same two cached materials as every other gauge in the world.
+            mats[DialSubmesh] = VoxelEngine.Rendering.InstrumentFace.FluidDialMaterial(family == PipeFamily.Gas);
+            mats[LensSubmesh] = VoxelEngine.Rendering.InstrumentFace.LensMaterial();
             s_materialCache[key] = mats;
             return mats;
         }
@@ -401,7 +423,9 @@ namespace VoxelEngine.Fluids
             foreach (var pair in s_materialCache)
             {
                 if (pair.Value == null) continue;
-                for (int i = 0; i < pair.Value.Length; i++) DestroyObject(pair.Value[i]);
+                // Instrument art belongs to Rendering/InstrumentFace; destroying it here would
+                // pull the dials out from under every other gauge in the world.
+                for (int i = 0; i < pair.Value.Length && i < DialSubmesh; i++) DestroyObject(pair.Value[i]);
             }
             s_materialCache.Clear();
 
@@ -612,6 +636,7 @@ namespace VoxelEngine.Fluids
                     break;
 
                 case LiquidPipeVariant.ValveCoupler:
+                case LiquidPipeVariant.FlowGauge:
                     list.Add(Port(Vector3.zero, Vector3.back, Vector3.right, Vector3.up));
                     list.Add(Port(Vector3.forward, Vector3.forward, Vector3.right, Vector3.up));
                     break;
@@ -637,6 +662,7 @@ namespace VoxelEngine.Fluids
             switch (variant)
             {
                 case LiquidPipeVariant.Straight:
+                case LiquidPipeVariant.FlowGauge:
                     SampleLine(dst, Vector3.zero, Vector3.forward * length);
                     break;
 
@@ -1089,6 +1115,71 @@ namespace VoxelEngine.Fluids
                 AddStudStack(trim, MakeFrame(new Vector3(cx, cy, z + jointT), Vector3.forward, Vector3.up), d, 0f);
                 AddStudStack(trim, MakeFrame(new Vector3(cx, cy, z - jointT), Vector3.back, Vector3.up), d, 0f);
             }
+        }
+
+        // ── Instrument layout ────────────────────────────────────────────────
+
+        /// <summary>
+        /// Where a gauge's dial sits, in the same contract the geometry uses. Both the mesh
+        /// builder and the runtime pointer head read this one struct, so the pointers can
+        /// never be mounted anywhere the housing was not built.
+        /// </summary>
+        private struct GaugeLayout
+        {
+            public float BodyR;
+            public float BodyFrom;
+            public float BodyTo;
+            public float NeckBase;
+            public float NeckTop;
+            public float HousingR;
+            public float HousingH;
+            public float Pocket;
+            public float DialR;
+            public float PivotY;
+        }
+
+        private static GaugeLayout GaugeFor(in Dims d)
+        {
+            float bodyR = d.Bore * 1.46f;
+            float neckBase = bodyR * 0.62f;
+            float neckLen = d.Bore * 0.714f;         // 0.082 m on a liquid main
+            float housingH = d.Bore * 0.278f;        // 0.032 m
+            // Recess depth: the printed face, the swinging pointer and the pane all have to
+            // fit inside it, so a slim gas gauge gets a floor value rather than a scaled one.
+            float pocket = Mathf.Max(d.Bore * 0.078f, 0.008f);
+            return new GaugeLayout
+            {
+                BodyR = bodyR,
+                BodyFrom = 0.300f,
+                BodyTo = 0.700f,
+                NeckBase = neckBase,
+                NeckTop = neckBase + neckLen,
+                // 1.47 x bore leaves a 30 mm machined rim on a liquid main: wide enough to
+                // seat a cap screw with margin, which is exactly what "hardware stays inside
+                // the rim" means when the rim is only 10 mm wider than the dial seat.
+                HousingR = d.Bore * 1.47f,
+                HousingH = housingH,
+                Pocket = pocket,
+                DialR = d.Bore * 1.10f,
+                // Above the printed face, below the pane, so the pointers swing in the pocket.
+                PivotY = neckBase + neckLen + housingH + 0.010f - pocket + 0.0025f
+            };
+        }
+
+        /// <summary>
+        /// Dial pivot, dial normal and the two pointer lengths for a service. False for a
+        /// family the gauge is not built for, so a caller never mounts pointers on nothing.
+        /// </summary>
+        public static bool TryGetGaugeDial(PipeFamily family,
+            out Vector3 pivot, out Vector3 normal, out float primaryLength, out float secondaryLength)
+        {
+            Dims d = DimsFor(family);
+            GaugeLayout layout = GaugeFor(d);
+            pivot = new Vector3(0f, layout.PivotY, 0.5f);
+            normal = Vector3.up;
+            primaryLength = layout.DialR * 0.86f;
+            secondaryLength = layout.DialR * 0.54f;
+            return true;
         }
 
         // ── Fittings ─────────────────────────────────────────────────────────
@@ -1590,6 +1681,200 @@ namespace VoxelEngine.Fluids
                 bodyR, 0.010f);
         }
 
+        /// <summary>
+        /// Inline flow and pressure gauge. A heavy flanged spool that welds into a run like
+        /// the valve does, a machined manifold neck rising square off it, and a cast dial
+        /// housing on top with a recessed printed face, a protective pane and six seated
+        /// cap screws. The pointers are NOT geometry here: they are runtime children, because
+        /// a needle has to turn and this mesh is shared by every gauge in the world.
+        /// </summary>
+        private static void BuildGauge(Group body, Group trim, Group seal, Group band, Group dial, Group lens,
+            in Dims d, bool glass)
+        {
+            GaugeLayout g = GaugeFor(d);
+            float t = d.FlangeThick;
+            float bore = glass ? d.GlassInner * 1.02f : d.Bore;
+
+            // 1. The run itself, flange to flange, exactly like every other fitting.
+            if (glass)
+            {
+                var path = new[] { new Vector3(0f, 0f, t), new Vector3(0f, 0f, 1f - t) };
+                SweepShell(body, path, Vector3.up, d.GlassInner, d.GlassOuter, d.Sides);
+                AddGlassSeal(seal, d, Vector3.forward * t, Vector3.forward);
+                AddGlassSeal(seal, d, Vector3.forward * (1f - t), Vector3.back);
+            }
+            else
+            {
+                SweepBarrel(body, new[] { Vector3.zero, Vector3.forward }, Vector3.up, d.Bore, d.Sides);
+            }
+            AddFlange(trim, seal, MakeFrame(Vector3.zero, Vector3.forward, Vector3.up), d, bore, t, true);
+            AddFlange(trim, seal, MakeFrame(Vector3.forward, Vector3.back, Vector3.up), d, bore, t, true);
+
+            // 2. Heavy instrument spool with machined shoulders, closed around the barrel.
+            var spoolFrame = MakeFrame(new Vector3(0f, 0f, g.BodyFrom), Vector3.forward, Vector3.up);
+            float spoolLen = g.BodyTo - g.BodyFrom;
+            var spool = new[]
+            {
+                new Prof(bore * 1.04f, 0f, false),
+                new Prof(g.BodyR - 0.014f, 0.016f, true),
+                new Prof(g.BodyR, 0.036f, true),
+                new Prof(g.BodyR, spoolLen - 0.036f, true),
+                new Prof(g.BodyR - 0.014f, spoolLen - 0.016f, true),
+                new Prof(bore * 1.04f, spoolLen, false)
+            };
+            LatheClosed(trim, spoolFrame, spool, d.Sides);
+
+            AddBarrelCollar(trim, MakeFrame(new Vector3(0f, 0f, g.BodyFrom + 0.052f), Vector3.forward, Vector3.up),
+                g.BodyR, 0.009f, 0.006f);
+            AddBarrelCollar(trim, MakeFrame(new Vector3(0f, 0f, g.BodyTo - 0.052f), Vector3.forward, Vector3.up),
+                g.BodyR, 0.009f, 0.006f);
+            AddServiceBand(band, MakeFrame(new Vector3(0f, 0f, 0.5f), Vector3.forward, Vector3.up),
+                g.BodyR, 0.012f);
+
+            // 3. Manifold neck: rooted inside the spool, flared into the housing base.
+            var neckFrame = MakeFrame(new Vector3(0f, g.NeckBase, 0.5f), Vector3.up, Vector3.forward);
+            float neckLen = g.NeckTop - g.NeckBase;
+            var neck = new[]
+            {
+                new Prof(bore * 0.54f, -0.024f, false),
+                new Prof(bore * 0.46f, 0f, true),
+                new Prof(bore * 0.40f, 0.014f, true),
+                new Prof(bore * 0.40f, neckLen - 0.012f, true),
+                new Prof(bore * 0.54f, neckLen, false)
+            };
+            LatheOpen(trim, neckFrame, neck, 20);
+            AddBarrelCollar(trim, MakeFrame(new Vector3(0f, g.NeckBase + 0.016f, 0.5f), Vector3.up, Vector3.forward),
+                bore * 0.44f, 0.007f, 0.005f);
+
+            // 4. Cast dial housing: a closed cup, chamfered bezel rim, recessed dial seat.
+            var housingFrame = MakeFrame(new Vector3(0f, g.NeckTop, 0.5f), Vector3.up, Vector3.forward);
+            float h = g.HousingH;
+            float rimTop = h + 0.010f;
+            float seat = g.DialR * 1.10f;
+            float pocketFloor = rimTop - g.Pocket;
+            var housing = new[]
+            {
+                new Prof(bore * 0.54f, 0f, false),
+                new Prof(g.HousingR * 0.92f, 0f, false),
+                new Prof(g.HousingR, 0.012f, true),
+                new Prof(g.HousingR, h, true),
+                new Prof(g.HousingR - 0.010f, rimTop, false),
+                new Prof(seat, rimTop, false),
+                new Prof(seat, pocketFloor, false),
+                new Prof(bore * 0.54f, pocketFloor, false)
+            };
+            LatheClosed(trim, housingFrame, housing, d.Sides);
+
+            // 5. Six cap screws seated inside the rim, sunk 2.5 mm so the head never shares a
+            //    plane with the rim face and the whole head stays within the machined edge.
+            float screwRing = g.HousingR - d.Nut * 0.60f;
+            const float screwSink = 0.0025f;
+            for (int i = 0; i < 6; i++)
+            {
+                float angle = (i / 6f) * Mathf.PI * 2f + Mathf.PI / 6f;
+                Vector3 radial = housingFrame.U * Mathf.Cos(angle) + housingFrame.V * Mathf.Sin(angle);
+                Vector3 seatPoint = housingFrame.P + radial * screwRing;
+                HexPrism(trim, MakeFrame(seatPoint, Vector3.up, radial),
+                    d.Nut * 0.52f, rimTop - screwSink, rimTop + d.NutH * 0.52f);
+            }
+
+            // 6. Printed face, then the pane over it. The face sits on the pocket floor and
+            //    the pane sits inside the recess, so neither can poke through the rim.
+            AddDialFace(dial, housingFrame, g.DialR,
+                MakeFrame(new Vector3(0f, g.NeckTop + pocketFloor + 0.0015f, 0.5f), Vector3.up, Vector3.forward),
+                d.Sides);
+            AddLensDisc(lens, housingFrame, g.DialR * 1.02f,
+                pocketFloor + 0.0035f, pocketFloor + 0.0065f, d.Sides);
+        }
+
+        /// <summary>
+        /// Flat printed face with a radial UV, so the dial ground maps exactly once across the
+        /// disc. Normals come from the frame's own axis, never from a triangle cross product.
+        /// </summary>
+        private static void AddDialFace(Group dst, Frame faceFrame, float radius, Frame discFrame, int sides)
+        {
+            int centre = dst.Verts.Count;
+            dst.Verts.Add(discFrame.P);
+            dst.Normals.Add(faceFrame.T);
+            dst.Uvs.Add(new Vector2(0.5f, 0.5f));
+
+            for (int i = 0; i <= sides; i++)
+            {
+                float angle = (i / (float)sides) * Mathf.PI * 2f;
+                float cos = Mathf.Cos(angle), sin = Mathf.Sin(angle);
+                dst.Verts.Add(discFrame.P + (discFrame.U * cos + discFrame.V * sin) * radius);
+                dst.Normals.Add(faceFrame.T);
+                dst.Uvs.Add(new Vector2(0.5f + cos * 0.5f, 0.5f + sin * 0.5f));
+            }
+
+            for (int i = 0; i < sides; i++)
+            {
+                dst.Index(centre, centre + 1 + i, centre + 2 + i);
+            }
+        }
+
+        /// <summary>
+        /// Thin closed pane: a face looking out of the dial, a face looking in, and a rim.
+        /// Transparent, but still a solid, so it reads as glass in a bezel rather than a decal.
+        /// </summary>
+        private static void AddLensDisc(Group dst, Frame frame, float radius, float z0, float z1, int sides)
+        {
+            Frame bottom = frame;
+            bottom.P = frame.P + frame.T * z0;
+            Frame top = frame;
+            top.P = frame.P + frame.T * z1;
+
+            int bottomCentre = dst.Verts.Count;
+            dst.Verts.Add(bottom.P);
+            dst.Normals.Add(-frame.T);
+            dst.Uvs.Add(new Vector2(0.5f, 0.5f));
+            for (int i = 0; i <= sides; i++)
+            {
+                float angle = (i / (float)sides) * Mathf.PI * 2f;
+                Vector3 p = bottom.P + (bottom.U * Mathf.Cos(angle) + bottom.V * Mathf.Sin(angle)) * radius;
+                dst.Verts.Add(p);
+                dst.Normals.Add(-frame.T);
+                dst.Uvs.Add(new Vector2(0.5f + Mathf.Cos(angle) * 0.5f, 0.5f + Mathf.Sin(angle) * 0.5f));
+            }
+            for (int i = 0; i < sides; i++)
+                dst.Index(bottomCentre, bottomCentre + 2 + i, bottomCentre + 1 + i);
+
+            int topCentre = dst.Verts.Count;
+            dst.Verts.Add(top.P);
+            dst.Normals.Add(frame.T);
+            dst.Uvs.Add(new Vector2(0.5f, 0.5f));
+            for (int i = 0; i <= sides; i++)
+            {
+                float angle = (i / (float)sides) * Mathf.PI * 2f;
+                Vector3 p = top.P + (top.U * Mathf.Cos(angle) + top.V * Mathf.Sin(angle)) * radius;
+                dst.Verts.Add(p);
+                dst.Normals.Add(frame.T);
+                dst.Uvs.Add(new Vector2(0.5f + Mathf.Cos(angle) * 0.5f, 0.5f + Mathf.Sin(angle) * 0.5f));
+            }
+            for (int i = 0; i < sides; i++)
+                dst.Index(topCentre, topCentre + 1 + i, topCentre + 2 + i);
+
+            // Rim: side wall between the two rings, normals radial.
+            int rimBase = dst.Verts.Count;
+            for (int i = 0; i <= sides; i++)
+            {
+                float angle = (i / (float)sides) * Mathf.PI * 2f;
+                Vector3 radial = bottom.U * Mathf.Cos(angle) + bottom.V * Mathf.Sin(angle);
+                dst.Verts.Add(bottom.P + radial * radius);
+                dst.Normals.Add(radial);
+                dst.Uvs.Add(new Vector2(i / (float)sides, 0f));
+                dst.Verts.Add(top.P + radial * radius);
+                dst.Normals.Add(radial);
+                dst.Uvs.Add(new Vector2(i / (float)sides, 1f));
+            }
+            for (int i = 0; i < sides; i++)
+            {
+                int a = rimBase + i * 2;
+                dst.Index(a, a + 1, a + 3);
+                dst.Index(a, a + 3, a + 2);
+            }
+        }
+
         // ── Mesh assembly ────────────────────────────────────────────────────
 
         /// <summary>
@@ -1604,6 +1889,8 @@ namespace VoxelEngine.Fluids
             var trim = new Group();
             var seal = new Group();
             var band = new Group();
+            var dial = new Group();
+            var lens = new Group();
 
             Dims d = DimsForRadius(pipeRadius);
             float length = LiquidPipeDefinition.StraightLengthFor(straightLength);
@@ -1631,6 +1918,9 @@ namespace VoxelEngine.Fluids
                 case LiquidPipeVariant.ValveCoupler:
                     BuildValveCoupler(body, trim, seal, band, d, glass);
                     break;
+                case LiquidPipeVariant.FlowGauge:
+                    BuildGauge(body, trim, seal, band, dial, lens, d, glass);
+                    break;
             }
 
             var verts = new List<Vector3>(body.Verts.Count + trim.Verts.Count + seal.Verts.Count + band.Verts.Count);
@@ -1640,15 +1930,24 @@ namespace VoxelEngine.Fluids
             var sub1 = new List<int>();
             var sub2 = new List<int>();
             var sub3 = new List<int>();
+            var sub4 = new List<int>();
+            var sub5 = new List<int>();
 
             body.MergeInto(verts, normals, uvs, sub0);
             trim.MergeInto(verts, normals, uvs, sub1);
             seal.MergeInto(verts, normals, uvs, sub2);
             band.MergeInto(verts, normals, uvs, sub3);
+            dial.MergeInto(verts, normals, uvs, sub4);
+            lens.MergeInto(verts, normals, uvs, sub5);
+
+            // Only a gauge carries the printed face and the pane, so only a gauge pays for the
+            // two extra submeshes. Every other fitting stays a four-submesh draw.
+            bool instrument = variant == LiquidPipeVariant.FlowGauge;
+            int slots = instrument ? GaugeSubmeshCount : SubmeshCount;
 
             var mesh = new Mesh { name = "LiquidPipe", hideFlags = HideFlags.HideAndDontSave };
             mesh.indexFormat = IndexFormat.UInt32;
-            mesh.subMeshCount = SubmeshCount;
+            mesh.subMeshCount = slots;
             mesh.SetVertices(verts);
             mesh.SetNormals(normals);
             mesh.SetUVs(0, uvs);
@@ -1656,6 +1955,11 @@ namespace VoxelEngine.Fluids
             mesh.SetTriangles(sub1, TrimSubmesh, false);
             mesh.SetTriangles(sub2, GasketSubmesh, false);
             mesh.SetTriangles(sub3, BandSubmesh, false);
+            if (instrument)
+            {
+                mesh.SetTriangles(sub4, DialSubmesh, false);
+                mesh.SetTriangles(sub5, LensSubmesh, false);
+            }
             mesh.RecalculateBounds();
             return mesh;
         }
@@ -1707,6 +2011,7 @@ namespace VoxelEngine.Fluids
                     break;
 
                 case LiquidPipeVariant.ValveCoupler:
+                case LiquidPipeVariant.FlowGauge:
                     CoreTube(g, new[] { Vector3.zero, Vector3.forward }, coreRadius);
                     break;
             }

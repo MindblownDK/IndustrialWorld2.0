@@ -20,6 +20,7 @@
 
 using System.Collections.Generic;
 using UnityEngine;
+using VoxelEngine.Rendering;
 
 namespace VoxelEngine.Fluids
 {
@@ -57,12 +58,19 @@ namespace VoxelEngine.Fluids
         {
             s_flowing.Clear();
             s_slowAt = 0f;
+            InstrumentDriver.Reset();
             if (s_runner != null)
             {
                 UnityEngine.Object.Destroy(s_runner.gameObject);
                 s_runner = null;
             }
         }
+
+        /// <summary>
+        /// Starts the shared ticker without any cargo to scroll. A gauge fitted to a dry line
+        /// still has pointers to move, and it must not get a driver of its own to do it.
+        /// </summary>
+        public static void EnsureRunning() => EnsureRunner();
 
         private static void EnsureRunner()
         {
@@ -81,11 +89,18 @@ namespace VoxelEngine.Fluids
             private void Update()
             {
                 float now = Time.unscaledTime;
+                bool slow = false;
                 if (now - s_slowAt >= SlowSeconds)
                 {
                     s_slowAt = now;
                     SlowTick();
+                    slow = true;
                 }
+
+                // Needle easing every frame, instrument sampling on the slow boundary. Both
+                // live in Rendering/InstrumentDriver, which owns no timer of its own so there
+                // is exactly one clock in the whole pipe and meter system.
+                InstrumentDriver.Tick(Time.unscaledDeltaTime, slow);
 
                 // Leaks animate whether or not anything is scrolling: a solid pipe
                 // has no glass core, so it registers no flow material at all.

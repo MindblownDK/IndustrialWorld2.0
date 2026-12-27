@@ -20,11 +20,12 @@ using VoxelEngine.Building;
 using VoxelEngine.Fluids;
 using VoxelEngine.GridSystem;
 using VoxelEngine.Maritime;
+using VoxelEngine.Rendering;
 
 namespace VoxelEngine.Gas
 {
     [RequireComponent(typeof(PlacedBlock))]
-    public class GasPipe : MonoBehaviour
+    public class GasPipe : MonoBehaviour, IInstrumentSource
     {
         [Header("Flow")]
         [Tooltip("Max pressure this pipe can handle (arbitrary units).")]
@@ -48,6 +49,11 @@ namespace VoxelEngine.Gas
         /// <summary>True while the run is fed by a non-empty source, which animates the core.</summary>
         [System.NonSerialized] public bool flowing;
 
+        // Instrument memory: the flow reading is the change in stored gas between two slow
+        // ticks, so the previous sample and its timestamp live on the pipe and die with it.
+        [System.NonSerialized] public float meterVolume;
+        [System.NonSerialized] public float meterStamp;
+
         [System.NonSerialized] public List<GasPipe> neighbours = new();
 
         /// <summary>Every placed gas pipe, so snapping and leaks never need a physics query.</summary>
@@ -55,6 +61,7 @@ namespace VoxelEngine.Gas
 
         private const string BodyName = "PipeBody";
         private const string CoreName = "PipeCore";
+        private const string PointersName = "GaugePointers";
 
         private static readonly GasType[] ServiceTypes =
         {
@@ -73,6 +80,7 @@ namespace VoxelEngine.Gas
         private MeshFilter _coreFilter;
         private MeshRenderer _coreRenderer;
         private Material _coreMaterial;
+        private InstrumentNeedle _gauge;
         private bool _flowRegistered;
 
         private void Awake()
@@ -109,6 +117,7 @@ namespace VoxelEngine.Gas
         {
             SetFlow(false);
             All.Remove(this);
+            DestroyInstrument();
             PipeRupture.NotifySevered(this);
         }
 
@@ -146,6 +155,7 @@ namespace VoxelEngine.Gas
             ApplyMaterials();
             ApplyCore();
             SyncCollider();
+            SyncInstrument();
         }
 
         private void EnsureBody()
@@ -256,8 +266,58 @@ namespace VoxelEngine.Gas
         /// Finds what this run is fed with. Off a grid the nearest gas tank on the network
         /// knows its own type; on a grid GridGasNetwork is the one authority asked.
         /// </summary>
+        // ── Instrument ───────────────────────────────────────────────────────
+
+        /// <summary>
+        /// The gauge fitting mounts a pointer head; every other fitting tears one down. The
+        /// pointers follow the body, die with it, and are driven by the shared pipe ticker.
+        /// </summary>
+        private void SyncInstrument()
+        {
+            if (variant != LiquidPipeVariant.FlowGauge)
+            {
+                DestroyInstrument();
+                return;
+            }
+            if (_body == null) return;
+            if (!LiquidPipeMeshBuilder.TryGetGaugeDial(family,
+                    out Vector3 pivot, out Vector3 normal, out float primaryLength, out float secondaryLength))
+                return;
+
+            if (_gauge == null)
+            {
+                _gauge = InstrumentNeedle.Attach(_body, PointersName, pivot, pivot, normal,
+                    primaryLength, secondaryLength,
+                    InstrumentFace.PressureFullScale(family == PipeFamily.Gas),
+                    InstrumentFace.FlowFullScale(family == PipeFamily.Gas));
+            }
+            if (_gauge != null) _gauge.Source = this;
+        }
+
+        private void DestroyInstrument()
+        {
+            if (_gauge == null) return;
+            _gauge.Detach();
+            _gauge = null;
+        }
+
+        /// <summary>
+        /// Live instrument sample. Polled on the slow tick by the shared instrument driver;
+        /// both numbers come from Fluids/PipeTelemetry, which only reports measured movement.
+        /// </summary>
+        public InstrumentReadout ReadInstrument()
+        {
+            PipeSample sample = PipeTelemetry.Sample(this);
+            return new InstrumentReadout
+            {
+                Primary = sample.PressureBar,
+                Secondary = sample.FlowLps,
+                State = sample.State
+            };
+        }
+
         /// <summary>True when one of this pipe's open flanges is plugged onto a gas socket of the target.</summary>
-        private bool IsPlumbedTo(Component target)
+        internal bool IsPlumbedTo(Component target)
         {
             if (target == null) return false;
             Transform root = target.transform;
@@ -325,7 +385,7 @@ namespace VoxelEngine.Gas
             }
         }
 
-        private GridBlock GetGridBlock()
+        internal GridBlock GetGridBlock()
         {
             var block = GetComponent<GridBlock>();
             if (block == null) block = GetComponentInParent<GridBlock>();

@@ -40,6 +40,8 @@ namespace VoxelEngine.Power
                     return "4-WAY JUNCTION";
                 case EnergyPipeVariant.Junction6Way:
                     return "6-WAY 3D HUB";
+                case EnergyPipeVariant.Wattmeter:
+                    return "WATTMETER";
                 default:
                     return v.ToString().ToUpperInvariant();
             }

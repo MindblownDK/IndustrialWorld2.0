@@ -440,6 +440,10 @@ namespace VoxelEngine.UI
             info = default;
             if (hit.collider == null) return false;
 
+            // An instrument is the thing a player aims at to ask what a line is doing, so it
+            // answers before any generic block text. Both readouts are live and culture-fixed.
+            if (TryDescribeInstrument(hit, out info)) return true;
+
             var dronePort = CachedComponent<DronePort>(hit.collider);
             if (dronePort != null)
             {
@@ -972,6 +976,74 @@ namespace VoxelEngine.UI
                 : $"Hardness: {MaterialRegistry.DefaultHardnessSafe(materialId):0.0} · Mining tier: {MaterialRegistry.DefaultMiningTierSafe(materialId)}";
             return true;
         }
+
+        private static readonly System.Globalization.CultureInfo Fixed =
+            System.Globalization.CultureInfo.InvariantCulture;
+
+        /// <summary>
+        /// Flow gauge and wattmeter readouts. One number per dial, one state word, all of it
+        /// measured by Fluids/PipeTelemetry or Power/EnergyTelemetry - the HUD never invents a
+        /// value and never formats with the player's culture.
+        /// </summary>
+        private static bool TryDescribeInstrument(RaycastHit hit, out TargetInfo info)
+        {
+            info = default;
+            if (hit.collider == null) return false;
+
+            var waterPipe = CachedComponent<VoxelEngine.Fluids.WaterPipe>(hit.collider);
+            if (waterPipe != null && waterPipe.variant == VoxelEngine.Fluids.LiquidPipeVariant.FlowGauge)
+            {
+                VoxelEngine.Fluids.PipeSample sample = VoxelEngine.Fluids.PipeTelemetry.Sample(waterPipe);
+                info.title = "FLOW GAUGE";
+                info.detail = "INSTRUMENT - " + VoxelEngine.Fluids.PipeTelemetry.ServiceName(in sample).ToUpperInvariant();
+                info.status = PipeInstrumentStatus(in sample);
+                return true;
+            }
+
+            var gasPipe = CachedComponent<VoxelEngine.Gas.GasPipe>(hit.collider);
+            if (gasPipe != null && gasPipe.variant == VoxelEngine.Fluids.LiquidPipeVariant.FlowGauge)
+            {
+                VoxelEngine.Fluids.PipeSample sample = VoxelEngine.Fluids.PipeTelemetry.Sample(gasPipe);
+                info.title = "FLOW GAUGE";
+                info.detail = "INSTRUMENT - " + VoxelEngine.Fluids.PipeTelemetry.ServiceName(in sample).ToUpperInvariant();
+                info.status = PipeInstrumentStatus(in sample);
+                return true;
+            }
+
+            var cable = CachedComponent<VoxelEngine.Power.PowerCable>(hit.collider);
+            if (cable != null && cable.variant == VoxelEngine.Power.EnergyPipeVariant.Wattmeter)
+            {
+                VoxelEngine.Power.EnergySample sample = VoxelEngine.Power.EnergyTelemetry.Sample(cable);
+                info.title = "WATTMETER";
+                info.detail = "INSTRUMENT - ENERGY PIPE";
+                info.status =
+                    VoxelEngine.Power.EnergyTelemetry.StateLabel(sample.State)
+                    + " · " + sample.Volts.ToString("0", Fixed) + " V"
+                    + " · " + Watts(sample.Watts)
+                    + " · LOAD " + sample.LoadPercent.ToString("0", Fixed) + " %"
+                    + " · RATED " + Watts(sample.RatingWatts);
+                return true;
+            }
+
+            return false;
+        }
+
+        private static string PipeInstrumentStatus(in VoxelEngine.Fluids.PipeSample sample)
+        {
+            string rated = sample.Liquid.HasValue
+                ? "RATED " + sample.RatedLps.ToString("0.0", Fixed) + " L/s"
+                : "RATED " + sample.RatedBar.ToString("0", Fixed) + " bar";
+            return VoxelEngine.Fluids.PipeTelemetry.StateLabel(sample.State)
+                + " · " + sample.PressureBar.ToString("0.00", Fixed) + " bar"
+                + " (" + (sample.PressureBar * 100f).ToString("0", Fixed) + " kPa)"
+                + " · " + sample.FlowLps.ToString("0.0", Fixed) + " L/s"
+                + " · " + rated;
+        }
+
+        private static string Watts(float watts)
+            => watts >= 1000f
+                ? (watts / 1000f).ToString("0.0", Fixed) + " kW"
+                : watts.ToString("0", Fixed) + " W";
 
         private static string DescribeInventory(IItemContainer container)
         {

@@ -1,8 +1,8 @@
 # 🏭 IndustrialCrusaders — Factory-Forward Development Roadmap
 
 **Branch:** `Dev`  
-**Current Version:** `21.3.1`
-**Roadmap Version:** `21.3.1`
+**Current Version:** `21.4.0`
+**Roadmap Version:** `21.4.0`
 **Date:** 27-12-2026
 **Status:** Working dev version.
 **Release Notes:** [`Changelog.md`](Changelog.md)
@@ -30,6 +30,11 @@
 
 ## 0. Recently Done
 
+### 21.4.0 - Industrial Inline Instruments: Flow and Pressure Gauges, Energy Wattmeter
+- `LiquidPipeVariant.FlowGauge` and `EnergyPipeVariant.Wattmeter` are inline fittings on the existing dials: flanged gauge spool with manifold neck, cast dial housing, printed face, pane and pointers; bonded energy coupling with ceramic collars, copper bus clamps and a twin-dial enclosure with a status pip
+- `Fluids/PipeTelemetry` reports measured flow (storage delta over the slow interval) and derived pressure (`rho * g * h` from the tank's own fill and the `LiquidType` density table, plus a powered pump's velocity head) and `Power/EnergyTelemetry` reports network watts with tier volts less a load droop, so no reading is randomised or eased
+- `Rendering/InstrumentFace` owns the dial grounds, pointer and pane art and `Rendering/InstrumentDriver` owns the pointer easing, ticked by the one `Fluids/PipeFlowDriver`; pointers are per-instrument children, nothing owns an `Update()`, and the inspection card prints every value culture-fixed
+
 ### 21.3.1 - Keyword Space, Machined Pipes, Real Plumbing
 - The glass material sets its blend, depth, cull and queue from properties and writes no shader keywords, which clears the load-time "Local keyword space not synchronized" error at its source
 - `LiquidPipeMeshBuilder` rebuilds every fitting from one dimension contract: closed lathe flanges, welded arc bends with analytic normals, 30/22 radial segments, tie-rods whose hardware is seated on a real rod inside the flange rim
@@ -50,11 +55,6 @@
 - `WaterPipe` and `GasPipe` draw `LiquidPipeMeshBuilder.GetSharedMesh` geometry with `GetSharedMaterials` and a mesh-fitted collider; the arm visual and its four hundred lines of neighbour guessing are deleted, while item pipes and the wire/data systems keep `PipeVisualBuilder`
 - Pipe shape persists through a flagged additive payload for world and grid blocks and travels on the `BlockSync` snapshot; breaking, fresh save required, and no topology owner changed
 
-### 21.1.2 - A Cache Key The Compiler Accepts
-- `LiquidPipeSelection.TryResolvePipeFamily` keys its prefab cache on the prefab reference instead of `Object.GetInstanceID()`, which this Unity rejects as an obsolete error, so the assembly compiles again
-- The cache still resolves once per prefab and clears on `SubsystemRegistration`; the attach line, the unconditional dial tick and the prompt guard from 21.1.1 are unchanged
-- Patch only, no fresh save
-
 ### Locked Decisions
 - **Networking stack:** Fish-Net (free, MIT, actively maintained, better performance headroom than Mirror, cleaner API than NGO for this scale).
 - **Topology:** client-server ONLY. First target is a **listen server** (one player hosts, 2-8 players total). **Dedicated headless servers** come after the listen-server milestone works. **True P2P is permanently out of scope.**
@@ -68,7 +68,6 @@
 
 ### Open Scope (named with the version that deferred it)
 
-- **Pipe instrumentation - pressure gauges and a wattmeter (21.4.0).** Next round: a pressure gauge fitting for the pipe set and a live wattmeter readout, sharing the existing shape-wheel dial rather than adding a second input path.
 - **Universal shape-based liquid pipe system - stage 4 (21.5.0) only (stages 1-3 shipped in 21.0.0, 21.1.0 and 21.2.0; 21.2.1, 21.3.0 and 21.3.1 completed body ownership, real diameters, live glass cargo, flange snapping, rupture, machined geometry and physical port mating).** Topology stays split by design and is NOT duplicated: `GridLiquidNetwork` owns pipe reachability on a `GridEntity`, `FluidNetworkManager` owns world-placed runs, `GasNetwork` and `GridGasNetwork` own gas, and `WaterPipe` / `GasPipe` are the two blocks those authorities accept. Shipped: the shape set and its shared materials, the dial with the V + scroll binding, and the placement cutover with shape persistence. Remaining: manifold bundles from a pipe endpoint into a `GridCustomEngine` fuel rail, heat-exchanger boss and intake boss over `MakeSweptCubic`.
 - **Giant grey drum on the shaft (reported in 20.0.2).** Traced to the rear `BellhousingCollar` lathe (0.258 radius against a 0.228 flywheel) and reduced in 20.0.3 - kept open for playtest confirmation that the drum is gone in-game.
 - **Shaft hub alignment and spin (reported in 20.0.2).** The `OutputBridge` drop collar and the self-spinning spline mesh landed in 20.0.3 - kept open until a placed shaft is confirmed turning at 1444 RPM.

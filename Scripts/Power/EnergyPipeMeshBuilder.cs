@@ -16,7 +16,8 @@ namespace VoxelEngine.Power
         BendLeftToUp = 5,   // 3D compound curve (left to up)
         BendRightToUp = 6,  // 3D compound curve (right to up)
         Junction4Way = 7,   // 4-way planar cross
-        Junction6Way = 8    // 6-way 3D omni hub
+        Junction6Way = 8,   // 6-way 3D omni hub
+        Wattmeter = 9       // inline instrument: volts and load on two live dials
     }
 
     /// <summary>
@@ -35,6 +36,7 @@ namespace VoxelEngine.Power
 
         private static readonly Dictionary<string, Material> s_materialCache = new();
         private static readonly Dictionary<string, Texture2D> s_textureCache = new();
+        private static readonly Dictionary<string, Material[]> s_meterMaterialCache = new();
 
         public struct EndpointInfo
         {
@@ -92,6 +94,10 @@ namespace VoxelEngine.Power
                     list.Add(new EndpointInfo { Position = Vector3.up * 0.5f, Normal = Vector3.up, Right = Vector3.right, Up = Vector3.back });
                     list.Add(new EndpointInfo { Position = Vector3.down * 0.5f, Normal = Vector3.down, Right = Vector3.right, Up = Vector3.forward });
                     break;
+                case EnergyPipeVariant.Wattmeter:
+                    list.Add(new EndpointInfo { Position = Vector3.zero, Normal = Vector3.back, Right = Vector3.right, Up = Vector3.up });
+                    list.Add(new EndpointInfo { Position = Vector3.forward, Normal = Vector3.forward, Right = Vector3.right, Up = Vector3.up });
+                    break;
             }
             return list;
         }
@@ -135,10 +141,19 @@ namespace VoxelEngine.Power
                 case EnergyPipeVariant.Junction6Way:
                     BuildJunction6Way(verts, normals, uvs, indices);
                     break;
+                case EnergyPipeVariant.Wattmeter:
+                    // Built into its own material groups below, not into the single stream.
+                    break;
             }
 
+            // A meter is a fixed 1 m coupling with its own housing on top; it does not grow
+            // arms into machinery, which would push cable through its own enclosure.
+            List<int>[] groups = variant == EnergyPipeVariant.Wattmeter
+                ? BuildWattmeterGroups(verts, normals, uvs)
+                : null;
+
             // If connected to machine endpoints with a gap, extend the conduits flush into the machine face
-            if (machineTargetsLocal != null && machineTargetsLocal.Count > 0)
+            if (groups == null && machineTargetsLocal != null && machineTargetsLocal.Count > 0)
             {
                 var endpoints = GetLocalEndpoints(variant, straightLength);
                 for (int m = 0; m < machineTargetsLocal.Count; m++)
@@ -180,7 +195,15 @@ namespace VoxelEngine.Power
             mesh.SetVertices(verts);
             mesh.SetNormals(normals);
             mesh.SetUVs(0, uvs);
-            mesh.SetTriangles(indices, 0);
+            if (groups == null)
+            {
+                mesh.SetTriangles(indices, 0);
+            }
+            else
+            {
+                mesh.subMeshCount = groups.Length;
+                for (int i = 0; i < groups.Length; i++) mesh.SetTriangles(groups[i], i, false);
+            }
             mesh.RecalculateBounds();
             mesh.RecalculateTangents();
             return mesh;
@@ -769,6 +792,337 @@ namespace VoxelEngine.Power
         }
 
         // ════════════════════════════════════════════════════════════
+        //  INLINE WATTMETER
+        // ════════════════════════════════════════════════════════════
+
+        // One layout contract, read by both the mesh and the pointer head so the dials can
+        // never be mounted anywhere the enclosure was not built.
+        private const float MeterBodyY = 0.200f;
+        private const float MeterWidth = 0.320f;
+        private const float MeterHeight = 0.140f;
+        private const float MeterDepth = 0.360f;
+        private const float MeterDialRadius = 0.062f;
+        private const float MeterDialOffsetX = 0.082f;
+        private const float MeterBezelHeight = 0.012f;
+
+        public const int MeterMetalSubmesh = 0;
+        public const int MeterInsulatorSubmesh = 1;
+        public const int MeterCopperSubmesh = 2;
+        public const int MeterVoltSubmesh = 3;
+        public const int MeterWattSubmesh = 4;
+        public const int MeterLensSubmesh = 5;
+        public const int MeterLampSubmesh = 6;
+        public const int MeterSubmeshCount = 7;
+
+        private static float MeterTop => MeterBodyY + MeterHeight * 0.5f;
+
+        /// <summary>
+        /// Both dial pivots, the dial normal and the pointer length, in local space. The
+        /// pointers swing in the recessed pockets, under the panes and inside the bezels.
+        /// </summary>
+        public static void GetWattmeterDials(out Vector3 voltPivot, out Vector3 wattPivot,
+            out Vector3 normal, out float pointerLength)
+        {
+            float pivotY = MeterTop + MeterBezelHeight * 0.5f;
+            voltPivot = new Vector3(-MeterDialOffsetX, pivotY, 0.5f);
+            wattPivot = new Vector3(MeterDialOffsetX, pivotY, 0.5f);
+            normal = Vector3.up;
+            pointerLength = MeterDialRadius * 0.86f;
+        }
+
+        /// <summary>Builds the meter into one index group per material and folds them in.</summary>
+        private static List<int>[] BuildWattmeterGroups(List<Vector3> verts, List<Vector3> normals, List<Vector2> uvs)
+        {
+            var metal = new Group();
+            var insulator = new Group();
+            var copper = new Group();
+            var volt = new Group();
+            var watt = new Group();
+            var lens = new Group();
+            var lamp = new Group();
+
+            BuildWattmeter(metal, insulator, copper, volt, watt, lens, lamp);
+
+            var groups = new List<int>[MeterSubmeshCount];
+            var slots = new[] { metal, insulator, copper, volt, watt, lens, lamp };
+            for (int i = 0; i < groups.Length; i++)
+            {
+                var g = slots[i];
+                groups[i] = new List<int>(g.Indices.Count);
+                int offset = verts.Count;
+                verts.AddRange(g.Verts);
+                normals.AddRange(g.Normals);
+                uvs.AddRange(g.Uvs);
+                for (int k = 0; k < g.Indices.Count; k++) groups[i].Add(g.Indices[k] + offset);
+            }
+            return groups;
+        }
+
+        /// <summary>
+        /// Bolted insulated coupling, two heavy copper bus clamps and an upright brushed
+        /// enclosure with a bezelled dial per reading. The conductors run straight through, so
+        /// the meter really is inline and the two dials sit square above the run.
+        /// </summary>
+        private static void BuildWattmeter(Group metal, Group insulator, Group copper,
+            Group volt, Group watt, Group lens, Group lamp)
+        {
+            Vector3 forward = Vector3.forward;
+            Vector3 up = Vector3.up;
+            float half = CableSeparation * 0.5f;
+            Vector3 railLeft = new Vector3(-half, 0f, 0f);
+            Vector3 railRight = new Vector3(half, 0f, 0f);
+
+            // 1. Both conductors, plus the machined connector housing at each end.
+            BuildCableSegment(metal.Verts, metal.Normals, metal.Uvs, metal.Indices,
+                railLeft, railLeft + forward, CableRadius, 12, 3f);
+            BuildCableSegment(metal.Verts, metal.Normals, metal.Uvs, metal.Indices,
+                railRight, railRight + forward, CableRadius, 12, 3f);
+            BuildConnectorHousing(metal.Verts, metal.Normals, metal.Uvs, metal.Indices,
+                Vector3.zero, Vector3.back, Vector3.right, up);
+            BuildConnectorHousing(metal.Verts, metal.Normals, metal.Uvs, metal.Indices,
+                Vector3.forward, forward, Vector3.right, up);
+
+            // 2. Ribbed ceramic end collars: three ribs per conductor at each end.
+            for (int end = 0; end < 2; end++)
+            {
+                float baseZ = end == 0 ? 0.128f : 0.872f;
+                for (int rib = 0; rib < 3; rib++)
+                {
+                    float z = end == 0 ? baseZ + rib * 0.020f : baseZ - rib * 0.020f;
+                    AddCylinder(insulator, railLeft + forward * z, forward, CableRadius * 1.42f, 0.011f, 14);
+                    AddCylinder(insulator, railRight + forward * z, forward, CableRadius * 1.42f, 0.011f, 14);
+                }
+            }
+
+            // 3. Heavy copper bus clamps, strapped together under the enclosure.
+            AddCylinder(copper, railLeft + forward * 0.400f, forward, CableRadius * 1.30f, 0.018f, 14);
+            AddCylinder(copper, railRight + forward * 0.400f, forward, CableRadius * 1.30f, 0.018f, 14);
+            AddCylinder(copper, railLeft + forward * 0.600f, forward, CableRadius * 1.30f, 0.018f, 14);
+            AddCylinder(copper, railRight + forward * 0.600f, forward, CableRadius * 1.30f, 0.018f, 14);
+            BuildRoundedBox(copper.Verts, copper.Normals, copper.Uvs, copper.Indices,
+                new Vector3(0f, -0.004f, 0.5f), new Vector3(CableSeparation * 0.92f, 0.048f, 0.052f));
+
+            // 4. Support bracket, then the enclosure itself.
+            BuildRoundedBox(metal.Verts, metal.Normals, metal.Uvs, metal.Indices,
+                new Vector3(0f, MeterBodyY * 0.5f, 0.5f),
+                new Vector3(0.104f, MeterBodyY, 0.128f));
+            BuildRoundedBox(metal.Verts, metal.Normals, metal.Uvs, metal.Indices,
+                new Vector3(0f, MeterBodyY, 0.5f),
+                new Vector3(MeterWidth, MeterHeight, MeterDepth));
+
+            // 5. A bezel per dial, its printed face inside it and the pane on top.
+            float top = MeterTop;
+            Vector3 faceNormal = up;
+            var pivots = new Vector3[2];
+            GetWattmeterDials(out pivots[0], out pivots[1], out _, out _);
+            Group[] faces = { volt, watt };
+            for (int i = 0; i < 2; i++)
+            {
+                Vector3 centre = new Vector3(pivots[i].x, top, pivots[i].z);
+                AddBezelRing(metal, centre, faceNormal, MeterDialRadius * 1.06f,
+                    MeterDialRadius * 1.22f, MeterBezelHeight, 26);
+                AddDisc(faces[i], centre + faceNormal * 0.0015f, faceNormal, MeterDialRadius, 30);
+                AddCylinder(lens, centre + faceNormal * (MeterBezelHeight * 0.70f), faceNormal,
+                    MeterDialRadius * 1.02f, 0.0025f, 30);
+            }
+
+            // 6. Corner cap screws, seated flush on the enclosure top.
+            for (int sx = -1; sx <= 1; sx += 2)
+            {
+                for (int sz = -1; sz <= 1; sz += 2)
+                {
+                    Vector3 seat = new Vector3(
+                        sx * (MeterWidth * 0.5f - 0.026f), top,
+                        0.5f + sz * (MeterDepth * 0.5f - 0.026f));
+                    AddHexHead(metal, seat, faceNormal, 0.017f, 0.007f, Vector3.right);
+                }
+            }
+
+            // 7. Status pip, on the top face in front of the dials.
+            AddCylinder(lamp, new Vector3(0f, top + 0.0035f, 0.5f + MeterDepth * 0.5f - 0.030f),
+                faceNormal, 0.0095f, 0.007f, 12);
+        }
+
+        // ── Small solids the meter is built from ────────────────────────────
+
+        /// <summary>A closed cylinder. Caps and wall are separate rings, so the edge is crisp.</summary>
+        private static void AddCylinder(Group g, Vector3 centre, Vector3 axis, float radius, float height, int sides)
+        {
+            Vector3 n = axis.sqrMagnitude > 1e-8f ? axis.normalized : Vector3.up;
+            BuildBasis(n, out Vector3 u, out Vector3 v);
+            float half = height * 0.5f;
+
+            int bottomCentre = g.Verts.Count;
+            g.Verts.Add(centre - n * half);
+            g.Normals.Add(-n);
+            g.Uvs.Add(new Vector2(0.5f, 0.5f));
+            for (int i = 0; i <= sides; i++)
+            {
+                float a = (i / (float)sides) * Mathf.PI * 2f;
+                g.Verts.Add(centre - n * half + (u * Mathf.Cos(a) + v * Mathf.Sin(a)) * radius);
+                g.Normals.Add(-n);
+                g.Uvs.Add(new Vector2(0.5f + Mathf.Cos(a) * 0.5f, 0.5f + Mathf.Sin(a) * 0.5f));
+            }
+            for (int i = 0; i < sides; i++) g.Index(bottomCentre, bottomCentre + 2 + i, bottomCentre + 1 + i);
+
+            int topCentre = g.Verts.Count;
+            g.Verts.Add(centre + n * half);
+            g.Normals.Add(n);
+            g.Uvs.Add(new Vector2(0.5f, 0.5f));
+            for (int i = 0; i <= sides; i++)
+            {
+                float a = (i / (float)sides) * Mathf.PI * 2f;
+                g.Verts.Add(centre + n * half + (u * Mathf.Cos(a) + v * Mathf.Sin(a)) * radius);
+                g.Normals.Add(n);
+                g.Uvs.Add(new Vector2(0.5f + Mathf.Cos(a) * 0.5f, 0.5f + Mathf.Sin(a) * 0.5f));
+            }
+            for (int i = 0; i < sides; i++) g.Index(topCentre, topCentre + 1 + i, topCentre + 2 + i);
+
+            int wall = g.Verts.Count;
+            for (int i = 0; i <= sides; i++)
+            {
+                float a = (i / (float)sides) * Mathf.PI * 2f;
+                Vector3 radial = u * Mathf.Cos(a) + v * Mathf.Sin(a);
+                g.Verts.Add(centre - n * half + radial * radius);
+                g.Normals.Add(radial);
+                g.Uvs.Add(new Vector2(i / (float)sides, 0f));
+                g.Verts.Add(centre + n * half + radial * radius);
+                g.Normals.Add(radial);
+                g.Uvs.Add(new Vector2(i / (float)sides, 1f));
+            }
+            for (int i = 0; i < sides; i++)
+            {
+                int a = wall + i * 2;
+                g.Index(a, a + 2, a + 3);
+                g.Index(a, a + 3, a + 1);
+            }
+        }
+
+        /// <summary>Flat printed disc with a radial UV, normal along the given axis.</summary>
+        private static void AddDisc(Group g, Vector3 centre, Vector3 normal, float radius, int sides)
+        {
+            Vector3 n = normal.sqrMagnitude > 1e-8f ? normal.normalized : Vector3.up;
+            BuildBasis(n, out Vector3 u, out Vector3 v);
+
+            int centre0 = g.Verts.Count;
+            g.Verts.Add(centre);
+            g.Normals.Add(n);
+            g.Uvs.Add(new Vector2(0.5f, 0.5f));
+            for (int i = 0; i <= sides; i++)
+            {
+                float a = (i / (float)sides) * Mathf.PI * 2f;
+                float cos = Mathf.Cos(a), sin = Mathf.Sin(a);
+                g.Verts.Add(centre + (u * cos + v * sin) * radius);
+                g.Normals.Add(n);
+                g.Uvs.Add(new Vector2(0.5f + cos * 0.5f, 0.5f + sin * 0.5f));
+            }
+            for (int i = 0; i < sides; i++) g.Index(centre0, centre0 + 1 + i, centre0 + 2 + i);
+        }
+
+        /// <summary>A raised ring: outer wall, inner wall and two annular faces, fully closed.</summary>
+        private static void AddBezelRing(Group g, Vector3 centre, Vector3 axis, float innerR, float outerR,
+            float height, int sides)
+        {
+            Vector3 n = axis.sqrMagnitude > 1e-8f ? axis.normalized : Vector3.up;
+            BuildBasis(n, out Vector3 u, out Vector3 v);
+
+            int ring = g.Verts.Count;
+            for (int i = 0; i <= sides; i++)
+            {
+                float a = (i / (float)sides) * Mathf.PI * 2f;
+                Vector3 radial = u * Mathf.Cos(a) + v * Mathf.Sin(a);
+                Vector3 outerBottom = centre + radial * outerR;
+                Vector3 innerBottom = centre + radial * innerR;
+                Vector3 innerTop = centre + radial * innerR + n * height;
+                Vector3 outerTop = centre + radial * outerR + n * height;
+
+                g.Verts.Add(outerBottom); g.Normals.Add(radial); g.Uvs.Add(new Vector2(i / (float)sides, 0f));
+                g.Verts.Add(innerBottom); g.Normals.Add(-n); g.Uvs.Add(new Vector2(i / (float)sides, 0.4f));
+                g.Verts.Add(innerTop); g.Normals.Add(-radial); g.Uvs.Add(new Vector2(i / (float)sides, 0.7f));
+                g.Verts.Add(outerTop); g.Normals.Add(n); g.Uvs.Add(new Vector2(i / (float)sides, 1f));
+            }
+
+            for (int i = 0; i < sides; i++)
+            {
+                int a = ring + i * 4;
+                int b = ring + (i + 1) * 4;
+                // bottom face
+                g.Index(a, b, a + 1); g.Index(a + 1, b, b + 1);
+                // outer wall
+                g.Index(a, a + 3, b + 3); g.Index(a, b + 3, b);
+                // top face
+                g.Index(a + 2, a + 3, b + 3); g.Index(a + 2, b + 3, b + 2);
+                // inner wall
+                g.Index(a + 1, b + 1, b + 2); g.Index(a + 1, b + 2, a + 2);
+            }
+        }
+
+        /// <summary>A hex head seated on a face. The flat flats are the point of it.</summary>
+        private static void AddHexHead(Group g, Vector3 centre, Vector3 axis, float acrossCorners,
+            float height, Vector3 seed)
+        {
+            Vector3 n = axis.sqrMagnitude > 1e-8f ? axis.normalized : Vector3.up;
+            if (Mathf.Abs(Vector3.Dot(seed, n)) > 0.95f) seed = Vector3.forward;
+            Vector3 u = Vector3.ProjectOnPlane(seed, n).normalized;
+            Vector3 v = Vector3.Cross(n, u);
+            const int Sides = 6;
+
+            int topCentre = g.Verts.Count;
+            g.Verts.Add(centre + n * height);
+            g.Normals.Add(n);
+            g.Uvs.Add(new Vector2(0.5f, 0.5f));
+            int bottomCentre = g.Verts.Count;
+            g.Verts.Add(centre);
+            g.Normals.Add(-n);
+            g.Uvs.Add(new Vector2(0.5f, 0.5f));
+
+            int wall = g.Verts.Count;
+            for (int i = 0; i <= Sides; i++)
+            {
+                float a = (i / (float)Sides) * Mathf.PI * 2f;
+                Vector3 radial = (u * Mathf.Cos(a) + v * Mathf.Sin(a)).normalized;
+                g.Verts.Add(centre + radial * acrossCorners);
+                g.Normals.Add(radial);
+                g.Uvs.Add(new Vector2(i / (float)Sides, 0f));
+                g.Verts.Add(centre + radial * acrossCorners + n * height);
+                g.Normals.Add(radial);
+                g.Uvs.Add(new Vector2(i / (float)Sides, 1f));
+            }
+
+            for (int i = 0; i < Sides; i++)
+            {
+                int a = wall + i * 2;
+                g.Index(a, a + 2, a + 3);
+                g.Index(a, a + 3, a + 1);
+                g.Index(topCentre, a + 1, a + 3);
+                g.Index(bottomCentre, a + 2, a);
+            }
+        }
+
+        private static void BuildBasis(Vector3 normal, out Vector3 u, out Vector3 v)
+        {
+            Vector3 seed = Mathf.Abs(Vector3.Dot(normal, Vector3.up)) > 0.9f ? Vector3.forward : Vector3.up;
+            u = Vector3.ProjectOnPlane(seed, normal).normalized;
+            v = Vector3.Cross(normal, u);
+        }
+
+        /// <summary>One material group. Lives for the duration of a single build.</summary>
+        private sealed class Group
+        {
+            public readonly List<Vector3> Verts = new List<Vector3>(256);
+            public readonly List<Vector3> Normals = new List<Vector3>(256);
+            public readonly List<Vector2> Uvs = new List<Vector2>(256);
+            public readonly List<int> Indices = new List<int>(512);
+
+            public void Index(int a, int b, int c)
+            {
+                Indices.Add(a);
+                Indices.Add(b);
+                Indices.Add(c);
+            }
+        }
+
+        // ════════════════════════════════════════════════════════════
         //  MATERIALS & TIER STYLING
         // ════════════════════════════════════════════════════════════
 
@@ -781,6 +1135,69 @@ namespace VoxelEngine.Power
             if (lower.Contains("iron")) return "iron";
             if (lower.Contains("gold")) return "gold";
             return lower;
+        }
+
+        /// <summary>
+        /// The meter's seven shared materials: tier metal, ceramic insulator, copper clamp,
+        /// two printed dials, the pane and the status pip. Drawn from caches only - a meter never
+        /// owns a material of its own.
+        /// </summary>
+        public static Material[] GetWattmeterMaterials(string tierName, Color fallbackTint)
+        {
+            string norm = NormalizeTier(tierName);
+            string key = "WattmeterMats_" + norm;
+            if (s_meterMaterialCache.TryGetValue(key, out Material[] cached)
+                && cached != null && cached.Length == MeterSubmeshCount && cached[MeterMetalSubmesh] != null)
+                return cached;
+
+            var mats = new Material[MeterSubmeshCount];
+            mats[MeterMetalSubmesh] = GetMaterialForTier(tierName, fallbackTint);
+            mats[MeterInsulatorSubmesh] = LitMeterMaterial("EnergyPipe_Insulator",
+                new Color(0.13f, 0.14f, 0.15f), 0.05f, 0.42f);
+            mats[MeterCopperSubmesh] = LitMeterMaterial("EnergyPipe_CopperClamp",
+                new Color(0.80f, 0.42f, 0.18f), 0.90f, 0.55f);
+            mats[MeterVoltSubmesh] = VoxelEngine.Rendering.InstrumentFace.VoltDialMaterial();
+            mats[MeterWattSubmesh] = VoxelEngine.Rendering.InstrumentFace.WattDialMaterial();
+            mats[MeterLensSubmesh] = VoxelEngine.Rendering.InstrumentFace.LensMaterial();
+            mats[MeterLampSubmesh] = VoxelEngine.Rendering.InstrumentFace.LampMaterial(
+                VoxelEngine.Rendering.MeterLamp.Slate);
+            s_meterMaterialCache[key] = mats;
+            return mats;
+        }
+
+        private static Material LitMeterMaterial(string name, Color tint, float metallic, float smoothness)
+        {
+            var shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+            if (shader == null) return null;
+            var m = new Material(shader) { name = name, hideFlags = HideFlags.HideAndDontSave };
+            VoxelEngine.Maritime.EngineWorksMeshBuilder.ForceOpaqueUrp(m);
+            if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", tint);
+            if (m.HasProperty("_Color")) m.SetColor("_Color", tint);
+            if (m.HasProperty("_Metallic")) m.SetFloat("_Metallic", metallic);
+            if (m.HasProperty("_Smoothness")) m.SetFloat("_Smoothness", smoothness);
+            if (m.HasProperty("_Glossiness")) m.SetFloat("_Glossiness", smoothness);
+            return m;
+        }
+
+        /// <summary>Drops every cached material and texture, meter materials included.</summary>
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        public static void ResetCaches()
+        {
+            foreach (var pair in s_materialCache)
+                if (pair.Value != null) UnityEngine.Object.Destroy(pair.Value);
+            s_materialCache.Clear();
+
+            foreach (var pair in s_textureCache)
+                if (pair.Value != null) UnityEngine.Object.Destroy(pair.Value);
+            s_textureCache.Clear();
+
+            foreach (var pair in s_meterMaterialCache)
+            {
+                if (pair.Value == null) continue;
+                for (int i = 0; i < pair.Value.Length; i++)
+                    if (pair.Value[i] != null) UnityEngine.Object.Destroy(pair.Value[i]);
+            }
+            s_meterMaterialCache.Clear();
         }
 
         public static Material GetMaterialForTier(string tierName, Color fallbackTint)

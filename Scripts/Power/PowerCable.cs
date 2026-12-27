@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using UnityEngine;
 using VoxelEngine.Networks;
+using VoxelEngine.Rendering;
 using VoxelEngine.Transport;
 
 namespace VoxelEngine.Power
@@ -12,7 +13,7 @@ namespace VoxelEngine.Power
     /// selected via the EnergyPipeShapeWheel. Finite tiers (Copper, Iron, Gold) overload and explode
     /// if throughput exceeds their rated capacity.
     /// </summary>
-    public class PowerCable : PowerNode
+    public class PowerCable : PowerNode, IInstrumentSource
     {
         public override PowerNodeKind Kind => PowerNodeKind.Cable;
 
@@ -36,6 +37,15 @@ namespace VoxelEngine.Power
         private MeshRenderer _meshRenderer;
         private GameObject _superEnergyBeam;
         private bool _isOverloading;
+
+        // Wattmeter state: a pointer head on the body, this conduit's own copy of the shared
+        // meter material array (so its status pip can change colour without changing every
+        // other meter in the world), and the material currently on that pip.
+        private InstrumentNeedle _meterNeedles;
+        private Material[] _meterMaterials;
+        private Material _meterLampMaterial;
+
+        private const string MeterPointersName = "MeterPointers";
 
         // One connection tolerance governs both topology and visuals. A cable link
         // must never carry power farther than the corresponding socket is treated
@@ -83,6 +93,11 @@ namespace VoxelEngine.Power
             _neighbourFaces.Clear();
             base.OnDisable();
             RefreshNearbyCables(transform.position, 5f);
+        }
+
+        private void OnDestroy()
+        {
+            DestroyInstrument();
         }
 
         public static void RefreshNearbyCables(Vector3 center, float radius = 5f)
@@ -313,8 +328,29 @@ namespace VoxelEngine.Power
 
             string tierName = wire != null ? wire.displayName : "Copper";
             Color tint = wire != null ? wire.tint : new Color(0.85f, 0.45f, 0.20f, 1f);
-            var mat = EnergyPipeMeshBuilder.GetMaterialForTier(tierName, tint);
-            _meshRenderer.sharedMaterial = mat;
+
+            if (variant == EnergyPipeVariant.Wattmeter)
+            {
+                // The meter draws seven material groups. The shared array is cloned once per
+                // meter so this conduit's status pip can be swapped on its own.
+                Material[] shared = EnergyPipeMeshBuilder.GetWattmeterMaterials(tierName, tint);
+                if (shared != null)
+                {
+                    if (_meterMaterials == null || _meterMaterials.Length != shared.Length)
+                        _meterMaterials = new Material[shared.Length];
+                    for (int i = 0; i < shared.Length; i++) _meterMaterials[i] = shared[i];
+                    _meterLampMaterial = _meterMaterials[EnergyPipeMeshBuilder.MeterLampSubmesh];
+                    _meshRenderer.sharedMaterials = _meterMaterials;
+                }
+            }
+            else
+            {
+                var mat = EnergyPipeMeshBuilder.GetMaterialForTier(tierName, tint);
+                _meshRenderer.sharedMaterial = mat;
+                _meterMaterials = null;
+                _meterLampMaterial = null;
+            }
+            SyncInstrument();
 
             // Superconductor animated purple energy line
             bool isSuper = tierName != null && tierName.ToLowerInvariant().Contains("super");
@@ -349,6 +385,69 @@ namespace VoxelEngine.Power
                 box.center = mesh.bounds.center;
                 box.size = Vector3.Max(mesh.bounds.size, new Vector3(0.25f, 0.25f, 0.25f));
             }
+        }
+
+        // ── Instrument ──────────────────────────────────────────────
+
+        /// <summary>
+        /// The wattmeter variant mounts a pointer head over its dials; every other variant
+        /// tears one down. Pointers follow the visual root, die with it, and are driven by the
+        /// shared pipe ticker - no conduit owns an Update.
+        /// </summary>
+        private void SyncInstrument()
+        {
+            if (variant != EnergyPipeVariant.Wattmeter || _visualRoot == null)
+            {
+                DestroyInstrument();
+                return;
+            }
+
+            EnergyPipeMeshBuilder.GetWattmeterDials(out Vector3 voltPivot, out Vector3 wattPivot,
+                out Vector3 normal, out float pointerLength);
+            if (_meterNeedles == null)
+            {
+                _meterNeedles = InstrumentNeedle.Attach(_visualRoot, MeterPointersName,
+                    voltPivot, wattPivot, normal, pointerLength, pointerLength,
+                    InstrumentFace.VoltFullScale, InstrumentFace.WattFullScalePercent);
+            }
+            if (_meterNeedles != null) _meterNeedles.Source = this;
+        }
+
+        private void DestroyInstrument()
+        {
+            if (_meterNeedles == null) return;
+            _meterNeedles.Detach();
+            _meterNeedles = null;
+        }
+
+        /// <summary>
+        /// Live meter sample, polled on the slow tick. Volts and load both come from
+        /// Power/EnergyTelemetry; the status pip is set here because this poll IS the meter's
+        /// tick, and it costs one cached material swap when the state actually changes.
+        /// </summary>
+        public InstrumentReadout ReadInstrument()
+        {
+            EnergySample sample = EnergyTelemetry.Sample(this);
+            ApplyLamp(EnergyTelemetry.LampFor(sample.State));
+            return new InstrumentReadout
+            {
+                Primary = sample.Volts,
+                Secondary = sample.LoadPercent,
+                State = sample.State
+            };
+        }
+
+        private void ApplyLamp(MeterLamp lamp)
+        {
+            if (_meterMaterials == null
+                || _meterMaterials.Length <= EnergyPipeMeshBuilder.MeterLampSubmesh) return;
+
+            Material material = InstrumentFace.LampMaterial(lamp);
+            if (material == null || material == _meterLampMaterial) return;
+
+            _meterMaterials[EnergyPipeMeshBuilder.MeterLampSubmesh] = material;
+            _meterLampMaterial = material;
+            if (_meshRenderer != null) _meshRenderer.sharedMaterials = _meterMaterials;
         }
 
         private bool TryFindVisualMachineContact(Vector3 endpointWorld, Vector3 endpointNormalWorld,

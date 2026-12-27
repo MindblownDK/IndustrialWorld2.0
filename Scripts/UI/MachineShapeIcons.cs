@@ -153,6 +153,8 @@ namespace VoxelEngine.UI
                 case "Cross":         PipeCross(b);        break;
                 case "EndCap":        PipeStraight(b);     break;
                 case "ValveCoupler":  PipeValve(b);        break;
+                case "FlowGauge":     PipeGauge(b);        break;
+                case "Wattmeter":     PipeWattmeter(b);    break;
                 default:              PipeStraight(b);     break;
             }
         });
@@ -179,6 +181,37 @@ namespace VoxelEngine.UI
         /// stem and a spoked handwheel. It used to reuse the step silhouette, which read as a
         /// slight bend and described a part the player was not holding.
         /// </summary>
+        /// <summary>
+        /// A gauge on a run: the spool with a collar at each end, a neck rising square off
+        /// it and a dial with a pointer, so it cannot be mistaken for a valve or a bend.
+        /// </summary>
+        private static void PipeGauge(LineArtBuilder b)
+        {
+            Vector2 a = new(-0.5f, 0f), c = new(0.5f, 0f);
+            Duct(b, a, c);
+            Collar(b, a, Vector2.right);
+            Collar(b, c, Vector2.right);
+
+            // Heavy spool body, then the manifold neck and the dial above it.
+            b.Rect(-0.19f, -0.10f, 0.19f, 0.06f);
+            b.Line(new Vector2(0f, 0.06f), new Vector2(0f, 0.19f));
+            b.Circle(new Vector2(0f, 0.40f), 0.215f, 16);
+            b.Line(new Vector2(0f, 0.40f), new Vector2(0.12f, 0.53f));
+        }
+
+        /// <summary>A meter enclosure on a conduit: two rails, an insulated coupling and a
+        /// recessed panel holding two dials, one per reading.</summary>
+        private static void PipeWattmeter(LineArtBuilder b)
+        {
+            Duct(b, new Vector2(-0.5f, -0.08f), new Vector2(0.5f, -0.08f));
+            Duct(b, new Vector2(-0.5f, -0.20f), new Vector2(0.5f, -0.20f));
+            Collar(b, new Vector2(-0.34f, -0.14f), Vector2.right);
+            Collar(b, new Vector2(0.34f, -0.14f), Vector2.right);
+            b.Rect(-0.30f, -0.06f, 0.30f, 0.36f);
+            b.Circle(new Vector2(-0.13f, 0.15f), 0.105f, 14);
+            b.Circle(new Vector2(0.13f, 0.15f), 0.105f, 14);
+        }
+
         private static void PipeValve(LineArtBuilder b)
         {
             Vector2 a = new(-0.5f, 0f), c = new(0.5f, 0f);

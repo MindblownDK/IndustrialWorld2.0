@@ -43,7 +43,8 @@ namespace VoxelEngine.UI
             new() { Variant = EnergyPipeVariant.BendLeftToUp,  Title = "LEFT TO UP",    Blurb = "Compound curve entering from the left and exiting up." },
             new() { Variant = EnergyPipeVariant.BendRightToUp, Title = "RIGHT TO UP",   Blurb = "Compound curve entering from the right and exiting up." },
             new() { Variant = EnergyPipeVariant.Junction4Way,  Title = "4-WAY CROSS",   Blurb = "Planar four-way cross with dual-port connectors." },
-            new() { Variant = EnergyPipeVariant.Junction6Way,  Title = "6-WAY HUB",     Blurb = "Omni-directional three-dimensional six-way hub." }
+            new() { Variant = EnergyPipeVariant.Junction6Way,  Title = "6-WAY HUB",     Blurb = "Omni-directional three-dimensional six-way hub." },
+            new() { Variant = EnergyPipeVariant.Wattmeter,     Title = "WATTMETER",    Blurb = "Inline meter: live bus voltage and conduit load on two dials." }
         };
 
         private Inventory _inventory;

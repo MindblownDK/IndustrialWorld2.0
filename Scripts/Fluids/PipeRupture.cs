@@ -111,6 +111,34 @@ namespace VoxelEngine.Fluids
             }
         }
 
+        /// <summary>
+        /// True while this exact run is venting from a burned-through flange. A closing leak
+        /// does not count: the pipe has stopped losing anything by then, and an instrument
+        /// that kept reading RUPTURED through the shrink-out would be lying.
+        /// </summary>
+        public static bool IsLeaking(WaterPipe pipe)
+        {
+            if (pipe == null) return false;
+            for (int i = 0; i < s_leaks.Count; i++)
+            {
+                Leak leak = s_leaks[i];
+                if (leak != null && leak.water == pipe && !leak.closing) return true;
+            }
+            return false;
+        }
+
+        /// <summary>Gas twin of <see cref="IsLeaking(WaterPipe)"/>.</summary>
+        public static bool IsLeaking(GasPipe pipe)
+        {
+            if (pipe == null) return false;
+            for (int i = 0; i < s_leaks.Count; i++)
+            {
+                Leak leak = s_leaks[i];
+                if (leak != null && leak.gasPipe == pipe && !leak.closing) return true;
+            }
+            return false;
+        }
+
         /// <summary>Gas twin of <see cref="NotifySevered(WaterPipe)"/>.</summary>
         public static void NotifySevered(GasPipe pipe)
         {

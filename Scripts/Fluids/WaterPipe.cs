@@ -22,10 +22,11 @@ using UnityEngine;
 using VoxelEngine.GridSystem;
 using VoxelEngine.Items;
 using VoxelEngine.Maritime;
+using VoxelEngine.Rendering;
 
 namespace VoxelEngine.Fluids
 {
-    public class WaterPipe : FluidNode
+    public class WaterPipe : FluidNode, IInstrumentSource
     {
         public override FluidNodeKind Kind => FluidNodeKind.Pipe;
 
@@ -47,11 +48,18 @@ namespace VoxelEngine.Fluids
         /// <summary>True while the run is fed by a non-empty source, which animates the core.</summary>
         [System.NonSerialized] public bool flowing;
 
+        // Instrument memory. The gauge owns no state of its own: the flow reading is the
+        // change in stored litres between two slow ticks, so the previous sample and its
+        // timestamp live on the pipe and die with it.
+        [System.NonSerialized] public float meterVolume;
+        [System.NonSerialized] public float meterStamp;
+
         /// <summary>Every placed liquid pipe, so snapping and leaks never need a physics query.</summary>
         public static readonly List<WaterPipe> All = new List<WaterPipe>(64);
 
         private const string BodyName = "PipeBody";
         private const string CoreName = "PipeCore";
+        private const string PointersName = "GaugePointers";
 
         // The seven liquids a hull tank can hold, tried in order when a grid endpoint is asked
         // what it could draw. No allocation and no reflection: a fixed, literal table.
@@ -76,6 +84,7 @@ namespace VoxelEngine.Fluids
         private MeshRenderer _coreRenderer;
         private Material _coreMaterial;
         private bool _flowRegistered;
+        private InstrumentNeedle _gauge;
 
         private void Awake()
         {
@@ -110,6 +119,7 @@ namespace VoxelEngine.Fluids
         {
             SetFlow(false);
             All.Remove(this);
+            DestroyInstrument();
             PipeRupture.NotifySevered(this);
         }
 
@@ -148,6 +158,7 @@ namespace VoxelEngine.Fluids
             ApplyMaterials();
             ApplyCore();
             SyncCollider();
+            SyncInstrument();
         }
 
         private void EnsureBody()
@@ -297,7 +308,7 @@ namespace VoxelEngine.Fluids
             }
         }
 
-        private GridBlock GetGridBlock()
+        internal GridBlock GetGridBlock()
         {
             var block = GetComponent<GridBlock>();
             if (block == null) block = GetComponentInParent<GridBlock>();
@@ -446,6 +457,69 @@ namespace VoxelEngine.Fluids
             }
             PipeFlowDriver.SetFlowing(_coreMaterial, on);
             _flowRegistered = on;
+        }
+
+        // ── Instrument ───────────────────────────────────────────────────────
+
+        /// <summary>
+        /// The gauge fitting mounts a pointer head; every other fitting tears one down. The
+        /// pointers are children of the body, so they follow the pipe and are removed with it,
+        /// and they are driven by the shared pipe ticker - never by an Update of their own.
+        /// </summary>
+        private void SyncInstrument()
+        {
+            if (variant != LiquidPipeVariant.FlowGauge)
+            {
+                DestroyInstrument();
+                return;
+            }
+            if (_body == null) return;
+            if (!LiquidPipeMeshBuilder.TryGetGaugeDial(family,
+                    out Vector3 pivot, out Vector3 normal, out float primaryLength, out float secondaryLength))
+                return;
+
+            if (_gauge == null)
+            {
+                _gauge = InstrumentNeedle.Attach(_body, PointersName, pivot, pivot, normal,
+                    primaryLength, secondaryLength,
+                    InstrumentFace.PressureFullScale(family == PipeFamily.Gas),
+                    InstrumentFace.FlowFullScale(family == PipeFamily.Gas));
+            }
+            if (_gauge != null) _gauge.Source = this;
+        }
+
+        private void DestroyInstrument()
+        {
+            if (_gauge == null) return;
+            _gauge.Detach();
+            _gauge = null;
+        }
+
+        /// <summary>
+        /// Live instrument sample. Polled on the slow tick by the shared instrument driver.
+        /// Both numbers come from Fluids/PipeTelemetry, which only ever reports movement it
+        /// actually measured, so a still line reads still and a ruptured one reads ruptured.
+        /// </summary>
+        public InstrumentReadout ReadInstrument()
+        {
+            PipeSample sample = PipeTelemetry.Sample(this);
+            return new InstrumentReadout
+            {
+                Primary = sample.PressureBar,
+                Secondary = sample.FlowLps,
+                State = sample.State
+            };
+        }
+
+        /// <summary>True when at least one of this run's own ports really meets another pipe.</summary>
+        public bool HasMatedPort()
+        {
+            for (int p = 0; p < PipeSnap.MaxPorts; p++)
+            {
+                if (!PipeSnap.TryGetPortPose(this, p, out Vector3 position, out _, out _)) continue;
+                if (PipeSnap.IsPortMated(position, this)) return true;
+            }
+            return false;
         }
 
         // ── Collider ─────────────────────────────────────────────────────────

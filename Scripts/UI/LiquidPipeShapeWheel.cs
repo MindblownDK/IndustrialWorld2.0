@@ -54,7 +54,8 @@ namespace VoxelEngine.UI
             new VariantDescriptor { Variant = LiquidPipeVariant.Tee,          Title = "T-JUNCTION",  Blurb = "Three-way junction: through run plus one side branch." },
             new VariantDescriptor { Variant = LiquidPipeVariant.Cross,        Title = "4-WAY CROSS", Blurb = "Planar four-way cross with a port on every face." },
             new VariantDescriptor { Variant = LiquidPipeVariant.EndCap,       Title = "END-CAP",     Blurb = "Bolted termination: one port, machined closed cap." },
-            new VariantDescriptor { Variant = LiquidPipeVariant.ValveCoupler, Title = "GATE VALVE", Blurb = "Inline pressurized valve with shutoff handwheel and flow window." }
+            new VariantDescriptor { Variant = LiquidPipeVariant.ValveCoupler, Title = "GATE VALVE", Blurb = "Inline pressurized valve with shutoff handwheel and flow window." },
+            new VariantDescriptor { Variant = LiquidPipeVariant.FlowGauge,   Title = "FLOW GAUGE",  Blurb = "Inline dial gauge: live pressure in bar and flow in litres per second." }
         };
 
         private Inventory _inventory;
