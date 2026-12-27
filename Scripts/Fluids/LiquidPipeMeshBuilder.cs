@@ -1,18 +1,26 @@
 // Assets/Scripts/VoxelEngine/Fluids/LiquidPipeMeshBuilder.cs
 //
 // Universal liquid/gas pipe geometry. One shape set serves grids and non-grids:
-// the caller asks for a variant, a straight length and a radius, and gets back a
-// mesh whose four submeshes are shell / trim / gasket / band, so a renderer can
-// share four cached materials and create none of its own.
+// the caller asks for a variant, a straight length and a service family, and gets
+// back a mesh whose four submeshes are shell / trim / gasket / band, so a renderer
+// can share four cached materials and create none of its own.
 //
 // Conventions follow Power/EnergyPipeMeshBuilder exactly: local +Z is forward, the
 // first port sits at the origin facing back, a straight run is 1-5 whole metres and
 // fittings reach half a metre. Ports are published as EndpointInfo from the same
 // numbers the mesh is built from, so the shape wheel and the topology hookup never
 // have to re-derive geometry.
+//
+// 21.2.1 proportions: a liquid barrel is a heavy industrial main and a gas barrel is
+// a slim line. Every fitting ratio is taken off the barrel radius, so both tiers keep
+// the same visual language and both stay inside a 0.5 m cell. Glass pipes add a second
+// body - an inner core that shows the carried fluid - plus one shared UV ticker; the
+// ticker is the only thing in this file that runs on a frame.
 
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.Rendering;
+using VoxelEngine.Gas;
 using VoxelEngine.Items;
 using VoxelEngine.Maritime;
 
@@ -36,14 +44,28 @@ namespace VoxelEngine.Fluids
     /// </summary>
     public static class LiquidPipeMeshBuilder
     {
-        public const float PipeRadius = 0.055f;
-        public const float FlangeOuter = 0.094f;
-        public const float FlangeInner = 0.060f;
-        public const float FlangeWidth = 0.026f;
-        public const float GasketOuter = 0.100f;
-        public const float GasketWidth = 0.009f;
-        public const float BandWidth = 0.028f;
+        // ── Proportions ──────────────────────────────────────────────────────
+
+        /// <summary>Heavy industrial liquid main: 0.23 m across, inside a 0.5 m cell.</summary>
+        public const float LiquidBarrelRadius = 0.115f;
+
+        /// <summary>Slim gas line: 0.11 m across, the same fitting language at half the size.</summary>
+        public const float GasBarrelRadius = 0.055f;
+
+        /// <summary>Liquid barrel radius, kept under the old name for the default argument.</summary>
+        public const float PipeRadius = LiquidBarrelRadius;
+
+        /// <summary>How far a fitting reaches from its port, in metres.</summary>
         public const float FittingReach = 0.5f;
+
+        // Every fitting is a ratio of the barrel radius, so a liquid main and a gas line
+        // stay the same shape at two sizes and neither can clip out of its cell:
+        // gasket (the widest part) is r * 1.84, i.e. 0.42 m on liquid and 0.20 m on gas.
+        private const float FlangeRatio = 1.72f;
+        private const float GasketRatio = 1.84f;
+        private const float CollarRatio = 1.09f;
+        private const float BoltRatio = 1.41f;
+        private const float SpringRatio = 1.20f;
 
         private const int Sides = 14;
         private const int ArcSegments = 12;
@@ -62,50 +84,138 @@ namespace VoxelEngine.Fluids
             public Vector3 Up;
         }
 
+        // ── Service look ─────────────────────────────────────────────────────
+
+        /// <summary>Barrel radius for a service family. One number per family, one owner.</summary>
+        public static float BarrelRadiusFor(PipeFamily family)
+            => family == PipeFamily.Gas ? GasBarrelRadius : LiquidBarrelRadius;
+
+        /// <summary>Shell tint for a family, solid or glass. Both tiers are declared here.</summary>
+        public static Color ShellColorFor(PipeFamily family, bool glass)
+        {
+            if (family == PipeFamily.Gas)
+                return glass ? new Color(0.80f, 0.78f, 0.62f) : new Color(0.66f, 0.60f, 0.44f);
+            return glass ? new Color(0.74f, 0.85f, 0.92f) : new Color(0.62f, 0.64f, 0.67f);
+        }
+
+        /// <summary>Fluid colour of the glass core. Muted, so it reads as cargo not neon.</summary>
+        public static Color FluidColorFor(LiquidType fluid)
+        {
+            switch (fluid)
+            {
+                case LiquidType.Diesel:
+                case LiquidType.LiquidFuel:
+                    return new Color(0.72f, 0.52f, 0.18f); // amber-ochre
+                case LiquidType.HeavyFuelOil:
+                case LiquidType.RefinedOil:
+                    return new Color(0.44f, 0.30f, 0.10f); // dark amber
+                case LiquidType.CrudeOil:
+                    return new Color(0.16f, 0.13f, 0.10f); // near-black crude
+                case LiquidType.MarineGasOil:
+                    return new Color(0.62f, 0.52f, 0.24f);
+                case LiquidType.MarineEngineCoolant:
+                    return new Color(0.28f, 0.52f, 0.50f); // desaturated teal
+                case LiquidType.Water:
+                default:
+                    return new Color(0.36f, 0.52f, 0.68f); // steel-blue
+            }
+        }
+
+        /// <summary>Gas colour of the glass core: thin, pale, hardly there.</summary>
+        public static Color GasColorFor(GasType gas)
+        {
+            switch (gas)
+            {
+                case GasType.Hydrogen:
+                    return new Color(0.62f, 0.82f, 0.90f); // pale cyan
+                case GasType.Oxygen:
+                    return new Color(0.60f, 0.72f, 0.92f); // pale blue
+                case GasType.Steam:
+                    return new Color(0.86f, 0.89f, 0.92f); // wispy white
+                case GasType.ExhaustGas:
+                    return new Color(0.42f, 0.34f, 0.28f); // sooty brown
+                default:
+                    return new Color(0.66f, 0.78f, 0.82f); // silver-cyan
+            }
+        }
+
         // ── Shared materials ─────────────────────────────────────────────────
 
         private static readonly Dictionary<int, Material[]> s_materialCache = new Dictionary<int, Material[]>(8);
+        private static readonly Dictionary<int, Material> s_coreCache = new Dictionary<int, Material>(8);
         private static Shader s_litShader;
 
         /// <summary>
         /// The four cached materials a pipe renderer assigns, in submesh order. Keyed by
-        /// tint pair, so every pipe carrying the same fluid shares one material set and no
-        /// pipe ever creates an instance of its own. The band colour is a material-level
-        /// choice rather than a property block because a block applies to the whole
-        /// renderer and would tint the shell, trim and gasket along with the band.
+        /// tint pair and shell type, so every pipe of one service shares one material set
+        /// and no pipe ever creates an instance of its own. The band colour is a
+        /// material-level choice rather than a property block because a block applies to
+        /// the whole renderer and would tint the shell, trim and gasket with it.
         /// </summary>
-        public static Material[] GetSharedMaterials(Color shellTint, Color bandTint)
+        public static Material[] GetSharedMaterials(PipeFamily family, bool glass)
+            => GetSharedMaterials(ShellColorFor(family, glass),
+                LiquidPipeDefinition.BandColorFor(family), glass);
+
+        /// <summary>Tint-driven overload, for callers that already resolved their own colours.</summary>
+        public static Material[] GetSharedMaterials(Color shellTint, Color bandTint, bool glassShell)
         {
-            int key = (ColourKey(shellTint) * 397) ^ ColourKey(bandTint);
+            int key = (ColourKey(shellTint) * 397) ^ (ColourKey(bandTint) * 31) ^ (glassShell ? 0x5F5F : 0);
             if (s_materialCache.TryGetValue(key, out Material[] cached) && cached != null
                 && cached[ShellSubmesh] != null)
                 return cached;
 
             var mats = new Material[SubmeshCount];
-            mats[ShellSubmesh] = CreateLit("LiquidPipe_Shell", shellTint, 0.70f, 0.34f);
-            mats[TrimSubmesh] = CreateLit("LiquidPipe_Trim", new Color(0.72f, 0.74f, 0.76f), 0.88f, 0.52f);
+            mats[ShellSubmesh] = glassShell
+                ? CreateGlass("LiquidPipe_GlassShell", shellTint)
+                : CreateLit("LiquidPipe_Shell", shellTint, 0.70f, 0.34f);
+            // Machined metal stays opaque on a glass pipe: the joints are what stop a
+            // translucent barrel reading as a plastic block.
+            mats[TrimSubmesh] = CreateLit("LiquidPipe_Trim", new Color(0.72f, 0.74f, 0.76f), 0.90f, 0.55f);
             mats[GasketSubmesh] = CreateLit("LiquidPipe_Gasket", new Color(0.10f, 0.10f, 0.11f), 0.02f, 0.10f);
             mats[BandSubmesh] = CreateLit("LiquidPipe_Band", bandTint, 0.28f, 0.22f);
             s_materialCache[key] = mats;
             return mats;
         }
 
-        /// <summary>
-        /// Material set for a service. With no fluid assigned yet the family decides the
-        /// band, so a pipe that has never carried anything still reads as liquid or gas.
-        /// </summary>
-        public static Material[] GetSharedMaterials(PipeFamily family, LiquidType? fluid = null)
-            => GetSharedMaterials(
-                new Color(0.62f, 0.64f, 0.67f),
-                fluid.HasValue ? LiquidPipeDefinition.BandColorFor(fluid.Value) : LiquidPipeDefinition.BandColorFor(family));
+        /// <summary>Core material for a carried liquid. Null when the pipe is empty.</summary>
+        public static Material GetSharedCoreMaterial(LiquidType? fluid, bool flowing)
+            => fluid.HasValue ? CoreMaterial(FluidColorFor(fluid.Value), flowing) : null;
+
+        /// <summary>Core material for a carried gas. Null when the pipe is empty.</summary>
+        public static Material GetSharedGasCoreMaterial(GasType? gas, bool flowing)
+            => gas.HasValue ? CoreMaterial(GasColorFor(gas.Value), flowing) : null;
+
+        private static Material CoreMaterial(Color tint, bool flowing)
+        {
+            int key = (ColourKey(tint) * 397) ^ (flowing ? 0x2D : 0);
+            if (s_coreCache.TryGetValue(key, out Material cached) && cached != null) return cached;
+
+            var m = CreateLit(flowing ? "LiquidPipe_Core_Flow" : "LiquidPipe_Core_Still",
+                tint, 0.10f, 0.62f);
+            if (m != null)
+            {
+                Texture2D flow = FlowTexture();
+                if (flow != null && m.HasProperty("_BaseMap"))
+                {
+                    m.SetTexture("_BaseMap", flow);
+                    m.SetTextureScale("_BaseMap", Vector2.one);
+                }
+                if (m.HasProperty("_EmissionColor"))
+                {
+                    m.EnableKeyword("_EMISSION");
+                    m.SetColor("_EmissionColor", new Color(tint.r, tint.g, tint.b, 1f) * 0.10f);
+                }
+            }
+            s_coreCache[key] = m;
+            return m;
+        }
 
         private static Material CreateLit(string name, Color tint, float metallic, float smoothness)
         {
-            if (s_litShader == null) s_litShader = Shader.Find("Universal Render Pipeline/Lit");
-            if (s_litShader == null) s_litShader = Shader.Find("Standard");
-            if (s_litShader == null) return null;
+            Shader shader = LitShader();
+            if (shader == null) return null;
 
-            var m = new Material(s_litShader) { name = name, hideFlags = HideFlags.HideAndDontSave };
+            var m = new Material(shader) { name = name, hideFlags = HideFlags.HideAndDontSave };
             VoxelEngine.Maritime.EngineWorksMeshBuilder.ForceOpaqueUrp(m);
             if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", tint);
             if (m.HasProperty("_Color")) m.SetColor("_Color", tint);
@@ -115,12 +225,160 @@ namespace VoxelEngine.Fluids
             return m;
         }
 
+        /// <summary>
+        /// Borosilicate shell: real URP transparent state (surface type, blend, no depth
+        /// write, transparent queue, double sided) so the inner core is visible through it
+        /// and the run still catches a specular edge. Stock URP Lit, no ShaderGraph.
+        /// </summary>
+        private static Material CreateGlass(string name, Color tint)
+        {
+            Shader shader = LitShader();
+            if (shader == null) return null;
+
+            var m = new Material(shader) { name = name, hideFlags = HideFlags.HideAndDontSave };
+            var glassTint = new Color(tint.r, tint.g, tint.b, 0.30f);
+            if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", glassTint);
+            if (m.HasProperty("_Color")) m.SetColor("_Color", glassTint);
+            if (m.HasProperty("_Metallic")) m.SetFloat("_Metallic", 0.04f);
+            if (m.HasProperty("_Smoothness")) m.SetFloat("_Smoothness", 0.94f);
+            if (m.HasProperty("_Glossiness")) m.SetFloat("_Glossiness", 0.94f);
+
+            if (m.HasProperty("_Surface")) m.SetFloat("_Surface", 1f);
+            if (m.HasProperty("_Blend")) m.SetFloat("_Blend", 0f);
+            if (m.HasProperty("_SrcBlend")) m.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
+            if (m.HasProperty("_DstBlend")) m.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
+            if (m.HasProperty("_ZWrite")) m.SetFloat("_ZWrite", 0f);
+            if (m.HasProperty("_Cull")) m.SetFloat("_Cull", (float)CullMode.Off);
+            if (m.HasProperty("_AlphaClip")) m.SetFloat("_AlphaClip", 0f);
+            m.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+            m.DisableKeyword("_ALPHATEST_ON");
+            m.DisableKeyword("_ALPHAPREMULTIPLY_ON");
+            m.SetOverrideTag("RenderType", "Transparent");
+            m.renderQueue = (int)RenderQueue.Transparent;
+            return m;
+        }
+
+        private static Shader LitShader()
+        {
+            if (s_litShader == null) s_litShader = Shader.Find("Universal Render Pipeline/Lit");
+            if (s_litShader == null) s_litShader = Shader.Find("Standard");
+            return s_litShader;
+        }
+
         private static int ColourKey(Color c)
         {
             int r = Mathf.RoundToInt(Mathf.Clamp01(c.r) * 255f);
             int g = Mathf.RoundToInt(Mathf.Clamp01(c.g) * 255f);
             int b = Mathf.RoundToInt(Mathf.Clamp01(c.b) * 255f);
             return (r << 16) | (g << 8) | b;
+        }
+
+        // ── Flow texture ─────────────────────────────────────────────────────
+
+        private static Texture2D s_flowTexture;
+
+        /// <summary>
+        /// One tiny shared streak map for every fluid core: bands along V with a little
+        /// per-column breakup, wrapping seamlessly. Scrolling its V offset is the whole
+        /// flow animation, so a running line costs one texture offset per fluid type and
+        /// no pipe ever needs its own Update.
+        /// </summary>
+        private static Texture2D FlowTexture()
+        {
+            if (s_flowTexture != null) return s_flowTexture;
+
+            const int w = 16;
+            const int h = 64;
+            var tex = new Texture2D(w, h, TextureFormat.RGBA32, false)
+            {
+                name = "LiquidPipe_FlowStreaks",
+                wrapMode = TextureWrapMode.Repeat,
+                filterMode = FilterMode.Bilinear,
+                hideFlags = HideFlags.HideAndDontSave
+            };
+            var pixels = new Color32[w * h];
+            for (int y = 0; y < h; y++)
+            {
+                float v = y / (float)h;
+                for (int x = 0; x < w; x++)
+                {
+                    float u = x / (float)w;
+                    // Two counter-drifts of soft bands plus a faint bubble speckle.
+                    float band = 0.62f
+                        + 0.20f * Mathf.Sin((v * 6f + u * 1.3f) * Mathf.PI * 2f)
+                        + 0.10f * Mathf.Sin((v * 13f - u * 3.7f) * Mathf.PI * 2f);
+                    float speckle = Mathf.PerlinNoise(u * 7.3f, v * 21.7f) * 0.16f;
+                    byte shade = (byte)Mathf.RoundToInt(Mathf.Clamp01(band + speckle) * 255f);
+                    pixels[y * w + x] = new Color32(shade, shade, shade, 255);
+                }
+            }
+            tex.SetPixels32(pixels);
+            tex.Apply(false, true);
+            s_flowTexture = tex;
+            return tex;
+        }
+
+        /// <summary>
+        /// The one frame-cost of the glass system: a hidden driver that scrolls the V
+        /// offset of each material that currently has flowing cargo. Materials are counted,
+        /// so the loop is empty when nothing flows, and it allocates nothing per frame.
+        /// </summary>
+        internal static class FlowTicker
+        {
+            private static readonly Dictionary<Material, int> s_active = new Dictionary<Material, int>(8);
+            private static Driver s_driver;
+
+            public static void SetFlowing(Material material, bool flowing)
+            {
+                if (material == null) return;
+                s_active.TryGetValue(material, out int count);
+                if (flowing)
+                {
+                    s_active[material] = count + 1;
+                    EnsureDriver();
+                }
+                else if (count <= 1) s_active.Remove(material);
+                else s_active[material] = count - 1;
+            }
+
+            public static void Reset()
+            {
+                s_active.Clear();
+                if (s_driver != null)
+                {
+                    UnityEngine.Object.Destroy(s_driver.gameObject);
+                    s_driver = null;
+                }
+            }
+
+            private static void EnsureDriver()
+            {
+                if (s_driver != null) return;
+                var go = new GameObject("LiquidPipeFlowTicker")
+                {
+                    hideFlags = HideFlags.HideAndDontSave
+                };
+                UnityEngine.Object.DontDestroyOnLoad(go);
+                s_driver = go.AddComponent<Driver>();
+            }
+
+            private sealed class Driver : MonoBehaviour
+            {
+                private void Update()
+                {
+                    if (s_active.Count == 0) return;
+                    float step = Time.unscaledDeltaTime * 0.42f;
+                    foreach (var kv in s_active)
+                    {
+                        Material m = kv.Key;
+                        if (m == null || !m.HasProperty("_BaseMap")) continue;
+                        Vector2 offset = m.GetTextureOffset("_BaseMap");
+                        offset.y -= step;
+                        if (offset.y < -1f) offset.y += 1f;
+                        m.SetTextureOffset("_BaseMap", offset);
+                    }
+                }
+            }
         }
 
         /// <summary>Play Mode without domain reload must not keep created materials alive.</summary>
@@ -135,33 +393,68 @@ namespace VoxelEngine.Fluids
                     if (set[i] != null) UnityEngine.Object.Destroy(set[i]);
             }
             s_materialCache.Clear();
-            s_litShader = null;
+
+            foreach (var kv in s_coreCache)
+                if (kv.Value != null) UnityEngine.Object.Destroy(kv.Value);
+            s_coreCache.Clear();
 
             foreach (var kv in s_meshCache)
                 if (kv.Value != null) UnityEngine.Object.Destroy(kv.Value);
             s_meshCache.Clear();
+
+            foreach (var kv in s_coreMeshCache)
+                if (kv.Value != null) UnityEngine.Object.Destroy(kv.Value);
+            s_coreMeshCache.Clear();
+
+            if (s_flowTexture != null) UnityEngine.Object.Destroy(s_flowTexture);
+            s_flowTexture = null;
+
+            FlowTicker.Reset();
+            s_litShader = null;
         }
 
-        // ── Shared meshes (21.2.0) ───────────────────────────────────────────
+        // ── Shared meshes ────────────────────────────────────────────────────
 
-        private static readonly Dictionary<int, Mesh> s_meshCache = new Dictionary<int, Mesh>(16);
+        private static readonly Dictionary<int, Mesh> s_meshCache = new Dictionary<int, Mesh>(32);
+        private static readonly Dictionary<int, Mesh> s_coreMeshCache = new Dictionary<int, Mesh>(32);
 
         /// <summary>
-        /// The mesh for a variant and length, built once and shared by every pipe that asks
-        /// for the same pair. A pipe therefore owns no mesh at all, so a hundred identical
-        /// runs cost one mesh and removing a pipe destroys nothing that another still uses.
-        /// Keyed by variant and length step, both of which are the whole geometry input.
+        /// The mesh for a variant, length and service, built once and shared by every pipe
+        /// that asks for the same triple. A pipe therefore owns no mesh at all, so a hundred
+        /// identical runs cost one mesh and removing a pipe destroys nothing another still
+        /// uses.
         /// </summary>
-        public static Mesh GetSharedMesh(LiquidPipeVariant variant, int straightLength)
+        public static Mesh GetSharedMesh(LiquidPipeVariant variant, int straightLength, PipeFamily family)
         {
             int step = Mathf.Clamp(straightLength,
                 LiquidPipeDefinition.MinStraightSteps, LiquidPipeDefinition.MaxStraightSteps);
-            int key = ((int)variant * 8) + step;
+            int tier = family == PipeFamily.Gas ? 1 : 0;
+            int key = ((int)variant * 64) + (step * 2) + tier;
             if (s_meshCache.TryGetValue(key, out Mesh cached) && cached != null) return cached;
 
-            Mesh mesh = BuildMesh(variant, step);
-            mesh.name = "LiquidPipe_" + variant + "_" + step + "m";
+            Mesh mesh = BuildMesh(variant, step, BarrelRadiusFor(family));
+            mesh.name = "LiquidPipe_" + family + "_" + variant + "_" + step + "m";
             s_meshCache[key] = mesh;
+            return mesh;
+        }
+
+        /// <summary>
+        /// Inner cargo core for a glass pipe: the same centreline as the shell at just over
+        /// half the radius, so it sits inside the barrel with a visible gap all the way
+        /// round. Shared and cached exactly like the shell.
+        /// </summary>
+        public static Mesh GetSharedCoreMesh(LiquidPipeVariant variant, int straightLength, PipeFamily family)
+        {
+            int step = Mathf.Clamp(straightLength,
+                LiquidPipeDefinition.MinStraightSteps, LiquidPipeDefinition.MaxStraightSteps);
+            int tier = family == PipeFamily.Gas ? 1 : 0;
+            int key = ((int)variant * 64) + (step * 2) + tier;
+            if (s_coreMeshCache.TryGetValue(key, out Mesh cached) && cached != null) return cached;
+
+            float radius = BarrelRadiusFor(family) * (family == PipeFamily.Gas ? 0.60f : 0.62f);
+            Mesh mesh = BuildCoreMesh(variant, step, radius);
+            mesh.name = "LiquidPipeCore_" + family + "_" + variant + "_" + step + "m";
+            s_coreMeshCache[key] = mesh;
             return mesh;
         }
 
@@ -223,8 +516,8 @@ namespace VoxelEngine.Fluids
         // ── Mesh ─────────────────────────────────────────────────────────────
 
         /// <summary>
-        /// Builds the four-submesh pipe mesh. Destroy the returned mesh when the pipe
-        /// goes away; the materials that go with it are cached and shared.
+        /// Builds the four-submesh pipe mesh. Destroy the returned mesh when the pipe goes
+        /// away; the materials that go with it are cached and shared.
         /// </summary>
         public static Mesh BuildMesh(LiquidPipeVariant variant, int straightLength = 1,
             float pipeRadius = PipeRadius, List<Vector3> machineTargetsLocal = null)
@@ -290,6 +583,147 @@ namespace VoxelEngine.Fluids
             return mesh;
         }
 
+        /// <summary>
+        /// One-submesh cargo core: the shell centreline at core radius, with V running
+        /// along the axis in metres so a scrolled offset reads as motion from end to end.
+        /// </summary>
+        public static Mesh BuildCoreMesh(LiquidPipeVariant variant, int straightLength, float coreRadius)
+        {
+            var core = new Group();
+            float length = LiquidPipeDefinition.StraightLengthFor(straightLength);
+            float r = Mathf.Max(0.01f, coreRadius);
+            float v = 0f;
+
+            switch (variant)
+            {
+                case LiquidPipeVariant.Straight:
+                    AddFlowSegment(core, Vector3.zero, Vector3.forward * length, r, ref v);
+                    break;
+
+                case LiquidPipeVariant.ElbowRight:
+                    AddFlowPath(core, ElbowPath(Vector3.right), r, ref v);
+                    break;
+
+                case LiquidPipeVariant.ElbowUp:
+                    AddFlowPath(core, ElbowPath(Vector3.up), r, ref v);
+                    break;
+
+                case LiquidPipeVariant.Tee:
+                case LiquidPipeVariant.Cross:
+                {
+                    Vector3 hub = new Vector3(0f, 0f, 0.5f);
+                    AddFlowSegment(core, Vector3.zero, hub, r, ref v);
+                    v = 0f;
+                    AddFlowSegment(core, hub, Vector3.forward, r, ref v);
+                    v = 0f;
+                    AddFlowSegment(core, hub, hub + Vector3.right * FittingReach, r, ref v);
+                    if (variant == LiquidPipeVariant.Cross)
+                    {
+                        v = 0f;
+                        AddFlowSegment(core, hub, hub + Vector3.left * FittingReach, r, ref v);
+                    }
+                    break;
+                }
+
+                case LiquidPipeVariant.EndCap:
+                    AddFlowSegment(core, Vector3.zero, Vector3.forward * FittingReach, r, ref v);
+                    break;
+
+                case LiquidPipeVariant.ValveCoupler:
+                    AddFlowSegment(core, Vector3.zero, Vector3.forward, r, ref v);
+                    break;
+            }
+
+            var mesh = new Mesh { name = "LiquidPipeCore_" + variant };
+            mesh.subMeshCount = 1;
+            mesh.SetVertices(core.Verts);
+            mesh.SetNormals(core.Normals);
+            mesh.SetUVs(0, core.Uvs);
+            mesh.SetTriangles(core.Indices, 0);
+            mesh.RecalculateBounds();
+            mesh.RecalculateTangents();
+            return mesh;
+        }
+
+        private static Vector3[] ElbowPath(Vector3 bendAxis)
+        {
+            var path = new Vector3[ArcSegments + 1];
+            Vector3 centre = bendAxis * FittingReach;
+            for (int i = 0; i <= ArcSegments; i++)
+            {
+                float t = (i / (float)ArcSegments) * Mathf.PI * 0.5f;
+                path[i] = centre - bendAxis * (FittingReach * Mathf.Cos(t))
+                          + Vector3.forward * (FittingReach * Mathf.Sin(t));
+            }
+            return path;
+        }
+
+        private static void AddFlowPath(Group dst, Vector3[] path, float radius, ref float v)
+        {
+            if (path == null || path.Length < 2) return;
+
+            BuildRingBasis(FirstDirection(path), Vector3.up, out Vector3 bu, out Vector3 bv);
+            for (int i = 0; i < path.Length - 1; i++)
+            {
+                Vector3 dir = path[i + 1] - path[i];
+                if (dir.sqrMagnitude < 1e-6f) continue;
+                dir.Normalize();
+                if (i > 0)
+                {
+                    Quaternion turn = Quaternion.FromToRotation(path[i] - path[i - 1], dir);
+                    bu = turn * bu;
+                    bv = turn * bv;
+                }
+                AddFlowBand(dst, path[i], path[i + 1], bu, bv, radius, radius, ref v);
+            }
+        }
+
+        private static void AddFlowSegment(Group dst, Vector3 a, Vector3 b, float radius, ref float v)
+        {
+            Vector3 dir = b - a;
+            if (dir.sqrMagnitude < 1e-6f) return;
+            dir.Normalize();
+            BuildRingBasis(dir, Vector3.up, out Vector3 bu, out Vector3 bv);
+            AddFlowBand(dst, a, b, bu, bv, radius, radius, ref v);
+        }
+
+        private static void AddFlowBand(Group dst, Vector3 a, Vector3 b, Vector3 bu, Vector3 bv,
+            float ra, float rb, ref float v)
+        {
+            float span = (b - a).magnitude;
+            float v0 = v;
+            float v1 = v + span;
+            v = v1;
+
+            int start = dst.Verts.Count;
+            for (int row = 0; row < 2; row++)
+            {
+                Vector3 c = row == 0 ? a : b;
+                float rad = row == 0 ? ra : rb;
+                float vv = row == 0 ? v0 : v1;
+                for (int s = 0; s <= Sides; s++)
+                {
+                    float ang = (s / (float)Sides) * Mathf.PI * 2f;
+                    Vector3 n = bu * Mathf.Cos(ang) + bv * Mathf.Sin(ang);
+                    dst.Verts.Add(c + n * rad);
+                    dst.Normals.Add(n);
+                    dst.Uvs.Add(new Vector2(s / (float)Sides, vv));
+                }
+            }
+
+            int stride = Sides + 1;
+            for (int s = 0; s < Sides; s++)
+            {
+                int i0 = start + s;
+                int i1 = start + s + 1;
+                int i2 = start + stride + s;
+                int i3 = start + stride + s + 1;
+                Vector3 faceN = dst.Normals[i0] + dst.Normals[i1] + dst.Normals[i2];
+                AddTri(dst, i0, i2, i1, faceN);
+                AddTri(dst, i1, i2, i3, faceN);
+            }
+        }
+
         private static void ExtendToMachines(Group shell, Group trim, Group gasket,
             LiquidPipeVariant variant, int straightLength, float r, List<Vector3> targets)
         {
@@ -326,10 +760,12 @@ namespace VoxelEngine.Fluids
             AddFlange(shell, trim, gasket, Vector3.forward * length, Vector3.forward, r);
 
             int collars = Mathf.Max(1, Mathf.RoundToInt(length));
+            float bandWidth = BandWidthFor(r);
             for (int i = 0; i < collars; i++)
             {
                 float t = collars == 1 ? 0.5f : i / (float)(collars - 1);
-                float z = Mathf.Clamp(Mathf.Lerp(0.4f, length - 0.4f, t), 0.25f, Mathf.Max(0.25f, length - 0.25f));
+                float z = Mathf.Clamp(Mathf.Lerp(0.4f, length - 0.4f, t),
+                    bandWidth, Mathf.Max(bandWidth, length - bandWidth));
                 AddCollar(band, new Vector3(0f, 0f, z), Vector3.forward, r);
             }
         }
@@ -338,19 +774,13 @@ namespace VoxelEngine.Fluids
         {
             // Quarter circle of radius FittingReach, tangent to +Z at the entry port and
             // to bendAxis at the exit port: constant diameter, no pinched bend.
-            var path = new Vector3[ArcSegments + 1];
-            Vector3 centre = bendAxis * FittingReach;
-            for (int i = 0; i <= ArcSegments; i++)
-            {
-                float t = (i / (float)ArcSegments) * Mathf.PI * 0.5f;
-                path[i] = centre - bendAxis * (FittingReach * Mathf.Cos(t))
-                          + Vector3.forward * (FittingReach * Mathf.Sin(t));
-            }
+            Vector3[] path = ElbowPath(bendAxis);
 
             AddTubePath(shell, path, r);
             AddFlange(shell, trim, gasket, Vector3.zero, Vector3.back, r);
             AddFlange(shell, trim, gasket, path[ArcSegments], bendAxis, r);
 
+            Vector3 centre = bendAxis * FittingReach;
             Vector3 midAt = centre - bendAxis * (FittingReach * 0.30f) + Vector3.forward * (FittingReach * 0.60f);
             AddCollar(band, midAt, Vector3.Normalize(Vector3.forward + bendAxis), r);
         }
@@ -358,7 +788,10 @@ namespace VoxelEngine.Fluids
         private static void BuildJunction(Group shell, Group trim, Group gasket, Group band, float r, bool fourWay)
         {
             Vector3 hub = new Vector3(0f, 0f, 0.5f);
-            AddTube(shell, hub - Vector3.forward * 0.06f, hub + Vector3.forward * 0.06f, r * 1.35f, Vector3.up);
+            // The hub is a short cast boss: slightly proud of the barrel so the three
+            // nozzles visibly meet in one casting instead of three tubes crossing.
+            float boss = r * 1.14f;
+            AddTube(shell, hub - Vector3.forward * (r * 1.15f), hub + Vector3.forward * (r * 1.15f), boss, Vector3.up);
             AddTube(shell, hub, Vector3.zero, r, Vector3.up);
             AddTube(shell, hub, Vector3.forward, r, Vector3.up);
             AddTube(shell, hub, hub + Vector3.right * FittingReach, r, Vector3.up);
@@ -369,7 +802,7 @@ namespace VoxelEngine.Fluids
             AddFlange(shell, trim, gasket, hub + Vector3.right * FittingReach, Vector3.right, r);
             if (fourWay) AddFlange(shell, trim, gasket, hub + Vector3.left * FittingReach, Vector3.left, r);
 
-            AddCollar(band, hub, Vector3.forward, r * 1.35f);
+            AddCollar(band, hub, Vector3.forward, boss);
         }
 
         private static void BuildEndCap(Group shell, Group trim, Group gasket, Group band, float r)
@@ -380,12 +813,12 @@ namespace VoxelEngine.Fluids
             AddCollar(band, Vector3.forward * (FittingReach * 0.42f), Vector3.forward, r);
 
             float[] radius = { r * 1.10f, r * 0.86f, r * 0.52f };
-            AddTube(shell, end, end + Vector3.forward * 0.035f, (radius[0] + radius[1]) * 0.5f, Vector3.up);
-            AddTube(shell, end + Vector3.forward * 0.035f, end + Vector3.forward * 0.062f,
+            AddTube(shell, end, end + Vector3.forward * (r * 0.30f), (radius[0] + radius[1]) * 0.5f, Vector3.up);
+            AddTube(shell, end + Vector3.forward * (r * 0.30f), end + Vector3.forward * (r * 0.54f),
                 (radius[1] + radius[2]) * 0.5f, Vector3.up);
-            AddCapDisc(shell, end + Vector3.forward * 0.062f, Vector3.forward, radius[2]);
+            AddCapDisc(shell, end + Vector3.forward * (r * 0.54f), Vector3.forward, radius[2]);
 
-            AddBoltRing(trim, end + Vector3.forward * 0.012f, Vector3.forward, r * 1.18f, 6);
+            AddBoltRing(trim, end + Vector3.forward * (r * 0.10f), Vector3.forward, r * SpringRatio, 6, r);
         }
 
         private static void BuildValveCoupler(Group shell, Group trim, Group gasket, Group band, float r)
@@ -395,13 +828,21 @@ namespace VoxelEngine.Fluids
             AddFlange(shell, trim, gasket, Vector3.forward, Vector3.forward, r);
 
             // Valve casting with a machined shoulder at each end and a sight-glass band.
-            AddTube(shell, Vector3.forward * 0.30f, Vector3.forward * 0.70f, r * 1.45f, Vector3.up);
-            AddTube(shell, Vector3.forward * 0.26f, Vector3.forward * 0.30f, r * 1.20f, Vector3.up);
-            AddTube(shell, Vector3.forward * 0.70f, Vector3.forward * 0.74f, r * 1.20f, Vector3.up);
-            AddTube(band, Vector3.forward * 0.43f, Vector3.forward * 0.57f, r * 1.52f, Vector3.up);
-            AddBoltRing(trim, Vector3.forward * 0.30f, Vector3.forward, r * 1.56f, 6);
-            AddBoltRing(trim, Vector3.forward * 0.70f, Vector3.forward, r * 1.56f, 6);
+            AddTube(shell, Vector3.forward * 0.30f, Vector3.forward * 0.70f, r * 1.30f, Vector3.up);
+            AddTube(shell, Vector3.forward * 0.26f, Vector3.forward * 0.30f, r * 1.12f, Vector3.up);
+            AddTube(shell, Vector3.forward * 0.70f, Vector3.forward * 0.74f, r * 1.12f, Vector3.up);
+            AddTube(band, Vector3.forward * 0.43f, Vector3.forward * 0.57f, r * 1.36f, Vector3.up);
+            AddBoltRing(trim, Vector3.forward * 0.30f, Vector3.forward, r * 1.40f, 6, r);
+            AddBoltRing(trim, Vector3.forward * 0.70f, Vector3.forward, r * 1.40f, 6, r);
         }
+
+        // ── Fitting proportions ──────────────────────────────────────────────
+
+        private static float FlangeOuterFor(float r) => r * FlangeRatio;
+        private static float GasketOuterFor(float r) => r * GasketRatio;
+        private static float FlangeWidthFor(float r) => Mathf.Clamp(r * 0.26f, 0.018f, 0.040f);
+        private static float GasketWidthFor(float r) => Mathf.Clamp(r * 0.09f, 0.007f, 0.014f);
+        private static float BandWidthFor(float r) => Mathf.Clamp(r * 0.28f, 0.020f, 0.045f);
 
         // ── Geometry primitives ──────────────────────────────────────────────
 
@@ -488,21 +929,26 @@ namespace VoxelEngine.Fluids
         private static void AddFlange(Group shell, Group trim, Group gasket, Vector3 port, Vector3 outward, float radius)
         {
             Vector3 axis = outward.sqrMagnitude > 1e-5f ? outward.normalized : Vector3.forward;
-            Vector3 centre = port - axis * (FlangeWidth * 0.5f);
+            float outer = FlangeOuterFor(radius);
+            float width = FlangeWidthFor(radius);
+            float gasketOuter = GasketOuterFor(radius);
+            float gasketWidth = GasketWidthFor(radius);
+
+            Vector3 centre = port - axis * (width * 0.5f);
             Vector3 u = RingU(axis);
             Vector3 v = RingV(axis);
 
-            AddRingBand(trim, centre - axis * (FlangeWidth * 0.5f), centre + axis * (FlangeWidth * 0.5f),
-                u, v, FlangeOuter, FlangeOuter);
-            AddAnnulus(trim, centre - axis * (FlangeWidth * 0.5f), -axis, radius, FlangeOuter);
-            AddAnnulus(trim, centre + axis * (FlangeWidth * 0.5f), axis, radius, FlangeOuter);
+            AddRingBand(trim, centre - axis * (width * 0.5f), centre + axis * (width * 0.5f),
+                u, v, outer, outer);
+            AddAnnulus(trim, centre - axis * (width * 0.5f), -axis, radius, outer);
+            AddAnnulus(trim, centre + axis * (width * 0.5f), axis, radius, outer);
 
-            Vector3 gasketCentre = port - axis * (GasketWidth * 0.5f);
-            AddRingBand(gasket, gasketCentre - axis * (GasketWidth * 0.5f), gasketCentre + axis * (GasketWidth * 0.5f),
-                u, v, GasketOuter, GasketOuter);
-            AddAnnulus(gasket, port, -axis, radius, GasketOuter);
+            Vector3 gasketCentre = port - axis * (gasketWidth * 0.5f);
+            AddRingBand(gasket, gasketCentre - axis * (gasketWidth * 0.5f), gasketCentre + axis * (gasketWidth * 0.5f),
+                u, v, gasketOuter, gasketOuter);
+            AddAnnulus(gasket, port, -axis, radius, gasketOuter);
 
-            AddBoltRing(trim, centre, axis, (FlangeOuter + FlangeInner) * 0.5f, 6);
+            AddBoltRing(trim, centre, axis, radius * BoltRatio, 6, radius);
         }
 
         private static void AddCollar(Group dst, Vector3 centre, Vector3 axis, float radius)
@@ -510,22 +956,25 @@ namespace VoxelEngine.Fluids
             Vector3 a = axis.sqrMagnitude > 1e-5f ? axis.normalized : Vector3.forward;
             Vector3 u = RingU(a);
             Vector3 v = RingV(a);
-            float bandR = radius * 1.055f;
-            AddRingBand(dst, centre - a * (BandWidth * 0.5f), centre + a * (BandWidth * 0.5f), u, v, bandR, bandR);
-            AddAnnulus(dst, centre - a * (BandWidth * 0.5f), -a, radius, bandR);
-            AddAnnulus(dst, centre + a * (BandWidth * 0.5f), a, radius, bandR);
+            float width = BandWidthFor(radius);
+            float bandR = radius * CollarRatio;
+            AddRingBand(dst, centre - a * (width * 0.5f), centre + a * (width * 0.5f), u, v, bandR, bandR);
+            AddAnnulus(dst, centre - a * (width * 0.5f), -a, radius, bandR);
+            AddAnnulus(dst, centre + a * (width * 0.5f), a, radius, bandR);
         }
 
-        private static void AddBoltRing(Group dst, Vector3 centre, Vector3 axis, float radius, int count)
+        private static void AddBoltRing(Group dst, Vector3 centre, Vector3 axis, float radius, int count, float barrelRadius)
         {
             Vector3 a = axis.sqrMagnitude > 1e-5f ? axis.normalized : Vector3.forward;
             Vector3 u = RingU(a);
             Vector3 v = RingV(a);
+            float studRadius = Mathf.Clamp(barrelRadius * 0.14f, 0.005f, 0.011f);
+            float studLength = Mathf.Clamp(barrelRadius * 0.14f, 0.006f, 0.012f);
             for (int i = 0; i < count; i++)
             {
                 float ang = (i / (float)count) * Mathf.PI * 2f;
                 Vector3 at = centre + (u * Mathf.Cos(ang) + v * Mathf.Sin(ang)) * radius;
-                AddTube(dst, at - a * 0.006f, at + a * 0.010f, 0.0085f, u);
+                AddTube(dst, at - a * (studLength * 0.4f), at + a * studLength, studRadius, u);
             }
         }
 

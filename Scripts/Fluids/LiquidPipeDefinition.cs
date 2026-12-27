@@ -34,8 +34,9 @@ namespace VoxelEngine.Fluids
         [Tooltip("Distance at which adjacent pipes and machine ports auto-connect.")]
         public float connectRadius = 1.6f;
 
-        [Tooltip("Outer radius of the pipe barrel. Constant along the whole run.")]
-        public float pipeRadius = 0.055f;
+        // Barrel radius is NOT authored per definition any more: the mesh builder owns the
+        // two service diameters (LiquidPipeMeshBuilder.BarrelRadiusFor) so a liquid main and
+        // a gas line can never disagree with the fittings drawn around them.
 
         /// <summary>Discrete straight-run lengths the V + scroll contract steps through, in metres.</summary>
         public const int MinStraightSteps = 1;

@@ -1,8 +1,8 @@
 # 🏭 IndustrialCrusaders — Factory-Forward Development Roadmap
 
 **Branch:** `Dev`  
-**Current Version:** `21.2.0`
-**Roadmap Version:** `21.2.0`
+**Current Version:** `21.2.1`
+**Roadmap Version:** `21.2.1`
 **Date:** 27-12-2026
 **Status:** Working dev version.
 **Release Notes:** [`Changelog.md`](Changelog.md)
@@ -30,6 +30,11 @@
 
 ## 0. Recently Done
 
+### 21.2.1 - Pipe Body Ownership, Real Diameters, Glass Cargo
+- `Networks/PipeVisualBuilder` retires itself on any object carrying a `WaterPipe` or `GasPipe`, so the legacy `HidePrebakedMesh` can no longer destroy the shaped body; the ghost, world, grid, restore and replication seams all stamp through `ApplyShape`
+- `LiquidPipeMeshBuilder.BarrelRadiusFor` owns a heavy liquid main (0.115 m) and a slim gas line (0.055 m) with every fitting a ratio of its barrel, and a glass pipe adds a transparent shell plus a cargo core fed once per rebuild by `FluidNetwork` / `GasNetwork` and animated by one shared `FlowTicker`
+- Patch only, no fresh save; stage 4 stays queued
+
 ### 21.2.0 - Universal Shape-Pipe Placement Cutover
 - `Building/BuildSystem` stamps the wheel's variant, length and family onto liquid and gas pipes at the ghost, world and grid placement seams, so the ghost and the placed block are the same fitting
 - `WaterPipe` and `GasPipe` draw `LiquidPipeMeshBuilder.GetSharedMesh` geometry with `GetSharedMaterials` and a mesh-fitted collider; the arm visual and its four hundred lines of neighbour guessing are deleted, while item pipes and the wire/data systems keep `PipeVisualBuilder`
@@ -50,11 +55,6 @@
 - V + scroll steps a straight run 1-5 m through `LiquidPipeSelection.AdjustLength`, refused while `UIState.IsBlocking`, with Ctrl still reserved for rotation
 - `LiquidPipeMeshBuilder.GetSharedMaterials` caches the four pipe materials by tint pair and reuses `ForceOpaqueUrp`; `MachineShapeIcons.Pipe` now draws all seven fittings
 
-### 21.0.0 - One Universal Pipe: Shape Set, Length Contract, Shared Materials
-- `LiquidPipeDefinition` + `LiquidPipeSelection` + `LiquidPipeMeshBuilder` land the shared shape set: seven fittings, a 1-5 m straight-length contract, port offsets published from the mesh numbers, and `PipeFamily` reused rather than duplicated
-- Every mesh is four submeshes (shell / trim / gasket / band) so a pipe shares four cached materials and creates none, with Bishop-framed elbows, machined bolted flanges, rubber gasket rings and a machined end-cap
-- Placement untouched, so existing worlds still load; the breaking switch to the shape pipe is stage 3
-
 ### Locked Decisions
 - **Networking stack:** Fish-Net (free, MIT, actively maintained, better performance headroom than Mirror, cleaner API than NGO for this scale).
 - **Topology:** client-server ONLY. First target is a **listen server** (one player hosts, 2-8 players total). **Dedicated headless servers** come after the listen-server milestone works. **True P2P is permanently out of scope.**
@@ -68,7 +68,7 @@
 
 ### Open Scope (named with the version that deferred it)
 
-- **Universal shape-based liquid pipe system - stage 4 only (stages 1-3 shipped in 21.0.0, 21.1.0 and 21.2.0).** Topology stays split by design and is NOT duplicated: `GridLiquidNetwork` owns pipe reachability on a `GridEntity`, `FluidNetworkManager` owns world-placed runs, `GasNetwork` and `GridGasNetwork` own gas, and `WaterPipe` / `GasPipe` are the two blocks those authorities accept. Shipped: the shape set and its shared materials, the dial with the V + scroll binding, and the placement cutover with shape persistence. Remaining: manifold bundles from a pipe endpoint into a `GridCustomEngine` fuel rail, heat-exchanger boss and intake boss over `MakeSweptCubic`.
+- **Universal shape-based liquid pipe system - stage 4 only (stages 1-3 shipped in 21.0.0, 21.1.0 and 21.2.0, with 21.2.1 completing body ownership, real diameters and visible glass cargo).** Topology stays split by design and is NOT duplicated: `GridLiquidNetwork` owns pipe reachability on a `GridEntity`, `FluidNetworkManager` owns world-placed runs, `GasNetwork` and `GridGasNetwork` own gas, and `WaterPipe` / `GasPipe` are the two blocks those authorities accept. Shipped: the shape set and its shared materials, the dial with the V + scroll binding, and the placement cutover with shape persistence. Remaining: manifold bundles from a pipe endpoint into a `GridCustomEngine` fuel rail, heat-exchanger boss and intake boss over `MakeSweptCubic`.
 - **Giant grey drum on the shaft (reported in 20.0.2).** Traced to the rear `BellhousingCollar` lathe (0.258 radius against a 0.228 flywheel) and reduced in 20.0.3 - kept open for playtest confirmation that the drum is gone in-game.
 - **Shaft hub alignment and spin (reported in 20.0.2).** The `OutputBridge` drop collar and the self-spinning spline mesh landed in 20.0.3 - kept open until a placed shaft is confirmed turning at 1444 RPM.
 - **Console overlap, tach clipping and phantom third tank (reported in 20.0.2).** Responsive width, power moved below the tach well and `CollectConnectedTanks` service filtering landed in 20.0.3 - kept open for a 4:3 viewport confirmation.

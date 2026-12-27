@@ -643,21 +643,21 @@ namespace VoxelEngine.Building
                 }
             }
 
-            // Liquid / gas pipe shape (21.2.0): the ghost is now the fitting that will be
-            // placed, so it is re-cut on the same frame the wheel picks a shape or V +
-            // scroll changes the length - the ghost can never show a 1 m straight while a
-            // 4 m run is about to drop.
+            // Liquid / gas pipe shape (21.2.1): the ghost is the fitting that will be
+            // placed. ApplyShape stamps the wheel selection AND redraws the body in one
+            // call, and it first removes every visual a prefab authored before the shaped
+            // body existed still carries - that leftover geometry was the green cube and
+            // the bunch of overlapping rings the preview used to show. StripGhost runs
+            // again afterwards because the rebuild assigns the real service materials.
             var ghostWaterPipe = _ghost != null ? _ghost.GetComponentInChildren<VoxelEngine.Fluids.WaterPipe>(true) : null;
             if (ghostWaterPipe != null)
             {
                 if (ghostWaterPipe.variant != VoxelEngine.Fluids.LiquidPipeSelection.Variant
                     || ghostWaterPipe.straightLength != VoxelEngine.Fluids.LiquidPipeSelection.StraightLength
-                    || ghostWaterPipe.family != VoxelEngine.Fluids.LiquidPipeSelection.Family)
+                    || ghostWaterPipe.family != VoxelEngine.Maritime.PipeFamily.Liquid)
                 {
-                    ghostWaterPipe.variant = VoxelEngine.Fluids.LiquidPipeSelection.Variant;
-                    ghostWaterPipe.straightLength = VoxelEngine.Fluids.LiquidPipeSelection.StraightLength;
-                    ghostWaterPipe.family = VoxelEngine.Fluids.LiquidPipeSelection.Family;
-                    ghostWaterPipe.RebuildVisuals();
+                    ghostWaterPipe.ApplyShape(VoxelEngine.Fluids.LiquidPipeSelection.Variant,
+                        VoxelEngine.Fluids.LiquidPipeSelection.StraightLength);
                     StripGhost(_ghost, _appliedGhostMaterial ?? _ghostMaterialValid);
                 }
             }
@@ -666,12 +666,11 @@ namespace VoxelEngine.Building
             if (ghostGasPipe != null)
             {
                 if (ghostGasPipe.variant != VoxelEngine.Fluids.LiquidPipeSelection.Variant
-                    || ghostGasPipe.straightLength != VoxelEngine.Fluids.LiquidPipeSelection.StraightLength)
+                    || ghostGasPipe.straightLength != VoxelEngine.Fluids.LiquidPipeSelection.StraightLength
+                    || ghostGasPipe.family != VoxelEngine.Maritime.PipeFamily.Gas)
                 {
-                    ghostGasPipe.variant = VoxelEngine.Fluids.LiquidPipeSelection.Variant;
-                    ghostGasPipe.straightLength = VoxelEngine.Fluids.LiquidPipeSelection.StraightLength;
-                    ghostGasPipe.family = VoxelEngine.Maritime.PipeFamily.Gas;
-                    ghostGasPipe.RebuildVisuals();
+                    ghostGasPipe.ApplyShape(VoxelEngine.Fluids.LiquidPipeSelection.Variant,
+                        VoxelEngine.Fluids.LiquidPipeSelection.StraightLength);
                     StripGhost(_ghost, _appliedGhostMaterial ?? _ghostMaterialValid);
                 }
             }
@@ -1721,18 +1720,16 @@ namespace VoxelEngine.Building
             var placedWaterPipe = go.GetComponentInChildren<VoxelEngine.Fluids.WaterPipe>(true);
             if (placedWaterPipe != null)
             {
-                placedWaterPipe.variant = VoxelEngine.Fluids.LiquidPipeSelection.Variant;
-                placedWaterPipe.straightLength = VoxelEngine.Fluids.LiquidPipeSelection.StraightLength;
-                placedWaterPipe.family = VoxelEngine.Fluids.LiquidPipeSelection.Family;
-                placedWaterPipe.RebuildVisuals();
+                // One call stamps the selection and redraws, so a ground-placed pipe can
+                // never keep the default shape it was built with a frame earlier.
+                placedWaterPipe.ApplyShape(VoxelEngine.Fluids.LiquidPipeSelection.Variant,
+                    VoxelEngine.Fluids.LiquidPipeSelection.StraightLength);
             }
             var placedGasPipe = go.GetComponentInChildren<VoxelEngine.Gas.GasPipe>(true);
             if (placedGasPipe != null)
             {
-                placedGasPipe.variant = VoxelEngine.Fluids.LiquidPipeSelection.Variant;
-                placedGasPipe.straightLength = VoxelEngine.Fluids.LiquidPipeSelection.StraightLength;
-                placedGasPipe.family = VoxelEngine.Maritime.PipeFamily.Gas;
-                placedGasPipe.RebuildVisuals();
+                placedGasPipe.ApplyShape(VoxelEngine.Fluids.LiquidPipeSelection.Variant,
+                    VoxelEngine.Fluids.LiquidPipeSelection.StraightLength);
             }
 
             var placedRoad = go.GetComponentInChildren<VoxelEngine.Building.AsphaltRoad>(true);
@@ -3160,27 +3157,30 @@ namespace VoxelEngine.Building
             // Liquid / gas pipe shape (21.2.0): the grid-mounted half of the same
             // contract. A pipe on a hull frame is the same shaped block as one on the
             // ground - only the authority that owns its reachability differs.
+            bool shapePipe = false;
             var placedWaterPipe = go.GetComponentInChildren<VoxelEngine.Fluids.WaterPipe>(true);
             if (placedWaterPipe != null)
             {
-                placedWaterPipe.variant = VoxelEngine.Fluids.LiquidPipeSelection.Variant;
-                placedWaterPipe.straightLength = VoxelEngine.Fluids.LiquidPipeSelection.StraightLength;
-                placedWaterPipe.family = VoxelEngine.Fluids.LiquidPipeSelection.Family;
-                placedWaterPipe.RebuildVisuals();
+                placedWaterPipe.ApplyShape(VoxelEngine.Fluids.LiquidPipeSelection.Variant,
+                    VoxelEngine.Fluids.LiquidPipeSelection.StraightLength);
+                shapePipe = true;
             }
             var placedGasPipe = go.GetComponentInChildren<VoxelEngine.Gas.GasPipe>(true);
             if (placedGasPipe != null)
             {
-                placedGasPipe.variant = VoxelEngine.Fluids.LiquidPipeSelection.Variant;
-                placedGasPipe.straightLength = VoxelEngine.Fluids.LiquidPipeSelection.StraightLength;
-                placedGasPipe.family = VoxelEngine.Maritime.PipeFamily.Gas;
-                placedGasPipe.RebuildVisuals();
+                placedGasPipe.ApplyShape(VoxelEngine.Fluids.LiquidPipeSelection.Variant,
+                    VoxelEngine.Fluids.LiquidPipeSelection.StraightLength);
+                shapePipe = true;
             }
 
             // Grid-mounted pipes link on the Detail lattice step (carried over from
             // the retired static placement fork) and refresh visuals + all pipe
             // networks immediately instead of waiting for their polling cadence.
-            var pipeVisual = go.GetComponentInChildren<VoxelEngine.Networks.PipeVisualBuilder>(true);
+            // A shape pipe owns its body. Rebuilding the retired arm builder here painted
+            // a plain round pipe straight over the fitting the wheel had selected.
+            var pipeVisual = shapePipe
+                ? null
+                : go.GetComponentInChildren<VoxelEngine.Networks.PipeVisualBuilder>(true);
             if (pipeVisual != null)
             {
                 pipeVisual.gridSize = GridSize.Small.CellSize();
@@ -5930,6 +5930,12 @@ namespace VoxelEngine.Building
                 if (renderer != null && renderer.enabled && renderer.gameObject.activeInHierarchy)
                     return;
             }
+
+            // A shape pipe always builds its own body in Awake, so a 1x1 stand-in cube
+            // here would only ever hide the fitting behind a green box.
+            if (root.GetComponentInChildren<VoxelEngine.Fluids.WaterPipe>(true) != null
+                || root.GetComponentInChildren<VoxelEngine.Gas.GasPipe>(true) != null)
+                return;
 
             // Some replacement prefabs carry only scripts/colliders (or have every
             // renderer disabled). Keep the placement preview legible as a bounds

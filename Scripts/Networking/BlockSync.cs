@@ -284,12 +284,10 @@ namespace VoxelEngine.Networking
                 if (waterPipeRemote != null && snap.PipeVariant >= 0
                     && System.Enum.IsDefined(typeof(VoxelEngine.Fluids.LiquidPipeVariant), snap.PipeVariant))
                 {
-                    waterPipeRemote.variant = (VoxelEngine.Fluids.LiquidPipeVariant)snap.PipeVariant;
-                    waterPipeRemote.straightLength = Mathf.Clamp(snap.PipeLength, 1, 5);
-                    waterPipeRemote.family = snap.PipeFamily == (int)VoxelEngine.Maritime.PipeFamily.Gas
-                        ? VoxelEngine.Maritime.PipeFamily.Gas
-                        : VoxelEngine.Maritime.PipeFamily.Liquid;
-                    waterPipeRemote.RebuildVisuals();
+                    // 21.2.1: the component owns its family, so a replicated pipe can never
+                    // be re-cut as the other service by a stray family field on the wire.
+                    waterPipeRemote.ApplyShape((VoxelEngine.Fluids.LiquidPipeVariant)snap.PipeVariant,
+                        Mathf.Clamp(snap.PipeLength, 1, 5));
                 }
                 else
                 {
@@ -297,10 +295,8 @@ namespace VoxelEngine.Networking
                     if (gasPipeRemote != null && snap.PipeVariant >= 0
                         && System.Enum.IsDefined(typeof(VoxelEngine.Fluids.LiquidPipeVariant), snap.PipeVariant))
                     {
-                        gasPipeRemote.variant = (VoxelEngine.Fluids.LiquidPipeVariant)snap.PipeVariant;
-                        gasPipeRemote.straightLength = Mathf.Clamp(snap.PipeLength, 1, 5);
-                        gasPipeRemote.family = VoxelEngine.Maritime.PipeFamily.Gas;
-                        gasPipeRemote.RebuildVisuals();
+                        gasPipeRemote.ApplyShape((VoxelEngine.Fluids.LiquidPipeVariant)snap.PipeVariant,
+                            Mathf.Clamp(snap.PipeLength, 1, 5));
                     }
                 }
                 var road = go.GetComponentInChildren<VoxelEngine.Building.AsphaltRoad>(true);

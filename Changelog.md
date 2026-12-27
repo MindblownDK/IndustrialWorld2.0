@@ -1,9 +1,36 @@
 # IndustrialCrusaders — Changelog
 
 **Branch:** `Dev`  
-**Current Version:** `21.2.0`
+**Current Version:** `21.2.1`
 
 All release notes are maintained here so `Roadmap.md` remains focused on planned work and execution status.
+
+### [21.2.1] Pipe Body Ownership, Real Diameters, Glass Cargo
+
+**Type:** PATCH (three placement defects and the pipe's proportions). A pipe now owns every renderer on its own object, a liquid barrel is the heavy industrial main it should have been, a gas barrel is genuinely slimmer, and a glass pipe shows what it is carrying.
+
+**GitHub title:** `[21.2.1] Pipes that draw themselves: body ownership, real diameters, glass cargo`
+
+#### Fixed
+
+- **A ground-placed pipe could be completely invisible, with no error** — the retired arm builder, `Networks/PipeVisualBuilder`, is still authored on pipe prefabs, and its `Awake` calls `HidePrebakedMesh()`, which disables and then destroys every `MeshRenderer` child that is not under its own `PipeVisuals` root. The shaped `PipeBody` a pipe creates in its own `Awake` is exactly such a child, so the result depended on which component Unity happened to wake second: when the builder woke second it destroyed the body at end of frame, while the builder's own `OnEnable` had already been suppressed by the pipe, leaving a pipe object with a collider, a correct placement and no visible geometry. The builder now recognises a shape pipe (`WaterPipe` / `GasPipe`) and retires itself before it touches the hierarchy - in `Awake`, in `HidePrebakedMesh` and in `ForceRebuild` - so the order Unity chooses no longer matters.
+- **Grid placement ignored the wheel and drew the old round pipe** — `Building/BuildSystem.PlaceOnDetailLattice` wrote the variant and length onto the pipe and then rebuilt `PipeVisualBuilder` with `ForceRebuild()` unconditionally, which painted the retired round arm pipe straight over the shaped body; the stamp also reached the body as a field write plus a separate rebuild, so a body destroyed in that same frame came back as the default fitting. Every seam that stamps a shape - ghost, world placement, grid placement, save restore and the network snapshot - now calls one method, `ApplyShape(shape, length)`, and the arm builder is never rebuilt on a shape pipe.
+- **The ghost showed a green cube and a bunch of overlapping rings** — the same prefab leftovers, seen in the preview: the ghost carried the builder's `PipeVisuals` furniture and the retired stretched cube, and because the real body had been destroyed, `EnsureGhostVisual` added its 1x1 proxy cube on top. A pipe ghost now removes every legacy visual first, shows only the shaped body for the current wheel selection, keeps the hologram tint across wheel changes, and is never given the fallback cube.
+
+#### Changed
+
+- **Real diameters per service** — `LiquidPipeMeshBuilder.BarrelRadiusFor` owns the two: a liquid main at 0.115 m outer radius (0.23 m across, a high-capacity industrial line) and a gas line at 0.055 m (0.11 m across). Every fitting is now a ratio of the barrel radius - flange 1.72, gasket 1.84, collar 1.09, bolted ring 1.41, and widths likewise - so both tiers keep the same visual language and the widest part of the largest fitting (0.42 m) still sits inside a 0.5 m cell. Flanges, gaskets, collars, elbows, tees, crosses, risers, end-caps and valve couplers scale with their barrel instead of being pinned to one size, and the ports published by `GetLocalEndpoints` are unchanged because they follow the centreline, not the wall.
+- **A glass pipe is glass** — the shell takes a real transparent URP Lit state (surface type, alpha blend, no depth write, transparent queue, double sided, high smoothness) instead of an opaque tint, while the machined trim, gaskets and bolted collars stay opaque metal, so a glass run reads as a borosilicate tube in machined ends rather than a plastic block.
+- **Visible cargo inside glass** — `GetSharedCoreMesh` draws an inner core along the same centreline at just over half the barrel radius, and `GetSharedCoreMaterial` / `GetSharedGasCoreMaterial` give it a cached per-fluid material: steel-blue water, amber-ochre diesel, dark crude, desaturated teal coolant, and pale silver-cyan gas. An empty pipe has no core at all and stays clearly hollow; a loaded one shows a calm tinted core; a moving one drifts a shared streak map along the run.
+- **One ticker, no per-pipe frames** — the cargo a pipe shows is stamped by the authority that already knows it: `FluidNetwork.Recompute` reads the cargo off the tanks and pumps on the network, and `GasNetwork` stamps gas from its tank map during a rebuild. That happens once per rebuild, never per frame. Motion is `LiquidPipeMeshBuilder.FlowTicker`, a single hidden driver holding a reference count per flowing material, so it loops over a handful of materials and allocates nothing; there is no `Update()` on any pipe, no per-pipe material instance and no per-frame allocation.
+
+#### Notes
+
+- No fresh save is required: a pipe prefab authored before this round cleans itself up on spawn, so the fixes land in an existing world.
+- `WaterPipe` and `GasPipe` now own their object's visuals outright and remove anything a previous authoring pass left behind - the arm builder, its `PipeVisuals` root and any baked mesh child - while a child that carries real behaviour is left alone.
+- `Port_LiquidIO_*`, `Port_GasIO_*` and `MaritimePortFacing` are untouched, topology and flow authorities are the same four they were, and stage 4 remains queued.
+
+---
 
 ### [21.2.0] Universal Shape-Pipe Placement Cutover
 

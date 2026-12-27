@@ -222,6 +222,36 @@ namespace VoxelEngine.Gas
             AssignNetworkIds();
             if (_netTanks.Count == 0) RefreshTankMap(); // cold start: one placement-time pass
             _tankMapCursor = 0;
+            StampGlassCargo();
+        }
+
+        /// <summary>
+        /// Tells every glass gas pipe what it is carrying and whether it is moving, so the
+        /// core can be drawn once and then left alone. Tanks are the only members that know
+        /// the gas type, so this runs with the rebuild - never on a frame, and never with a
+        /// query per pipe.
+        /// </summary>
+        private void StampGlassCargo()
+        {
+            for (int i = 0; i < _pipes.Count; i++)
+            {
+                var pipe = _pipes[i];
+                if (pipe == null || !pipe.isGlass) continue;
+
+                GasType? cargo = null;
+                bool moving = false;
+                if (_netId.TryGetValue(pipe, out int id) && _netTanks.TryGetValue(id, out var tanks) && tanks != null)
+                {
+                    for (int t = 0; t < tanks.Count; t++)
+                    {
+                        var tank = tanks[t];
+                        if (tank == null) continue;
+                        if (!cargo.HasValue && tank.EffectiveType != GasType.None) cargo = tank.EffectiveType;
+                        if (tank.storedAmount > 0.001f) moving = true;
+                    }
+                }
+                pipe.SetCarriedFluid(cargo, moving);
+            }
         }
 
         // ── Tank map ─────────────────────────────────────────────────────

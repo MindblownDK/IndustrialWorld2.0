@@ -1,21 +1,21 @@
 // Assets/Scripts/VoxelEngine/Fluids/WaterPipe.cs
 //
 // ╔══════════════════════════════════════════════════════════════════╗
-// ║            LIQUID PIPE SEGMENT (21.2.0 shape cutover)             ║
+// ║            LIQUID PIPE SEGMENT (21.2.1 shape cutover)             ║
 // ║                                                                  ║
 // ║  Flow still belongs to FluidNetwork / FluidNetworkManager, and    ║
 // ║  reachability still belongs to GridLiquidNetwork on a grid and    ║
 // ║  FluidNetworkManager off it. This component is only the identity  ║
 // ║  those authorities read plus the body it draws.                   ║
 // ║                                                                  ║
-// ║  21.2.0 retired the arm visual: the pipe draws the fitting the    ║
-// ║  wheel selected (Fluids/LiquidPipeMeshBuilder) instead of a cube  ║
-// ║  that grew arms toward anything it could smell. One mesh and one  ║
-// ║  four-material set are shared by every pipe of the same shape, so  ║
-// ║  a pipe owns neither and removing one destroys nothing.           ║
+// ║  This component OWNS the object's visuals. Anything left over     ║
+// ║  from an older authoring pass - the arm builder, its "PipeVisuals" ║
+// ║  child, a stretched cube - is destroyed here on spawn, so a       ║
+// ║  prefab authored years ago fixes itself without being rebuilt.     ║
 // ╚══════════════════════════════════════════════════════════════════╝
 
 using UnityEngine;
+using VoxelEngine.Items;
 using VoxelEngine.Maritime;
 
 namespace VoxelEngine.Fluids
@@ -34,41 +34,96 @@ namespace VoxelEngine.Fluids
         public int straightLength = LiquidPipeDefinition.MinStraightSteps;
         [Tooltip("Which service band this pipe carries. Liquid pipes are Liquid.")]
         public PipeFamily family = PipeFamily.Liquid;
-        [Tooltip("Glass pipes draw a lighter shell so two runs of one tier are told apart.")]
+        [Tooltip("Glass pipes draw a borosilicate barrel with the carried liquid visible inside.")]
         public bool isGlass = false;
 
-        private static readonly Color ShellSolid = new Color(0.62f, 0.64f, 0.67f);
-        private static readonly Color ShellGlass = new Color(0.74f, 0.85f, 0.92f);
+        /// <summary>Liquid this run currently carries. Assigned by the network, never per frame.</summary>
+        [System.NonSerialized] public LiquidType? carriedFluid;
+        /// <summary>True while the run is actually moving cargo, which animates the core.</summary>
+        [System.NonSerialized] public bool flowing;
+
+        private const string BodyName = "PipeBody";
+        private const string CoreName = "PipeCore";
 
         private Transform _body;
         private MeshFilter _filter;
         private MeshRenderer _renderer;
         private BoxCollider _box;
 
+        private Transform _core;
+        private MeshFilter _coreFilter;
+        private MeshRenderer _coreRenderer;
+        private Material _coreMaterial;
+        private bool _flowRegistered;
+
         private void Awake()
         {
-            // Prefabs authored before this round still carry the arm builder. Disable it
-            // first so it cannot paint this frame, then drop it - a placed pipe must never
-            // draw a second, arm-shaped body underneath its fitted one.
-            var legacy = GetComponent<VoxelEngine.Networks.PipeVisualBuilder>();
-            if (legacy != null)
-            {
-                legacy.enabled = false;
-                Destroy(legacy);
-            }
-
+            // Order is not ours to choose: a legacy builder on this prefab runs its own
+            // Awake before or after this one, and it used to destroy every mesh child that
+            // was not its own - which is this body. It now retires itself on a shape pipe
+            // (see PipeVisualBuilder), and whatever else an old prefab carries is removed
+            // here, so the body is created last and nothing can take it away again.
             EnsureBody();
+            PurgeLegacyVisuals();
             RebuildVisuals();
+        }
+
+        protected override void OnEnable()
+        {
+            base.OnEnable();
+            // A pooled, re-enabled or re-parented pipe can arrive without a body. Cheap
+            // guard: two null checks when everything is already in place.
+            if (_filter == null || _filter.sharedMesh == null)
+            {
+                EnsureBody();
+                PurgeLegacyVisuals();
+                RebuildVisuals();
+            }
+        }
+
+        private void OnDestroy() => SetFlow(false);
+
+        // ── Shape ────────────────────────────────────────────────────────────
+
+        /// <summary>
+        /// Applies a wheel selection and redraws in one call. Every placement path that
+        /// stamps a shape goes through here, so no caller has to remember which of
+        /// "set the fields" and "rebuild the body" it still owes.
+        /// </summary>
+        public void ApplyShape(LiquidPipeVariant shape, int length)
+        {
+            variant = shape;
+            straightLength = length;
+            family = PipeFamily.Liquid;
+            EnsureBody();
+            PurgeLegacyVisuals();
+            RebuildVisuals();
+        }
+
+        /// <summary>
+        /// Rebuilds the body from <see cref="variant"/> and <see cref="straightLength"/>.
+        /// Cheap on purpose: the mesh and the materials are shared caches, so a rebuild
+        /// after a wheel change assigns references and allocates nothing.
+        /// </summary>
+        public void RebuildVisuals()
+        {
+            EnsureBody();
+            if (_filter == null) return;
+
+            _filter.sharedMesh = LiquidPipeMeshBuilder.GetSharedMesh(variant, straightLength, family);
+            ApplyMaterials();
+            ApplyCore();
+            SyncCollider();
         }
 
         private void EnsureBody()
         {
-            if (_body != null) return;
+            if (_body != null && _filter != null && _renderer != null) return;
 
-            _body = transform.Find("PipeBody");
+            _body = transform.Find(BodyName);
             if (_body == null)
             {
-                var go = new GameObject("PipeBody");
+                var go = new GameObject(BodyName);
                 go.transform.SetParent(transform, false);
                 go.layer = gameObject.layer;
                 _body = go.transform;
@@ -79,42 +134,178 @@ namespace VoxelEngine.Fluids
 
             _renderer = _body.GetComponent<MeshRenderer>();
             if (_renderer == null) _renderer = _body.gameObject.AddComponent<MeshRenderer>();
+            _body.gameObject.layer = gameObject.layer;
 
             if (_box == null) _box = GetComponent<BoxCollider>();
         }
 
         /// <summary>
-        /// Rebuilds the body from <see cref="variant"/> and <see cref="straightLength"/>.
-        /// Cheap on purpose: the mesh and the four materials are shared caches, so a
-        /// rebuild after a wheel change assigns references and allocates nothing.
+        /// Removes everything this object is not allowed to draw: the retired arm builder,
+        /// the "PipeVisuals" root it spawned, and any mesh child baked into the prefab
+        /// before the shaped body existed. A child that carries real behaviour is left alone.
         /// </summary>
-        public void RebuildVisuals()
+        private void PurgeLegacyVisuals()
         {
-            EnsureBody();
-            if (_filter == null) return;
+            var builders = GetComponentsInChildren<VoxelEngine.Networks.PipeVisualBuilder>(true);
+            for (int i = 0; i < builders.Length; i++)
+            {
+                var builder = builders[i];
+                if (builder == null) continue;
+                builder.enabled = false;
+                Destroy(builder);
+            }
 
-            _filter.sharedMesh = LiquidPipeMeshBuilder.GetSharedMesh(variant, straightLength);
-            ApplyMaterials();
-            SyncCollider();
+            for (int i = transform.childCount - 1; i >= 0; i--)
+            {
+                Transform child = transform.GetChild(i);
+                if (child == null) continue;
+                if (_body != null && child == _body) continue;
+                if (_core != null && child == _core) continue;
+                if (child.name != "PipeVisuals" && !IsBareMeshChild(child)) continue;
+                child.gameObject.SetActive(false);
+                Destroy(child.gameObject);
+            }
         }
+
+        private static bool IsBareMeshChild(Transform child)
+        {
+            var components = child.GetComponents<Component>();
+            bool hasMesh = false;
+            for (int i = 0; i < components.Length; i++)
+            {
+                Component c = components[i];
+                if (c == null) continue;
+                if (c is MeshFilter || c is MeshRenderer)
+                {
+                    hasMesh = true;
+                    continue;
+                }
+                if (c is Transform) continue;
+                return false; // authored something with a job of its own: keep it
+            }
+            return hasMesh;
+        }
+
+        // ── Materials ────────────────────────────────────────────────────────
 
         /// <summary>
         /// Assigns the four shared materials. The band is the SERVICE band: a pipe carries a
-        /// family, not a fluid, because the fluid is known to the tank or the consumer at
-        /// the other end of the run and never to the segment. Nothing here samples a network
-        /// and nothing here runs on a frame - a pipe changes colour only when it is built or
-        /// re-shaped, and it never owns a material of its own.
+        /// family, not a fluid, because the fluid is known to the tank or the consumer at the
+        /// other end of the run. Nothing here samples a network and nothing runs on a frame -
+        /// a pipe changes colour only when it is built or re-shaped, and it owns no material.
         /// </summary>
         private void ApplyMaterials()
         {
             if (_renderer == null) return;
 
-            Material[] mats = isGlass
-                ? LiquidPipeMeshBuilder.GetSharedMaterials(ShellGlass, LiquidPipeDefinition.BandColorFor(family))
-                : LiquidPipeMeshBuilder.GetSharedMaterials(family);
+            Material[] mats = LiquidPipeMeshBuilder.GetSharedMaterials(family, isGlass);
             if (mats != null) _renderer.sharedMaterials = mats;
             _renderer.enabled = true;
         }
+
+        // ── Glass cargo core ─────────────────────────────────────────────────
+
+        /// <summary>
+        /// The liquid currently inside this run, and whether it is moving. Called by
+        /// FluidNetwork when a network is rebuilt - never from a frame - so the glass core
+        /// costs nothing until the cargo actually changes.
+        /// </summary>
+        public void SetCarriedFluid(LiquidType? fluid, bool moving)
+        {
+            if (!isGlass) return;
+            if (carriedFluid == fluid && flowing == moving) return;
+            carriedFluid = fluid;
+            flowing = moving;
+            ApplyCore();
+        }
+
+        /// <summary>
+        /// Empty pipes stay clearly hollow: no core at all, so the barrel reads as a clean
+        /// glass tube. A loaded pipe shows a calm tinted core; a moving one scrolls the
+        /// shared streak map through it.
+        /// </summary>
+        private void ApplyCore()
+        {
+            if (!isGlass)
+            {
+                RemoveCore();
+                return;
+            }
+
+            EnsureCore();
+            if (_coreFilter == null || _coreRenderer == null) return;
+
+            _coreFilter.sharedMesh = LiquidPipeMeshBuilder.GetSharedCoreMesh(variant, straightLength, family);
+
+            Material material = LiquidPipeMeshBuilder.GetSharedCoreMaterial(carriedFluid, flowing);
+            if (material == null)
+            {
+                SetFlow(false);
+                _coreMaterial = null;
+                _coreRenderer.sharedMaterial = null;
+                _coreRenderer.enabled = false;
+                return;
+            }
+
+            if (_coreMaterial != material)
+            {
+                SetFlow(false);
+                _coreMaterial = material;
+                _coreRenderer.sharedMaterial = material;
+            }
+            _coreRenderer.enabled = true;
+            SetFlow(flowing);
+        }
+
+        private void EnsureCore()
+        {
+            if (_core != null && _coreFilter != null && _coreRenderer != null) return;
+
+            _core = transform.Find(CoreName);
+            if (_core == null)
+            {
+                var go = new GameObject(CoreName);
+                go.transform.SetParent(transform, false);
+                _core = go.transform;
+            }
+            _core.gameObject.layer = gameObject.layer;
+
+            _coreFilter = _core.GetComponent<MeshFilter>();
+            if (_coreFilter == null) _coreFilter = _core.gameObject.AddComponent<MeshFilter>();
+
+            _coreRenderer = _core.GetComponent<MeshRenderer>();
+            if (_coreRenderer == null) _coreRenderer = _core.gameObject.AddComponent<MeshRenderer>();
+            _coreRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            _coreRenderer.receiveShadows = false;
+        }
+
+        private void RemoveCore()
+        {
+            SetFlow(false);
+            _coreMaterial = null;
+            if (_core != null)
+            {
+                _core.gameObject.SetActive(false);
+                Destroy(_core.gameObject);
+                _core = null;
+            }
+            _coreFilter = null;
+            _coreRenderer = null;
+        }
+
+        private void SetFlow(bool on)
+        {
+            if (on == _flowRegistered) return;
+            if (_coreMaterial == null)
+            {
+                _flowRegistered = false;
+                return;
+            }
+            LiquidPipeMeshBuilder.FlowTicker.SetFlowing(_coreMaterial, on);
+            _flowRegistered = on;
+        }
+
+        // ── Collider ─────────────────────────────────────────────────────────
 
         /// <summary>
         /// The hit box follows the body, so a 5 m run is 5 m of collider and a fitting is

@@ -4486,16 +4486,12 @@ namespace VoxelEngine.Persistence
                 var restoredWaterPipe = go.GetComponentInChildren<VoxelEngine.Fluids.WaterPipe>(true);
                 if (restoredWaterPipe != null)
                 {
-                    if (sb.hasPipeShape)
-                    {
-                        if (System.Enum.IsDefined(typeof(VoxelEngine.Fluids.LiquidPipeVariant), sb.pipeVariant))
-                            restoredWaterPipe.variant = (VoxelEngine.Fluids.LiquidPipeVariant)sb.pipeVariant;
-                        restoredWaterPipe.straightLength = Mathf.Clamp(sb.pipeLength, 1, 5);
-                        restoredWaterPipe.family = sb.pipeFamily == (int)VoxelEngine.Maritime.PipeFamily.Gas
-                            ? VoxelEngine.Maritime.PipeFamily.Gas
-                            : VoxelEngine.Maritime.PipeFamily.Liquid;
-                    }
-                    restoredWaterPipe.RebuildVisuals();
+                    if (sb.hasPipeShape
+                        && System.Enum.IsDefined(typeof(VoxelEngine.Fluids.LiquidPipeVariant), sb.pipeVariant))
+                        restoredWaterPipe.ApplyShape((VoxelEngine.Fluids.LiquidPipeVariant)sb.pipeVariant,
+                            Mathf.Clamp(sb.pipeLength, 1, 5));
+                    else
+                        restoredWaterPipe.RebuildVisuals();
                 }
                 else
                 {
@@ -4504,11 +4500,10 @@ namespace VoxelEngine.Persistence
                     {
                         if (sb.hasPipeShape
                             && System.Enum.IsDefined(typeof(VoxelEngine.Fluids.LiquidPipeVariant), sb.pipeVariant))
-                            restoredGasPipe.variant = (VoxelEngine.Fluids.LiquidPipeVariant)sb.pipeVariant;
-                        if (sb.hasPipeShape)
-                            restoredGasPipe.straightLength = Mathf.Clamp(sb.pipeLength, 1, 5);
-                        restoredGasPipe.family = VoxelEngine.Maritime.PipeFamily.Gas;
-                        restoredGasPipe.RebuildVisuals();
+                            restoredGasPipe.ApplyShape((VoxelEngine.Fluids.LiquidPipeVariant)sb.pipeVariant,
+                                Mathf.Clamp(sb.pipeLength, 1, 5));
+                        else
+                            restoredGasPipe.RebuildVisuals();
                     }
                 }
                 // Team banner (14.37.0): the team was captured at placement;
@@ -4856,12 +4851,10 @@ namespace VoxelEngine.Persistence
                 if (gridWaterPipe != null)
                 {
                     if (System.Enum.IsDefined(typeof(VoxelEngine.Fluids.LiquidPipeVariant), saved.pipeVariant))
-                        gridWaterPipe.variant = (VoxelEngine.Fluids.LiquidPipeVariant)saved.pipeVariant;
-                    gridWaterPipe.straightLength = Mathf.Clamp(saved.pipeLength, 1, 5);
-                    gridWaterPipe.family = saved.pipeFamily == (int)VoxelEngine.Maritime.PipeFamily.Gas
-                        ? VoxelEngine.Maritime.PipeFamily.Gas
-                        : VoxelEngine.Maritime.PipeFamily.Liquid;
-                    gridWaterPipe.RebuildVisuals();
+                        gridWaterPipe.ApplyShape((VoxelEngine.Fluids.LiquidPipeVariant)saved.pipeVariant,
+                            Mathf.Clamp(saved.pipeLength, 1, 5));
+                    else
+                        gridWaterPipe.RebuildVisuals();
                 }
                 else
                 {
@@ -4869,10 +4862,10 @@ namespace VoxelEngine.Persistence
                     if (gridGasPipe != null)
                     {
                         if (System.Enum.IsDefined(typeof(VoxelEngine.Fluids.LiquidPipeVariant), saved.pipeVariant))
-                            gridGasPipe.variant = (VoxelEngine.Fluids.LiquidPipeVariant)saved.pipeVariant;
-                        gridGasPipe.straightLength = Mathf.Clamp(saved.pipeLength, 1, 5);
-                        gridGasPipe.family = VoxelEngine.Maritime.PipeFamily.Gas;
-                        gridGasPipe.RebuildVisuals();
+                            gridGasPipe.ApplyShape((VoxelEngine.Fluids.LiquidPipeVariant)saved.pipeVariant,
+                                Mathf.Clamp(saved.pipeLength, 1, 5));
+                        else
+                            gridGasPipe.RebuildVisuals();
                     }
                 }
             }

@@ -171,6 +171,19 @@ namespace VoxelEngine.Networks
 
         private void Awake()
         {
+            // 21.2.1: a liquid or gas pipe draws itself with Fluids/LiquidPipeMeshBuilder.
+            // This builder hides (and destroys) every mesh child that is not under its own
+            // "PipeVisuals" root, and on a shape-pipe prefab that child is exactly the
+            // shaped body - so the two owners were deleting each other's work and the
+            // pipe could end up invisible. Retire on sight, whatever order Unity chooses
+            // for Awake, and leave the pipe to own its own visuals.
+            if (IsShapePipeOwner())
+            {
+                enabled = false;
+                Destroy(this);
+                return;
+            }
+
             EnsureVisualRoot();
             HidePrebakedMesh();
             // DO NOT cache materials here — at Awake() time the parent pipe
@@ -192,6 +205,9 @@ namespace VoxelEngine.Networks
         /// </summary>
         private void HidePrebakedMesh()
         {
+            // This object belongs to a shape pipe: its body is not ours to judge.
+            if (IsShapePipeOwner()) return;
+
             // Walk children once; collect candidates to destroy in a list so
             // we don't mutate the hierarchy while iterating.
             var toDestroy = new List<GameObject>();
@@ -335,6 +351,10 @@ namespace VoxelEngine.Networks
         /// <summary>Manual immediate rebuild for the just-placed pipe/ghost only.</summary>
         public void ForceRebuild()
         {
+            // No arm geometry is ever built on a shape pipe, not even in the frame this
+            // builder is being destroyed in (Destroy is deferred to end of frame).
+            if (IsShapePipeOwner()) return;
+
             PopulateScratch();
             int hash = HashPositions(_scratch);
             // Several placement paths can request the just-created pipe in the same
@@ -381,6 +401,14 @@ namespace VoxelEngine.Networks
         }
 
         // ────────────────────────────────────────────────────────
+        /// <summary>
+        /// True when the object this builder sits on is a liquid or gas pipe, which owns
+        /// its own shaped body and never wants arm geometry drawn over it.
+        /// </summary>
+        private bool IsShapePipeOwner()
+            => GetComponent<VoxelEngine.Fluids.WaterPipe>() != null
+               || GetComponent<VoxelEngine.Gas.GasPipe>() != null;
+
         private void EnsureVisualRoot()
         {
             if (_visualRoot != null) return;
