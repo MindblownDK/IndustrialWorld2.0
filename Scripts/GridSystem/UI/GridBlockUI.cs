@@ -4381,7 +4381,9 @@ namespace VoxelEngine.GridSystem.UI
                 () => ew.AdjustCompression(-0.5f), () => ew.AdjustCompression(+0.5f),
                 knockBad, false,
                 knockBad ? $"Max {F(b.knockLimitRatio, "0.#")}:1 for {s.fuel.DisplayName()}" : null));
-            specCard.Add(DialRow("Cooling", $"{s.cooling} ({F(b.coolingCapKw, "0")} kW)",
+            // 19.0.5 — the dial states the fluid the tier needs, so a closed loop is never
+            // mistaken for water before the engine is built and placed.
+            specCard.Add(DialRow("Cooling", $"{s.cooling} · {F(b.coolingCapKw, "0")} kW · {VoxelEngine.Maritime.GridEngineWorks.GetCoolantLabel(s.cooling)}",
                 () => ew.CycleCooling(-1), () => ew.CycleCooling(+1),
                 coolBad, false,
                 coolBad ? $"Heat {F(b.heatRejectionKw, "0")} kW > capacity — upgrade cooling" : null));

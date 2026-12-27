@@ -1,9 +1,39 @@
 # IndustrialCrusaders — Changelog
 
 **Branch:** `Dev`  
-**Current Version:** `19.0.4`
+**Current Version:** `19.0.5`
 
 All release notes are maintained here so `Roadmap.md` remains focused on planned work and execution status.
+
+### [19.0.5] Live Cooling Loop, Coolant Types & Thermal Derate/Trip
+
+**Type:** PATCH (behaviour fix following `19.0.4`). The custom engine cooling loop was a display value: the coolant buffer was refilled with plain water for every fluid tier, it was never drawn from, `ClosedLoop` never touched `Marine Engine Coolant`, and an engine at `OVERHEAT` kept making full power on a dry loop. Every part of that is now a real circuit with a real consequence.
+
+**GitHub title:** `[19.0.5] Custom Engine: real coolant loop, coolant types, thermal derate & trip`
+
+#### Fixed
+
+- **Coolant tiers now demand their own fluid** (`Scripts/Maritime/GridEngineWorks.cs`, `Scripts/Maritime/GridCustomEngine.cs`) — added one authority for the mapping (`GridEngineWorks.TryGetCoolantLiquid` / `GetCoolantLabel`) instead of the hardcoded water draw. `RawWater` draws `LiquidType.Water`, `ClosedLoop` draws `LiquidType.MarineEngineCoolant` (the real distillation-plant fraction, which had no consumer on any custom engine), and `Air` stays fluid-free. The internal buffer refills only from tanks and pipes holding that exact liquid, so a closed loop can no longer be fed from a water tank.
+- **The coolant buffer actually drains** (`Scripts/Maritime/GridCustomEngine.cs`) — on the existing `0.2 s` `FixedUpdate()` accumulator, with no `Update()` and no per-frame allocation. `RawWater` consumes open-loop throughput scaled by rejected heat (`RawWaterLpsPerKw`), `ClosedLoop` holds a sealed working charge that only tops up below full and loses coolant faster the hotter it runs (`ClosedLoopBoilOffLpsPerKw` scaled by the hot fraction), so producing `Marine Engine Coolant` is worth the refinery time without an absurd burn rate. The dashboard gauge, live `L/s` draw and matching grid-tank rows now move.
+- **Cooling capacity follows the loop, not the spec sheet** (`Scripts/Maritime/GridEngineWorks.cs`) — `EngineBalanceSheet.coolingAvailKw` is the live figure; `coolingCapKw` stays the tier's capability for the refusal check and the studio. A dry fluid loop falls to `DryLoopCoolingKw` (an absolute floor, so a dry loop is always short of the engine's own heat at every tier), and ramps to full at `CoolantFullFill01` buffer fill. `Air` cooling now scales with actual airflow, so thin or exhausted air drops its capacity instead of granting the full rating. All panels read the available figure.
+- **Overheat now derates and trips** (`Scripts/Maritime/GridCustomEngine.cs`, `Scripts/Maritime/GridEngineWorks.cs`) — the casing has one temperature with mass-based thermal inertia (`CasingHeatCapacityKjPerKgK`, `ThermalTimeCompression`), so a massive block climbs slowly and a small one quickly. Above `KnockBandC` (90 °C) `powerDerate01` ramps output and torque down to 35% and fuel burn follows the derated power; a sustained `TripDelaySeconds` above `TripBandC` (100 °C) hard-trips the engine to zero output, and it will not restart until it has cooled under `RecoverTemperatureC` (80 °C). `IsOverheating` is now the real casing temperature rather than a ratio of the spec sheet. Waste heat still lands in the room through `ThermalService.ReportWasteHeat`.
+- **Named start refusals** (`Scripts/Maritime/GridCustomEngine.cs`) — `SetRunning` refuses a dry fluid loop (`NO COOLANT (needs Water / Marine Engine Coolant)`), a hot engine (`COOLING DOWN`), an air-starved or faulted spec and a dry fuel tank, and publishes `StartRefusalReason` so no press is ever silent. Studio `TEST RUN` stays free and coolant-independent.
+
+#### Changed
+
+- **Placed-engine dashboard shows the real loop** (`Scripts/Maritime/MaritimeBlockUI.cs`) — the status pill gains `NO COOLANT` and `DERATED n%` ahead of `OVERHEAT` and `THERMAL TRIP`; the thermal card reads `heat / available cooling` with the live casing temperature and the exact required liquid instead of the tier name; the coolant bar is labelled with the liquid the tier needs, reports live `L/s` draw or `DRY`, and turns red when empty; up to two matching coolant tanks are listed beside the fuel tanks with a cold-start warning when none are connected; the footer button is gated on coolant, trip state and cooldown and its text names the blocking reason.
+- **Engine Works studio names the fluid** (`Scripts/GridSystem/UI/GridBlockUI.cs`) — the `Cooling` dial now reads `tier · kW · required liquid`, so a closed loop is never mistaken for water before the engine is built. Kept the `19.0.0`-`19.0.4` studio look, `InvariantCulture` formatting, persistent PBR caches and ghost/hitbox guarantees untouched.
+- **Aimed readout carries the cooling state** (`Scripts/Maritime/GridCustomEngine.cs`, `Scripts/UI/WorldInspectionHud.cs`) — the cached `StatusLine` the inspection HUD already renders now ends with `COOLING OK`, `DERATED n%`, `OVERHEAT`, `NO COOLANT · needs ...` or `TRIPPED`, rebuilt on the same dirty flag so the 1 Hz probe does no string work while nothing changes.
+
+#### Persistence
+
+- **Casing temperature and thermal trip are saved** (`Scripts/Persistence/WorldStatePersistence.cs`) — additive `ceCasingC` and `ceThermalTrip` fields beside the existing `ceFuelBufferL` / `ceCoolantBufferL`; an older save restores cold at ambient. Additive only, so no fresh save is required.
+
+#### Docs
+
+- **`SYSTEMS.md`** — audit header moved to `19.0.5`, the dead `Maritime/GridMaritimeEngine` owner removed from the fractionation/engine-fuel row (the script was deleted in `19.0.0`), and the engine row now records `Marine Engine Coolant` as a live consumer with `GridCustomEngine` owning the loop state.
+
+---
 
 ### [19.0.4] Placement Ghosts for Engine Works & Custom Engines
 

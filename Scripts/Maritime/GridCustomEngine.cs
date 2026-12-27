@@ -93,11 +93,23 @@ namespace VoxelEngine.Maritime
     public class GridCustomEngine : MaritimeBlockBase, IGridDataProvider, IHeatSourceBlock
     {
         // Shared maritime thermal constants (previously hosted on GridMaritimeEngine).
+        // 19.0.5: the derate/trip bands are owned by the balance sheet rules, aliased here
+        // so every gauge and refusal reads the same numbers.
         public const float AmbientTemperatureC = 25f;
-        public const float KnockingTemperatureC = 90f;
-        public const float CriticalTemperatureC = 100f;
+        public const float KnockingTemperatureC = GridEngineWorks.KnockBandC;
+        public const float CriticalTemperatureC = GridEngineWorks.TripBandC;
         public const float RecoverTemperatureC = 80f;
         public const float MaxTemperatureC = 130f;
+        /// <summary>Casing heat capacity, kJ per kg per kelvin (cast iron and steel).</summary>
+        public const float CasingHeatCapacityKjPerKgK = 0.5f;
+        /// <summary>Gameplay pacing on the thermal solve — minutes of physics, tens of seconds of play.</summary>
+        public const float ThermalTimeCompression = 5f;
+        /// <summary>Clamp so a restored loop cools visibly instead of snapping cold.</summary>
+        public const float MaxCasingRateKps = 8f;
+        /// <summary>Kelvin per second shed while stopped (the visible cooldown).</summary>
+        public const float CoolDownKps = 1.5f;
+        /// <summary>Seconds above the trip band before a hard thermal shutdown.</summary>
+        public const float TripDelaySeconds = 3f;
         public const float EfficiencyChipDryHeatRate = 5.2f;
         public const float RadiatorWaterDrawPerModule = 2f;
 
@@ -120,6 +132,8 @@ namespace VoxelEngine.Maritime
         [SerializeField] private bool _outOfFuel;
         [SerializeField] private float _fuelBufferL;
         [SerializeField] private float _coolantBufferL;
+        [SerializeField] private float _casingTempC = AmbientTemperatureC;
+        [SerializeField] private bool _thermalTrip;
 
         private EngineBalanceSheet _sheet;
         private CombustionAir _lastAir;
@@ -132,9 +146,15 @@ namespace VoxelEngine.Maritime
         private float _lastWasteReported = -1f;
         private float _currentTorque;
         private float _currentRpm;
+        private float _liveCoolantLps;
+        private float _gridCoolantAvailL;
+        private float _overheatSeconds;
+        private bool _coolantStarved;
         private bool _returnedOnDismantle;
         private bool _statusDirty = true;
         private string _statusLine = "CUSTOM ENGINE";
+        private string _coolingState = "OK";
+        private string _startRefusal = "";
 
         private static readonly List<GridLiquidTank> _tankScratch = new(8);
 
@@ -150,9 +170,24 @@ namespace VoxelEngine.Maritime
         public float LiveFuelBurnLps => _liveFuelLps;
         public float CurrentTorque => _currentTorque;
         public float CurrentRPM => _currentRpm;
-        public bool HasCoolantTank => spec.cooling != EngineCooling.Air;
-        public bool IsOverheating => _sheet.coolingCapKw > 1f && _sheet.heatRejectionKw > _sheet.coolingCapKw * 0.96f;
-        public bool Running => _running && Enabled && _sheet.CanRun && !_outOfFuel;
+        public bool HasCoolantTank => GridEngineWorks.TryGetCoolantLiquid(spec.cooling, out _);
+        public bool CoolantStarved => _coolantStarved;
+        public bool ThermalTripped => _thermalTrip;
+        public float CasingTemperatureC => _casingTempC;
+        public float LiveCoolantLps => _liveCoolantLps;
+        public float GridCoolantAvailableL => _gridCoolantAvailL;
+        public float CoolantHot01 => Mathf.InverseLerp(KnockingTemperatureC, CriticalTemperatureC, _casingTempC);
+        public float PowerDerate01 => _sheet.powerDerate01 > 0f ? _sheet.powerDerate01 : 1f;
+        public float EffectiveCoolingKw => _sheet.coolingAvailKw > 0f ? _sheet.coolingAvailKw : _sheet.coolingCapKw;
+        /// <summary>The exact liquid this loop needs, or <see cref="LiquidType.Water"/> for air cooling.</summary>
+        public LiquidType CoolantLiquid => GridEngineWorks.TryGetCoolantLiquid(spec.cooling, out var l) ? l : LiquidType.Water;
+        public string CoolantLabel => GridEngineWorks.GetCoolantLabel(spec.cooling);
+        /// <summary>Cached cooling/thermal state word: OK, DERATED n%, OVERHEAT, NO COOLANT or TRIPPED.</summary>
+        public string CoolingState => _coolingState;
+        /// <summary>Why the last start press was refused, or empty when nothing was refused.</summary>
+        public string StartRefusalReason => _startRefusal;
+        public bool IsOverheating => _casingTempC >= KnockingTemperatureC || _thermalTrip;
+        public bool Running => _running && Enabled && _sheet.CanRun && !_outOfFuel && !_thermalTrip;
 
         public float FuelBufferCapacityL => spec.scale switch
         {
@@ -242,6 +277,10 @@ namespace VoxelEngine.Maritime
             instanceId = string.IsNullOrEmpty(payload.instanceId) ? Guid.NewGuid().ToString("N") : payload.instanceId;
             _fuelBufferL = Mathf.Clamp(_fuelBufferL, 0f, FuelBufferCapacityL);
             _coolantBufferL = Mathf.Clamp(_coolantBufferL, 0f, CoolantBufferCapacityL);
+            _casingTempC = AmbientTemperatureC;
+            _thermalTrip = false;
+            _overheatSeconds = 0f;
+            _startRefusal = "";
             _outOfFuel = false;
             _returnedOnDismantle = false;
             RefreshAir();
@@ -302,8 +341,10 @@ namespace VoxelEngine.Maritime
             {
                 _running = false;
                 _liveFuelLps = 0f;
+                _liveCoolantLps = 0f;
                 _currentTorque = 0f;
                 _currentRpm = 0f;
+                _startRefusal = "";
                 _statusDirty = true;
                 if (_lastWasteReported > 0f)
                 {
@@ -314,8 +355,22 @@ namespace VoxelEngine.Maritime
             }
             RefreshAir();
             RecomputeSheet();
-            if (!_sheet.CanRun) return;
-            _gridFuelAvailL = SampleGridFuelL(spec.fuel);
+
+            // 19.0.5 — a fluid-cooled engine will not start on a dry loop, and a tripped
+            // engine has to shed its heat first: both refusals are named, never silent.
+            _startRefusal = "";
+            if (HasCoolantTank && CoolantBufferFill01 <= 0.01f && _gridCoolantAvailL <= 0.01f)
+                _startRefusal = $"NO COOLANT (needs {CoolantLabel})";
+            else if (_thermalTrip || _casingTempC > RecoverTemperatureC)
+                _startRefusal = $"COOLING DOWN · {GridEngineWorks.Fmt(_casingTempC, "0")}°C (restart under {GridEngineWorks.Fmt(RecoverTemperatureC, "0")}°C)";
+            else if (!_sheet.CanRun)
+                _startRefusal = _sheet.airStarved ? "NO AIR" : "SPEC FAULT";
+
+            if (_startRefusal.Length > 0)
+            {
+                _statusDirty = true;
+                return;
+            }
             if (FuelAvailableL < 0.01f)
             {
                 _outOfFuel = true;
@@ -524,7 +579,7 @@ namespace VoxelEngine.Maritime
                 _statusDirty = true;
                 if (_rig != null)
                 {
-                    float heatRatio = _sheet.coolingCapKw > 1f ? _sheet.heatRejectionKw / _sheet.coolingCapKw : 1f;
+                    float heatRatio = EffectiveCoolingKw > 1f ? _sheet.heatRejectionKw / EffectiveCoolingKw : 1f;
                     _rig.ApplyStatusTints(_sheet.mechRefusals, _sheet.airStarved, heatRatio, Running, dt);
                 }
             }
@@ -539,14 +594,33 @@ namespace VoxelEngine.Maritime
                     float got = DrawFuelFromGrid(spec.fuel, wantRefill);
                     if (got > 0f) _fuelBufferL += got;
                 }
-                if (HasCoolantTank)
+            }
+
+            // 19.0.5 — the cooling loop is a real circuit, not a free spec number. It draws
+            // the tier's own liquid (Water for an open loop, Marine Engine Coolant for a
+            // sealed one), consumes it against rejected heat, and a dry loop collapses the
+            // available cooling so the casing climbs into the derate band and trips.
+            float coolantWantLps = Running
+                ? GridEngineWorks.CoolantConsumptionLps(in spec, in _sheet, CoolantHot01)
+                : 0f;
+            _liveCoolantLps = coolantWantLps;
+
+            if (NetworkSession.Mode != SessionMode.Client && Grid != null)
+            {
+                if (GridEngineWorks.TryGetCoolantLiquid(spec.cooling, out var coolantLiquid))
                 {
-                    float coolSpace = CoolantBufferCapacityL - _coolantBufferL;
-                    if (coolSpace > 0.05f)
-                    {
-                        float gotW = DrawFuelFromGrid(LiquidType.Water, Mathf.Min(coolSpace, 20f * dt));
-                        if (gotW > 0f) _coolantBufferL += gotW;
-                    }
+                    if (coolantWantLps > 0f)
+                        _coolantBufferL -= Mathf.Min(_coolantBufferL, coolantWantLps * dt);
+
+                    // Open loop makes up its throughput; a sealed charge only tops itself up
+                    // when it has fallen below full, so a healthy loop costs almost nothing.
+                    float topUpLps = spec.cooling == EngineCooling.ClosedLoop
+                        ? (CoolantBufferFill01 < 0.95f ? Mathf.Max(0.5f, coolantWantLps * 3f) : 0f)
+                        : Mathf.Max(0.5f, coolantWantLps * 2.5f);
+                    float space = CoolantBufferCapacityL - _coolantBufferL;
+                    if (topUpLps > 0f && space > 0.02f)
+                        _coolantBufferL += DrawFuelFromGrid(coolantLiquid, Mathf.Min(space, topUpLps * dt));
+                    _coolantBufferL = Mathf.Clamp(_coolantBufferL, 0f, CoolantBufferCapacityL);
                 }
             }
 
@@ -593,6 +667,8 @@ namespace VoxelEngine.Maritime
                 _currentRpm = 0f;
             }
 
+            StepThermal(dt);
+
             if (_rig != null && Running)
                 _rig.StepAnimation(dt, _sheet.peakRpm, true);
 
@@ -602,6 +678,58 @@ namespace VoxelEngine.Maritime
                 ThermalService.ReportWasteHeat(this, waste);
                 _lastWasteReported = waste;
             }
+        }
+
+        /// <summary>
+        /// 19.0.5 — the casing has a real temperature: net rejected heat raises it, the
+        /// loop's *available* cooling (not its spec capability) removes it, output derates
+        /// from the knock band, and a sustained trip shuts the engine down until it has
+        /// cooled under <see cref="RecoverTemperatureC"/>. Runs on the 0.2 s accumulator.
+        /// </summary>
+        private void StepThermal(float dt)
+        {
+            bool needsCoolant = HasCoolantTank;
+            _coolantStarved = needsCoolant && CoolantBufferFill01 <= 0.01f && _gridCoolantAvailL <= 0.01f;
+            GridEngineWorks.ApplyCoolingState(ref _sheet, in spec, CoolantBufferFill01, _casingTempC);
+
+            if (!Running)
+            {
+                _overheatSeconds = 0f;
+                if (_casingTempC > AmbientTemperatureC)
+                    _casingTempC = Mathf.MoveTowards(_casingTempC, AmbientTemperatureC, CoolDownKps * dt);
+                if (_thermalTrip && _casingTempC <= RecoverTemperatureC)
+                {
+                    _thermalTrip = false;
+                    _startRefusal = "";
+                    _statusDirty = true;
+                }
+                return;
+            }
+
+            // Thermal inertia is the engine's own mass: a massive block heats slowly, a
+            // small one climbs quickly, and neither figure is a per-tier magic number.
+            float capacityKjPerK = Mathf.Max(40f, _sheet.massKg * CasingHeatCapacityKjPerKgK);
+            float netKw = _sheet.heatRejectionKw - _sheet.coolingAvailKw;
+            float kps = Mathf.Clamp(netKw / capacityKjPerK * ThermalTimeCompression, -MaxCasingRateKps, MaxCasingRateKps);
+            _casingTempC = Mathf.Clamp(_casingTempC + kps * dt, AmbientTemperatureC, MaxTemperatureC);
+
+            if (_casingTempC < CriticalTemperatureC)
+            {
+                _overheatSeconds = 0f;
+                return;
+            }
+            _overheatSeconds += dt;
+            if (_overheatSeconds < TripDelaySeconds) return;
+
+            _thermalTrip = true;
+            _running = false;
+            _overheatSeconds = 0f;
+            _liveFuelLps = 0f;
+            _liveCoolantLps = 0f;
+            _currentTorque = 0f;
+            _currentRpm = 0f;
+            _startRefusal = $"THERMAL TRIP · {GridEngineWorks.Fmt(_casingTempC, "0")}°C — cooling down";
+            _statusDirty = true;
         }
 
         // ── Maritime propulsion contract ─────────────────────────────────────
@@ -648,6 +776,18 @@ namespace VoxelEngine.Maritime
             foreach (var b in Grid.AllBlocks)
             {
                 if (b is GridLiquidTank tank && tank.liquidType == spec.fuel)
+                    dst.Add(tank);
+            }
+        }
+
+        /// <summary>19.0.5 — same-grid tanks holding this engine's own coolant liquid.</summary>
+        public void CollectMatchingCoolantTanks(List<GridLiquidTank> dst)
+        {
+            dst.Clear();
+            if (Grid == null || !GridEngineWorks.TryGetCoolantLiquid(spec.cooling, out var liquid)) return;
+            foreach (var b in Grid.AllBlocks)
+            {
+                if (b is GridLiquidTank tank && tank.liquidType == liquid)
                     dst.Add(tank);
             }
         }
@@ -709,7 +849,11 @@ namespace VoxelEngine.Maritime
         {
             _sheet = GridEngineWorks.Evaluate(in spec, in _lastAir);
             _gridFuelAvailL = SampleGridFuelL(spec.fuel);
+            _gridCoolantAvailL = HasCoolantTank ? SampleGridFuelL(CoolantLiquid) : 0f;
+            GridEngineWorks.ApplyCoolingState(ref _sheet, in spec, CoolantBufferFill01, _casingTempC);
+            _coolantStarved = HasCoolantTank && CoolantBufferFill01 <= 0.01f && _gridCoolantAvailL <= 0.01f;
             if (FuelAvailableL > 0.05f) _outOfFuel = false;
+            _statusDirty = true;
         }
 
         private void RebuildStatusLine()
@@ -717,23 +861,37 @@ namespace VoxelEngine.Maritime
             _statusDirty = false;
             string scaleLbl = GridEngineWorks.GetScaleLabel(spec.scale);
             string layout = GridEngineWorks.GetLayoutNote(spec.config, spec.cylinders);
+
+            // 19.0.5 — cooling is a state, not a footnote: the HUD says which one it is.
+            _coolingState = _thermalTrip ? $"TRIPPED · {GridEngineWorks.Fmt(_casingTempC, "0")}°C"
+                : _coolantStarved ? $"NO COOLANT · needs {CoolantLabel}"
+                : _casingTempC >= CriticalTemperatureC ? $"OVERHEAT · {GridEngineWorks.Fmt(_casingTempC, "0")}°C"
+                : _casingTempC >= KnockingTemperatureC ? $"DERATED {GridEngineWorks.Fmt(PowerDerate01 * 100f, "0")}% · {GridEngineWorks.Fmt(_casingTempC, "0")}°C"
+                : $"COOLING OK · {GridEngineWorks.Fmt(_casingTempC, "0")}°C";
+
             string state = !_sheet.IsMechanicallyValid ? "FAULT"
+                : _thermalTrip ? "THERMAL TRIP"
                 : _outOfFuel ? "OUT OF FUEL"
                 : _sheet.airStarved ? "NO AIR"
                 : Running ? $"RUNNING · {GridEngineWorks.Fmt(_sheet.actualPowerKw, "0")} kW · {GridEngineWorks.Fmt(_liveFuelLps * 60f, "0.0")} L/m"
+                : _startRefusal.Length > 0 ? _startRefusal
                 : "STANDBY";
-            _statusLine = $"{scaleLbl} {layout} · {spec.fuel.DisplayName()} · {GridEngineWorks.Fmt(_sheet.actualTorqueNm, "0")} N·m · {state}";
+            _statusLine = $"{scaleLbl} {layout} · {spec.fuel.DisplayName()} · {GridEngineWorks.Fmt(_sheet.actualTorqueNm, "0")} N·m · {state} · {_coolingState}";
         }
 
         public void RestoreState(EngineWorksSpec savedSpec, string savedInstanceId, bool running, bool outOfFuel,
-            float fuelBufferL = 0f, float coolantBufferL = 0f)
+            float fuelBufferL = 0f, float coolantBufferL = 0f,
+            float casingTempC = AmbientTemperatureC, bool thermalTrip = false)
         {
             spec = savedSpec;
             instanceId = string.IsNullOrEmpty(savedInstanceId) ? Guid.NewGuid().ToString("N") : savedInstanceId;
             _fuelBufferL = Mathf.Clamp(fuelBufferL, 0f, FuelBufferCapacityL);
             _coolantBufferL = Mathf.Clamp(coolantBufferL, 0f, CoolantBufferCapacityL);
+            _casingTempC = Mathf.Clamp(casingTempC, AmbientTemperatureC, MaxTemperatureC);
+            _thermalTrip = thermalTrip;
+            _overheatSeconds = 0f;
             _outOfFuel = outOfFuel;
-            _running = running && !outOfFuel;
+            _running = running && !outOfFuel && !thermalTrip;
             RefreshAir();
             RecomputeSheet();
             blockName = GridEngineWorks.BuildDisplayName(in spec, in _sheet);

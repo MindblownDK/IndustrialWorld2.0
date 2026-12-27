@@ -1,8 +1,8 @@
 # 🏭 IndustrialCrusaders — Factory-Forward Development Roadmap
 
 **Branch:** `Dev`  
-**Current Version:** `19.0.4`
-**Roadmap Version:** `19.0.4`
+**Current Version:** `19.0.5`
+**Roadmap Version:** `19.0.5`
 **Date:** 27-12-2026
 **Status:** Working dev version.
 **Release Notes:** [`Changelog.md`](Changelog.md)
@@ -30,6 +30,11 @@
 
 ## 0. Recently Done
 
+### 19.0.5 - Live Cooling Loop, Coolant Types & Thermal Derate/Trip
+- One cooling authority in GridEngineWorks (TryGetCoolantLiquid, CoolantConsumptionLps, ApplyCoolingState): RawWater draws Water, ClosedLoop draws Marine Engine Coolant, Air stays fluid-free, and the buffer drains on the 0.2 s accumulator with a sealed-charge boil-off
+- coolingAvailKw collapses to an absolute DryLoopCoolingKw floor on a dry loop and air cooling scales with real airflow; mass-inertia casing temperature derates output above KnockBandC and hard-trips above TripBandC until RecoverTemperatureC
+- Dashboard, studio dial and the cached inspection StatusLine report the required liquid, live L/s draw, matching coolant tanks and NO COOLANT / DERATED / OVERHEAT / TRIPPED, with named StartRefusalReason refusals and saved ceCasingC / ceThermalTrip
+
 ### 19.0.4 - Placement Ghosts for Engine Works & Custom Engines
 - Rebuilt EngineWorksMeshBuilder.BuildStation directly on GridEngineWorks ghosts and payload-scaled EngineWorksMeshBuilder.Build directly on GridCustomEngine ghosts inside GridBuilder.ShowGhost
 - Disposed procedural ghost rigs cleanly on ghost rebuild and OnDestroy, and auto-rebuilt custom engine ghosts when switching held CustomEnginePayload stacks
@@ -49,11 +54,6 @@
 - Disabled leftover placeholder prefab renderers/colliders, grounded procedural engines flush on support decks across all four scales, lifted outdoor PBR contrast, and fitted tight compound BoxColliders directly to built sub-assembly bounds
 - Fixed duplicate Iron Ingot BOM entry by resolving exact authored item IDs (item_ironplate, item_irongear, item_copperwire, item_steelplate, item_circuit/item_advcircuit) and deduplicating merged rows; raised Engine Works Studio right-rail contrast and framed 30×30 px icon wells
 - Rebuilt placed GridCustomEngine UI as a compact obsidian studio dashboard (InvariantCulture "0.0 L/m", status pill, 2×2 telemetry cards, room-air fallback toggle, Start/Stop + Dismantle) with persisted internal Fuel & Coolant buffers and connected GridLiquidTank bars + ETA
-
-### 19.0.0 - Engine Works Sole Engine Factory, Scale Tiers & Custom Engine Items
-- Added first-class EngineScale tiers (Small 1x1x1, Medium 1x1x2, Large 2x2x3, Massive 3x3x5) scaling visuals, colliders, multi-block GridEntity footprints, displacement, kW/Nm, cooling, heat, mass, BOM costs, and studio camera framing
-- Removed legacy standalone GridMaritimeEngine (Crude, HFO, MGO) and its recipes/callers while keeping GridHydrogenEngine, Gas/HydrogenEngine, GridSteamEngine, and EngineModuleItem; migrated shared thermal constants to GridCustomEngine
-- Added free studio TEST RUN, persisted 36-slot internal Parts Bay (bay-first consumption, Deposit Needed, output overflow), and gitem_custom_engine crafting with CustomEnginePayload persistence, dual propulsion/watts output, host-authoritative 0.2 s fuel burn, and one-shot dismantle return
 
 ### Locked Decisions
 - **Networking stack:** Fish-Net (free, MIT, actively maintained, better performance headroom than Mirror, cleaner API than NGO for this scale).
@@ -640,7 +640,7 @@ Crusader factories require automated defenses that integrate with production and
 
 ### Engine Works — Custom Engine Builder Block
 
-*Status:* Vertical slice 1 *(18.47.0)* and interactive 3D studio / procedural engine bay *(18.48.0)* shipped in `GridEngineWorks`, `EngineWorksMeshBuilder`, and `EngineWorksStudioView` (two-column workbench, 7 procedural engine layouts, animation, exploded view, thermal/refusal tinting, matching placed visuals, layout-snapped cylinders, `InvariantCulture` formatting, `CombustionAirRules`, `LiquidType` fuels, `ContentMass`, `IHeatSourceBlock`/`ThermalService`, and save/load). Itemised build costs, artefact tiers, fuel pipe consumption, and shaft/drivetrain outputs remain open.
+*Status:* Vertical slice 1 *(18.47.0)* and interactive 3D studio / procedural engine bay *(18.48.0)* shipped in `GridEngineWorks`, `EngineWorksMeshBuilder`, and `EngineWorksStudioView` (two-column workbench, 7 procedural engine layouts, animation, exploded view, thermal/refusal tinting, matching placed visuals, layout-snapped cylinders, `InvariantCulture` formatting, `CombustionAirRules`, `LiquidType` fuels, `ContentMass`, `IHeatSourceBlock`/`ThermalService`, and save/load). Itemised build costs *(18.49.0)*, fuel pipe consumption *(18.49.0)* and the cooling loop *(19.0.5: `TryGetCoolantLiquid` / `CoolantConsumptionLps` / `ApplyCoolingState`, `Water` vs `Marine Engine Coolant`, derate and thermal trip)* are shipped. Artefact tiers, reduction-gearing / output-direction dials and shaft-drivetrain outputs into wheels, belts and generators remain open.
 
 A machine that builds the engine the player specified instead of the engine a recipe offers. The
 interesting part is not the UI: it is that every choice the player makes has to survive contact with

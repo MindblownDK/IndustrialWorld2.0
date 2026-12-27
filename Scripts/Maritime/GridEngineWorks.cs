@@ -137,7 +137,9 @@ namespace VoxelEngine.Maritime
         public float fuelBurnLps;
         public float airDemandLps;
         public float heatRejectionKw;
-        public float coolingCapKw;
+        public float coolingCapKw;      // capability of the chosen cooling tier at this scale
+        public float coolingAvailKw;    // 19.0.5: what the live loop actually delivers right now
+        public float powerDerate01;     // 19.0.5: thermal power derate (1 = full, 0.35 = hot limit)
         public float knockLimitRatio;
         public float massKg;
         public float airQuality01;
@@ -1010,6 +1012,76 @@ namespace VoxelEngine.Maritime
             return baseCap * GetScaleCoolingMul(scale);
         }
 
+        // ── Cooling loop (19.0.5) ────────────────────────────────────────────
+        // One source of truth for the thermal band: the placed engine's own
+        // constants alias these, so a gauge and a refusal can never disagree.
+
+        /// <summary>Above this casing temperature output starts to derate.</summary>
+        public const float KnockBandC = 90f;
+        /// <summary>At or above this casing temperature a sustained overheat trips the engine.</summary>
+        public const float TripBandC = 100f;
+
+        /// <summary>Open-loop make-up throughput, litres per second per kW rejected.</summary>
+        public const float RawWaterLpsPerKw = 0.008f;
+        /// <summary>Sealed-charge loss at full hot, litres per second per kW rejected.</summary>
+        public const float ClosedLoopBoilOffLpsPerKw = 0.0006f;
+
+        /// <summary>
+        /// Cooling left when the loop is dry: what the bare metal sheds with nothing moving.
+        /// An absolute figure on purpose - a percentage of a large loop's capability would
+        /// still out-run a small engine's heat and the dry loop would never bite.
+        /// </summary>
+        public const float DryLoopCoolingKw = 12f;
+
+        /// <summary>Buffer fill at which a fluid loop delivers its full rated cooling.</summary>
+        public const float CoolantFullFill01 = 0.35f;
+
+        /// <summary>The one liquid a cooling tier actually needs. Air needs none.</summary>
+        public static bool TryGetCoolantLiquid(EngineCooling cooling, out LiquidType liquid)
+        {
+            switch (cooling)
+            {
+                case EngineCooling.RawWater:   liquid = LiquidType.Water;              return true;
+                case EngineCooling.ClosedLoop: liquid = LiquidType.MarineEngineCoolant; return true;
+                default:                       liquid = LiquidType.Water;              return false;
+            }
+        }
+
+        /// <summary>Plain-language name of the fluid a tier needs, for every panel.</summary>
+        public static string GetCoolantLabel(EngineCooling cooling) =>
+            TryGetCoolantLiquid(cooling, out var liquid) ? liquid.DisplayName() : "None (air)";
+
+        /// <summary>Litres per second the running loop consumes at the given heat load.</summary>
+        public static float CoolantConsumptionLps(in EngineWorksSpec s, in EngineBalanceSheet b, float hot01)
+        {
+            if (s.cooling == EngineCooling.Air) return 0f;
+            float load = Mathf.Max(0f, b.heatRejectionKw);
+            if (s.cooling == EngineCooling.RawWater) return load * RawWaterLpsPerKw;
+            float hot = Mathf.Clamp01(hot01);
+            return load * ClosedLoopBoilOffLpsPerKw * (0.25f + 3f * hot * hot);
+        }
+
+        /// <summary>
+        /// Folds the loop's real state into the sheet: available cooling drops when the
+        /// loop is dry, and output derates as the casing climbs into the thermal band.
+        /// Recomputed from <see cref="EngineBalanceSheet.ratedPowerKw"/>, so calling it
+        /// twice is safe. The free studio prototype never calls it — it stays spec-only.
+        /// </summary>
+        public static void ApplyCoolingState(ref EngineBalanceSheet b, in EngineWorksSpec s, float coolantFill01, float casingTempC)
+        {
+            b.coolingAvailKw = s.cooling == EngineCooling.Air
+                ? b.coolingCapKw
+                : Mathf.Lerp(DryLoopCoolingKw, b.coolingCapKw, Mathf.Clamp01(coolantFill01 / CoolantFullFill01));
+
+            b.powerDerate01 = casingTempC <= KnockBandC
+                ? 1f
+                : Mathf.Lerp(1f, 0.35f, Mathf.InverseLerp(KnockBandC, TripBandC, casingTempC));
+
+            b.actualPowerKw = b.ratedPowerKw * b.airQuality01 * b.powerDerate01;
+            b.actualTorqueNm = b.ratedTorqueNm * b.airQuality01 * b.powerDerate01;
+            b.fuelBurnLps = (b.actualPowerKw * b.sfcKgPerKwh) / 3600f / Mathf.Max(0.5f, s.fuel.DensityKgPerL());
+        }
+
         public static EngineBalanceSheet Evaluate(in EngineWorksSpec s, in CombustionAir air)
         {
             var b = new EngineBalanceSheet();
@@ -1109,7 +1181,13 @@ namespace VoxelEngine.Maritime
             float densityKgL = Mathf.Max(0.5f, s.fuel.DensityKgPerL());
             b.fuelBurnLps = (b.actualPowerKw * b.sfcKgPerKwh) / 3600f / densityKgL;
 
+            // 19.0.5 — air cooling breathes, so thin or exhausted air drops its capacity.
+            // Fluid tiers keep their full capability here; their live loss comes from
+            // ApplyCoolingState, because a dry loop is a fluid state, not a spec fault.
             b.coolingCapKw = GetCoolingCapacityKw(s.cooling, s.scale);
+            if (s.cooling == EngineCooling.Air) b.coolingCapKw *= Mathf.Lerp(0.55f, 1f, airQ);
+            b.coolingAvailKw = b.coolingCapKw;
+            b.powerDerate01 = 1f;
             b.knockLimitRatio = GetFuelKnockLimit(s.fuel);
             b.massKg = (160f + refDisp * 64f * configMassMul + (s.cooling == EngineCooling.ClosedLoop ? 90f : s.cooling == EngineCooling.RawWater ? 42f : 0f)) * scaleMass;
 

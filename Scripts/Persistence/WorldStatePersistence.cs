@@ -2847,6 +2847,10 @@ namespace VoxelEngine.Persistence
                 savedBlock.ceOutOfFuel = customEngBlock.OutOfFuel;
                 savedBlock.ceFuelBufferL = customEngBlock.FuelBufferL;
                 savedBlock.ceCoolantBufferL = customEngBlock.CoolantBufferL;
+                // 19.0.5: the casing temperature and the thermal trip survive a reload,
+                // so a hot engine is never handed back cold and free.
+                savedBlock.ceCasingC = customEngBlock.CasingTemperatureC;
+                savedBlock.ceThermalTrip = customEngBlock.ThermalTripped;
             }
 
             if (block is VoxelEngine.GridSystem.GridSteamEngine engineBlock)
@@ -3132,7 +3136,9 @@ namespace VoxelEngine.Persistence
                     catch { /* fall back to default */ }
                 }
                 restoredCe.RestoreState(s, saved.ceInstanceId, saved.ceRunning, saved.ceOutOfFuel,
-                    saved.ceFuelBufferL, saved.ceCoolantBufferL);
+                    saved.ceFuelBufferL, saved.ceCoolantBufferL,
+                    saved.ceCasingC > 0f ? saved.ceCasingC : VoxelEngine.Maritime.GridCustomEngine.AmbientTemperatureC,
+                    saved.ceThermalTrip);
             }
         }
 
@@ -6344,6 +6350,8 @@ namespace VoxelEngine.Persistence
             public bool ceOutOfFuel;
             public float ceFuelBufferL;
             public float ceCoolantBufferL;
+            public float ceCasingC;
+            public bool ceThermalTrip;
             public bool hasGridDisplayState;
             public int gridDisplayKind;
             public int gridDisplaySource;

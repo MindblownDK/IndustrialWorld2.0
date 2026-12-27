@@ -9,9 +9,9 @@
 //  placed block AND the ship master terminal.
 //
 //  Panels built:
-//    • GridMaritimeEngine      — fuel ETA at current burn rate, fuel tank /
-//                                hopper, exhaust gas, heat (knocking/critical),
-//                                upgrade module sockets, torque/speed/stress.
+//    • GridCustomEngine        — Engine Works dashboard: fuel/coolant buffers, live
+//                                cooling-loop state (derate, overheat, trip), dual
+//                                power output, air supply, Parts Bay-free stats.
 //    • GridMaritimeGenerator   — power + shaft-speed bonus, heat/coolant,
 //                                upgrade module sockets, internal buffer.
 //    • GridGearbox             — torque/speed in-out, 20-speed live gear
@@ -142,6 +142,7 @@ namespace VoxelEngine.Maritime
         //  CUSTOM ENGINE — Obsidian Studio Dashboard (19.0.1)
         // ════════════════════════════════════════════════════════════════
         private static readonly List<GridLiquidTank> _customTankScratch = new(8);
+        private static readonly List<GridLiquidTank> _customCoolantTankScratch = new(4);
 
         private static VisualElement CustomEnginePanel(GridCustomEngine eng)
         {
@@ -163,15 +164,20 @@ namespace VoxelEngine.Maritime
             Color colOrange = new(0.96f, 0.48f, 0.24f);
             Color colRed    = new(0.95f, 0.34f, 0.30f);
 
-            string statusTxt = eng.IsOverheating ? "OVERHEAT"
+            // 19.0.5 — the pill follows the real thermal/loop state, most severe first.
+            string statusTxt = eng.ThermalTripped ? "THERMAL TRIP"
+                : eng.CasingTemperatureC >= GridCustomEngine.CriticalTemperatureC ? "OVERHEAT"
+                : eng.CasingTemperatureC >= GridCustomEngine.KnockingTemperatureC ? $"DERATED {F(eng.PowerDerate01 * 100f, "0")}%"
                 : eng.Running ? "RUNNING"
                 : eng.OutOfFuel ? "OUT OF FUEL"
+                : eng.CoolantStarved ? "NO COOLANT"
                 : b.airStarved ? "NO AIR"
                 : "STANDBY";
-            Color statusCol = eng.IsOverheating ? colRed
+            Color statusCol = eng.ThermalTripped ? colRed
+                : eng.CasingTemperatureC >= GridCustomEngine.KnockingTemperatureC ? colRed
                 : eng.Running ? colGreen
                 : eng.OutOfFuel ? colOrange
-                : b.airStarved ? colAmber
+                : eng.CoolantStarved || b.airStarved ? colAmber
                 : colCyan;
 
             static void BoxBorder(VisualElement el, Color c, float w = 1f)
@@ -312,7 +318,8 @@ namespace VoxelEngine.Maritime
 
             float actKw = eng.Running ? b.actualPowerKw : 0f;
             float pwrPct = b.ratedPowerKw > 0.1f ? actKw / b.ratedPowerKw : 0f;
-            float heatPct = b.coolingCapKw > 0.1f ? b.heatRejectionKw / b.coolingCapKw : 1f;
+            // 19.0.5 — the gauge reads the loop's *available* cooling, not its rated capability.
+            float heatPct = eng.EffectiveCoolingKw > 0.1f ? b.heatRejectionKw / eng.EffectiveCoolingKw : 1f;
             string airSrc = air.Source switch
             {
                 VoxelEngine.Thermal.AirSource.PipedOxygen => "Piped O2 line",
@@ -323,13 +330,12 @@ namespace VoxelEngine.Maritime
             };
             string airNote = b.airStarved ? $"{airSrc} · insufficient O2" : airSrc;
 
-            string heatSub = $"{s.cooling} cooling";
-            if (eng.Grid != null)
-            {
-                var therm = eng.Grid.GetComponent<VoxelEngine.Thermal.GridThermalSystem>();
-                if (therm != null)
-                    heatSub = $"{F(therm.TemperatureOf(eng), "0")}°C casing · {s.cooling}";
-            }
+            // 19.0.5 — casing temperature and the live loop state lead the card; the
+            // tier name alone no longer answers "is it actually being cooled".
+            string heatSub = $"{F(eng.CasingTemperatureC, "0")}°C casing · {eng.CoolantLabel}";
+            if (eng.CoolantStarved) heatSub = $"NO COOLANT · needs {eng.CoolantLabel}";
+            else if (eng.ThermalTripped) heatSub = $"TRIPPED · cooling to {F(GridCustomEngine.RecoverTemperatureC, "0")}°C";
+            else if (eng.PowerDerate01 < 0.999f) heatSub = $"{F(eng.CasingTemperatureC, "0")}°C casing · derated {F(eng.PowerDerate01 * 100f, "0")}%";
 
             grid.Add(TelemetryCard("POWER OUTPUT",
                 $"{F(actKw, "0")} / {F(b.ratedPowerKw, "0")} kW",
@@ -340,7 +346,7 @@ namespace VoxelEngine.Maritime
                 $"{F(eng.CurrentRPM, "0")} / {F(b.peakRpm, "0")} RPM peak",
                 colCyan, b.peakRpm > 1f ? eng.CurrentRPM / b.peakRpm : 0f));
             grid.Add(TelemetryCard("THERMAL / COOLING",
-                $"{F(b.heatRejectionKw, "0")} / {F(b.coolingCapKw, "0")} kW",
+                $"{F(b.heatRejectionKw, "0")} / {F(eng.EffectiveCoolingKw, "0")} kW",
                 heatSub,
                 eng.IsOverheating ? colRed : heatPct > 0.80f ? colAmber : colGreen, heatPct));
             grid.Add(TelemetryCard("AIR / O2 SUPPLY",
@@ -403,9 +409,16 @@ namespace VoxelEngine.Maritime
 
             if (eng.HasCoolantTank)
             {
-                AddLiquidBar("Internal Coolant Buffer", eng.CoolantBufferL, eng.CoolantBufferCapacityL,
-                    eng.CoolantBufferL > 0.05f ? "WATER" : "LOW",
-                    eng.CoolantBufferL > 0.05f ? colCyan : colAmber);
+                // 19.0.5 — this buffer now drains against rejected heat, and the label names
+                // the liquid the tier actually needs instead of assuming water.
+                string coolTag = eng.CoolantBufferL <= 0.05f
+                    ? $"DRY · needs {eng.CoolantLabel}"
+                    : eng.LiveCoolantLps > 0.0001f
+                        ? $"{F(eng.LiveCoolantLps, "0.00")} L/s draw"
+                        : "SEALED";
+                AddLiquidBar($"{eng.CoolantLabel} Loop", eng.CoolantBufferL, eng.CoolantBufferCapacityL,
+                    coolTag,
+                    eng.CoolantBufferL <= 0.05f ? colRed : eng.CasingTemperatureC >= GridCustomEngine.KnockingTemperatureC ? colAmber : colCyan);
             }
 
             eng.CollectMatchingFuelTanks(_customTankScratch);
@@ -417,6 +430,33 @@ namespace VoxelEngine.Maritime
                     tk.stored, tk.capacity, tk.stored > 0.05f ? "GRID TANK" : "EMPTY",
                     tk.stored > 0.05f ? colGreen : colOrange);
             }
+            if (eng.HasCoolantTank)
+            {
+                eng.CollectMatchingCoolantTanks(_customCoolantTankScratch);
+                int coolShown = Mathf.Min(_customCoolantTankScratch.Count, 2);
+                for (int i = 0; i < coolShown; i++)
+                {
+                    var tk = _customCoolantTankScratch[i];
+                    AddLiquidBar(string.IsNullOrEmpty(tk.blockName) ? $"{eng.CoolantLabel} Tank #{i + 1}" : tk.blockName,
+                        tk.stored, tk.capacity, tk.stored > 0.05f ? "GRID TANK" : "EMPTY",
+                        tk.stored > 0.05f ? colCyan : colOrange);
+                }
+                if (_customCoolantTankScratch.Count == 0 && eng.CoolantBufferL <= 0.05f)
+                {
+                    var coolWarn = new Label($"No {eng.CoolantLabel} connected — this engine will not start on a dry loop.");
+                    coolWarn.style.fontSize = 10;
+                    coolWarn.style.color = new Color(1f, 0.80f, 0.56f);
+                    coolWarn.style.backgroundColor = new Color(0.32f, 0.16f, 0.06f, 0.55f);
+                    coolWarn.style.paddingLeft = 7; coolWarn.style.paddingRight = 7;
+                    coolWarn.style.paddingTop = 4; coolWarn.style.paddingBottom = 4;
+                    coolWarn.style.marginTop = 3;
+                    coolWarn.style.whiteSpace = WhiteSpace.Normal;
+                    BoxBorder(coolWarn, new Color(colOrange.r, colOrange.g, colOrange.b, 0.45f), 1f);
+                    Radius(coolWarn, 4f);
+                    fuelCard.Add(coolWarn);
+                }
+            }
+
             if (_customTankScratch.Count > maxShown)
             {
                 var more = new Label($"+{_customTankScratch.Count - maxShown} more matching tank(s) on grid");
@@ -478,12 +518,30 @@ namespace VoxelEngine.Maritime
             airRow.Add(fbBtn);
             root.Add(airRow);
 
+            if (!eng.Running && eng.StartRefusalReason.Length > 0)
+            {
+                var refusal = new Label(eng.StartRefusalReason);
+                refusal.style.fontSize = 10;
+                refusal.style.color = colAmber;
+                refusal.style.marginBottom = 6;
+                refusal.style.whiteSpace = WhiteSpace.Normal;
+                root.Add(refusal);
+            }
+
             var footer = new VisualElement { style = { flexDirection = FlexDirection.Row, alignItems = Align.Center } };
+            bool canStart = b.CanRun && eng.FuelAvailableL > 0.01f
+                && !eng.ThermalTripped && eng.CasingTemperatureC <= GridCustomEngine.RecoverTemperatureC
+                && (!eng.HasCoolantTank || eng.CoolantBufferL > 0.05f || eng.GridCoolantAvailableL > 0.01f);
             var toggle = new Button(() => eng.SetRunning(!eng.Running))
             {
-                text = eng.Running ? "STOP ENGINE" : eng.OutOfFuel ? "OUT OF FUEL" : b.airStarved ? "NO AIR" : "START ENGINE"
+                text = eng.Running ? "STOP ENGINE"
+                    : eng.ThermalTripped ? "COOLING DOWN"
+                    : eng.OutOfFuel ? "OUT OF FUEL"
+                    : eng.CoolantStarved ? $"NO COOLANT ({eng.CoolantLabel.ToUpperInvariant()})"
+                    : b.airStarved ? "NO AIR"
+                    : "START ENGINE"
             };
-            toggle.SetEnabled(eng.Running || (b.CanRun && eng.FuelAvailableL > 0.01f));
+            toggle.SetEnabled(eng.Running || canStart);
             toggle.style.flexGrow = 1;
             toggle.style.height = 36;
             toggle.style.marginRight = 8;
