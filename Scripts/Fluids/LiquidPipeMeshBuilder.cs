@@ -2,7 +2,7 @@
 //
 // Universal liquid/gas pipe geometry. One shape set serves grids and non-grids:
 // the caller asks for a variant, a straight length and a service family, and gets
-// back a mesh whose four submeshes are shell / trim / gasket / band, so a renderer
+// back a mesh whose four submeshes are body / trim / seal / band, so a renderer
 // can share four cached materials and create none of its own.
 //
 // Conventions follow Power/EnergyPipeMeshBuilder exactly: local +Z is forward, the
@@ -11,15 +11,26 @@
 // numbers the mesh is built from, so the shape wheel, the placement snap and the
 // topology hookup never have to re-derive geometry.
 //
-// 21.3.0 builds the heavy pressurised look: stepped chamfered stainless flanges with
-// weld-neck hubs, PTFE seal rings at the glass joints, full-length external tie-rods
-// with hex nuts, washers and domed acorn caps on glass runs, gusseted junctions and a
-// bolted bonnet valve on solid runs. Geometry is still four submeshes and nothing here
-// creates a GameObject or a material instance.
+// 21.3.1 rebuilds the set around ONE dimension contract per family and a lathe that
+// takes every normal from its own revolution tangent, so nothing here can invert a
+// flange or guess a winding. What the geometry guarantees:
 //
-// Glass pipes also carry an inner cargo core with a V axis that runs along the pipe
-// centreline on every variant, so scrolling the shared cargo map reads as flow through
-// straights and elbows alike. The scroll itself belongs to PipeFlowDriver.
+//   bore < glassInner < glassOuter <= ptfeOuter < flangeFaceInner
+//   flangeOuter >= boltCircle + nutOuter + rimMargin     (no hardware outside the rim)
+//   washer sits on the flange face, nut on the washer, acorn cap on the nut
+//   nothing at all sits in front of a port plane         (mating flanges meet flush)
+//   every collar and band touches the surface under it   (nothing hovers in air)
+//
+// Bends are one welded sweep along a true circular arc with parallel-transported
+// frames and analytic radial normals, so a bend has no stripes and no separate ring
+// lying across it. Flange plates, seals and washers are closed lathe solids with
+// sharp machined edges; barrels are smooth. A glass pipe puts its barrel on the
+// transparent submesh and every steel part on the trim submesh, which is why a sight
+// glass no longer shows a translucent flange.
+//
+// Glass pipes also carry an inner cargo core whose V axis runs along the pipe
+// centreline on every variant, so scrolling the shared cargo map reads as flow
+// through straights and bends alike. The scroll itself belongs to PipeFlowDriver.
 
 using System.Collections.Generic;
 using UnityEngine;
@@ -38,7 +49,7 @@ namespace VoxelEngine.Fluids
         Tee = 3,            // three-way junction
         Cross = 4,          // four-way planar cross
         EndCap = 5,         // bolted blind flange termination, one port
-        ValveCoupler = 6    // inline valve with a sight-glass band
+        ValveCoupler = 6    // inline gate valve with a shutoff handwheel
     }
 
     /// <summary>
@@ -62,22 +73,6 @@ namespace VoxelEngine.Fluids
         /// <summary>How far a fitting reaches from its port, in metres.</summary>
         public const float FittingReach = 0.5f;
 
-        // Every fitting is a ratio of the barrel radius, so a liquid main and a gas line keep
-        // one visual language at two sizes and neither can clip out of its 0.5 m cell:
-        // the tie-rods are the widest part at r * 1.95 + rod, i.e. 0.46 m on liquid.
-        private const float FlangeRatio = 1.72f;      // machined flange outer radius
-        private const float FlangeFaceRatio = 1.62f;  // chamfered machined face
-        private const float FlangeHubRatio = 1.12f;   // weld-neck bore collar
-        private const float GasketRatio = 1.78f;      // full-face gasket (solid runs)
-        private const float SealRatio = 1.38f;        // PTFE seal ring at the glass joint
-        private const float CollarRatio = 1.09f;      // painted/stiffening collar
-        private const float BoltRatio = 1.41f;        // bolt circle
-        private const float TieRodRatio = 1.95f;      // external tie-rod circle
-        private const float RodRatio = 0.085f;        // tie-rod / stud radius
-
-        private const int Sides = 14;
-        private const int ArcSegments = 12;
-
         public const int ShellSubmesh = 0;
         public const int TrimSubmesh = 1;
         public const int GasketSubmesh = 2;
@@ -92,13 +87,102 @@ namespace VoxelEngine.Fluids
             public Vector3 Up;
         }
 
+        /// <summary>
+        /// The one dimension contract. Every radius and thickness in the set comes from here,
+        /// so a liquid main and a gas line keep one visual language at two sizes and the
+        /// inequalities in the header hold by construction rather than by luck.
+        /// </summary>
+        private struct Dims
+        {
+            public float Bore;          // barrel radius
+            public float GlassInner;    // bore wall of a sight glass
+            public float GlassOuter;    // outer wall of a sight glass
+            public float PtfeOuter;     // PTFE seal ring outer radius
+            public float FaceInner;     // machined flange face radius (gasket seat)
+            public float Bolt;          // bolt / tie-rod circle radius
+            public float Nut;           // acorn nut outer radius
+            public float Rod;           // tie-rod / stud radius
+            public float Rim;           // material that must be left outside the hardware
+            public float FlangeOuter;   // flange plate outer radius
+            public float FlangeThick;   // flange plate thickness
+            public float WasherT;       // washer thickness
+            public float NutH;          // hex nut height
+            public float CapH;          // acorn cap height
+            public float Hub;           // weld-neck collar outer radius
+            public float SealT;         // PTFE seal ring thickness
+            public float GaskT;         // gasket seat depth in the port face
+            public float Chamfer;       // machined edge chamfer
+            public int Sides;           // radial segments around a barrel
+            public int Arcs;            // sweep steps around a bend
+            public int Rods;            // tie-rods around a sight glass
+
+            public float Hardware => WasherT + NutH + CapH;
+            public float PlateOuter => Mathf.Max(FlangeOuter, Bolt + Nut + Rim);
+        }
+
+        private static readonly Dims LiquidDims = new Dims
+        {
+            Bore = 0.11500f,
+            GlassInner = 0.11730f,
+            GlassOuter = 0.13570f,
+            PtfeOuter = 0.14930f,
+            FaceInner = 0.15230f,
+            Bolt = 0.24200f,
+            Nut = 0.02400f,
+            Rod = 0.01400f,
+            Rim = 0.02200f,
+            FlangeOuter = 0.29200f,
+            FlangeThick = 0.05800f,
+            WasherT = 0.00600f,
+            NutH = 0.02000f,
+            CapH = 0.01400f,
+            Hub = 0.17600f,
+            SealT = 0.01200f,
+            GaskT = 0.00400f,
+            Chamfer = 0.00600f,
+            Sides = 30,
+            Arcs = 20,
+            Rods = 6
+        };
+
+        private static readonly Dims GasDims = new Dims
+        {
+            Bore = 0.05500f,
+            GlassInner = 0.05610f,
+            GlassOuter = 0.06490f,
+            PtfeOuter = 0.07141f,
+            FaceInner = 0.07284f,
+            Bolt = 0.12000f,
+            Nut = 0.01500f,
+            Rod = 0.00800f,
+            Rim = 0.01200f,
+            FlangeOuter = 0.15200f,
+            FlangeThick = 0.03400f,
+            WasherT = 0.00350f,
+            NutH = 0.01200f,
+            CapH = 0.00850f,
+            Hub = 0.08600f,
+            SealT = 0.00800f,
+            GaskT = 0.00300f,
+            Chamfer = 0.00400f,
+            Sides = 22,
+            Arcs = 20,
+            Rods = 4
+        };
+
+        private static Dims DimsFor(PipeFamily family)
+            => family == PipeFamily.Gas ? GasDims : LiquidDims;
+
+        private static Dims DimsForRadius(float radius)
+            => radius <= (LiquidBarrelRadius + GasBarrelRadius) * 0.5f ? GasDims : LiquidDims;
+
         // ── Service look ─────────────────────────────────────────────────────
 
         /// <summary>Barrel radius for a service family. One number per family, one owner.</summary>
         public static float BarrelRadiusFor(PipeFamily family)
             => family == PipeFamily.Gas ? GasBarrelRadius : LiquidBarrelRadius;
 
-        /// <summary>Shell tint for a family, solid or glass. Both tiers are declared here.</summary>
+        /// <summary>Body tint for a family, solid or glass. Both tiers are declared here.</summary>
         public static Color ShellColorFor(PipeFamily family, bool glass)
         {
             if (family == PipeFamily.Gas)
@@ -139,48 +223,48 @@ namespace VoxelEngine.Fluids
                 case GasType.Oxygen:
                     return new Color(0.60f, 0.72f, 0.92f); // pale blue
                 case GasType.Steam:
-                    return new Color(0.86f, 0.89f, 0.92f); // wispy white
+                    return new Color(0.86f, 0.89f, 0.92f); // steam white
                 case GasType.ExhaustGas:
                     return new Color(0.42f, 0.34f, 0.28f); // sooty brown
                 default:
-                    return new Color(0.66f, 0.78f, 0.82f); // silver-cyan
+                    return new Color(0.66f, 0.78f, 0.82f);
             }
         }
 
-        // ── Shared materials ─────────────────────────────────────────────────
+        /// <summary>Service accent painted on collars, never on the window.</summary>
+        private static Color BandColorFor(PipeFamily family)
+            => family == PipeFamily.Gas ? new Color(0.30f, 0.62f, 0.70f) : new Color(0.72f, 0.55f, 0.16f);
 
-        private static readonly Dictionary<int, Material[]> s_materialCache = new Dictionary<int, Material[]>(8);
-        private static readonly Dictionary<int, Material> s_coreCache = new Dictionary<int, Material>(8);
+        // ── Materials ────────────────────────────────────────────────────────
+
+        private static readonly Dictionary<int, Material[]> s_materialCache = new Dictionary<int, Material[]>(16);
+        private static readonly Dictionary<int, Material> s_coreCache = new Dictionary<int, Material>(16);
+        private static readonly Dictionary<int, Mesh> s_meshCache = new Dictionary<int, Mesh>(64);
+        private static readonly Dictionary<int, Mesh> s_coreMeshCache = new Dictionary<int, Mesh>(32);
+        private static Texture2D s_liquidCargo;
+        private static Texture2D s_gasCargo;
         private static Shader s_litShader;
 
-        /// <summary>
-        /// The four cached materials a pipe renderer assigns, in submesh order. Keyed by
-        /// tint pair and shell type, so every pipe of one service shares one material set
-        /// and no pipe ever creates an instance of its own.
-        /// </summary>
+        /// <summary>The four shared material slots for a family: body, trim, seal, band.</summary>
         public static Material[] GetSharedMaterials(PipeFamily family, bool glass)
-            => GetSharedMaterials(ShellColorFor(family, glass),
-                LiquidPipeDefinition.BandColorFor(family), glass);
+            => GetSharedMaterials(ShellColorFor(family, glass), BandColorFor(family), glass);
 
-        /// <summary>Tint-driven overload, for callers that already resolved their own colours.</summary>
+        /// <summary>Same four slots with explicit tints, so a caller can preview a service.</summary>
         public static Material[] GetSharedMaterials(Color shellTint, Color bandTint, bool glassShell)
         {
-            int key = (ColourKey(shellTint) * 397) ^ (ColourKey(bandTint) * 31) ^ (glassShell ? 0x5F5F : 0);
-            if (s_materialCache.TryGetValue(key, out Material[] cached) && cached != null
-                && cached[ShellSubmesh] != null)
+            int key = (ColourKey(shellTint) * 397) ^ ColourKey(bandTint) ^ (glassShell ? 0x51 : 0);
+            if (s_materialCache.TryGetValue(key, out Material[] cached) && cached != null && cached[0] != null)
                 return cached;
 
             var mats = new Material[SubmeshCount];
             mats[ShellSubmesh] = glassShell
-                ? CreateGlass("LiquidPipe_GlassShell", shellTint)
-                : CreateLit("LiquidPipe_Shell", shellTint, 0.74f, 0.36f);
-            // Brushed stainless joints: bright enough to read as machined, never chrome.
+                ? CreateGlass("LiquidPipe_Glass", shellTint)
+                : CreateLit("LiquidPipe_Body", shellTint, 0.58f, 0.52f);
             mats[TrimSubmesh] = CreateLit("LiquidPipe_Trim", new Color(0.76f, 0.78f, 0.80f), 0.95f, 0.58f);
-            // A glass run seals on frosted white PTFE; a solid run on dark rubber.
             mats[GasketSubmesh] = glassShell
                 ? CreateLit("LiquidPipe_PTFE", new Color(0.94f, 0.95f, 0.94f), 0.02f, 0.22f)
                 : CreateLit("LiquidPipe_Gasket", new Color(0.10f, 0.10f, 0.11f), 0.02f, 0.10f);
-            mats[BandSubmesh] = CreateLit("LiquidPipe_Band", bandTint, 0.28f, 0.22f);
+            mats[BandSubmesh] = CreateLit("LiquidPipe_Band", bandTint, 0.28f, 0.30f);
             s_materialCache[key] = mats;
             return mats;
         }
@@ -202,13 +286,19 @@ namespace VoxelEngine.Fluids
                 tint, 0.12f, 0.66f);
             if (m != null)
             {
-                Texture2D flow = gas ? GasFlowTexture() : LiquidFlowTexture();
+                Texture2D flow = gas ? GasCargoTexture() : LiquidCargoTexture();
                 BindCargoMap(m, flow);
+                // No keyword write: the cargo map and the tint carry the read, and toggling a
+                // local URP keyword from a global string is what desynchronised the material in
+                // the first place. The colour is raised a little instead so the column still
+                // separates from the steel in a dim engine room.
                 if (m.HasProperty("_EmissionColor"))
-                {
-                    m.EnableKeyword("_EMISSION");
                     m.SetColor("_EmissionColor", new Color(tint.r, tint.g, tint.b, 1f) * 0.14f);
-                }
+                if (m.HasProperty("_BaseColor"))
+                    m.SetColor("_BaseColor", new Color(
+                        Mathf.Min(1f, tint.r * 1.12f),
+                        Mathf.Min(1f, tint.g * 1.12f),
+                        Mathf.Min(1f, tint.b * 1.12f), 1f));
             }
             s_coreCache[key] = m;
             return m;
@@ -250,9 +340,10 @@ namespace VoxelEngine.Fluids
         }
 
         /// <summary>
-        /// Crystal-clear borosilicate shell: real URP transparent state, no depth write, a
-        /// thin specular and almost no tint, so the cargo column inside stays sharp instead of
-        /// sitting behind a cloudy pane.
+        /// Crystal-clear borosilicate shell: alpha blending, no depth write, no culling, a thin
+        /// specular and almost no tint, so the cargo column inside stays sharp instead of
+        /// sitting behind a cloudy pane. Every bit of it is a material property URP Lit already
+        /// reads, so no shader keyword is touched.
         /// </summary>
         private static Material CreateGlass(string name, Color tint)
         {
@@ -274,10 +365,14 @@ namespace VoxelEngine.Fluids
             if (m.HasProperty("_ZWrite")) m.SetFloat("_ZWrite", 0f);
             if (m.HasProperty("_Cull")) m.SetFloat("_Cull", (float)CullMode.Off);
             if (m.HasProperty("_AlphaClip")) m.SetFloat("_AlphaClip", 0f);
-            m.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
-            m.DisableKeyword("_ALPHATEST_ON");
-            m.DisableKeyword("_ALPHAPREMULTIPLY_ON");
+            // Transparency here is state, not keyword: URP Lit reads its blend, depth and cull
+            // from _SrcBlend / _DstBlend / _ZWrite / _Cull, and the queue from renderQueue, so
+            // the barrel blends correctly without touching a single shader keyword. Writing
+            // those keywords from their global string overloads is what left the material's
+            // local keyword space out of step with the shader and threw the editor error.
             m.SetOverrideTag("RenderType", "Transparent");
+            m.SetShaderPassEnabled("DepthOnly", false);
+            m.SetShaderPassEnabled("ShadowCaster", false);
             // Opaque core draws first (geometry queue), glass draws over it (transparent
             // queue), so the cargo is never hidden by its own barrel.
             m.renderQueue = (int)RenderQueue.Transparent;
@@ -299,149 +394,139 @@ namespace VoxelEngine.Fluids
             return (r << 16) | (g << 8) | b;
         }
 
+        /// <summary>Drops every cached material, mesh and texture. Called on subsystem reload.</summary>
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        public static void ResetSharedMaterials()
+        {
+            foreach (var pair in s_materialCache)
+            {
+                if (pair.Value == null) continue;
+                for (int i = 0; i < pair.Value.Length; i++) DestroyObject(pair.Value[i]);
+            }
+            s_materialCache.Clear();
+
+            foreach (var pair in s_coreCache) DestroyObject(pair.Value);
+            s_coreCache.Clear();
+
+            foreach (var pair in s_meshCache) DestroyObject(pair.Value);
+            s_meshCache.Clear();
+
+            foreach (var pair in s_coreMeshCache) DestroyObject(pair.Value);
+            s_coreMeshCache.Clear();
+
+            DestroyObject(s_liquidCargo);
+            DestroyObject(s_gasCargo);
+            s_liquidCargo = null;
+            s_gasCargo = null;
+            s_litShader = null;
+
+            PipeFlowDriver.Reset();
+            PipeRupture.Reset();
+            PipeSnap.Reset();
+        }
+
+        private static void DestroyObject(Object obj)
+        {
+            if (obj == null) return;
+            if (Application.isPlaying) Object.Destroy(obj);
+            else Object.DestroyImmediate(obj);
+        }
+
         // ── Cargo maps ───────────────────────────────────────────────────────
 
         private const int CargoWidth = 64;
         private const int CargoHeight = 128;
 
-        private static Texture2D s_liquidFlow;
-        private static Texture2D s_gasFlow;
-
         /// <summary>
-        /// Longitudinal streaks, pressure bands and suspended micro-bubbles, tileable on both
-        /// axes with strong contrast - a wash of one colour would scroll without ever looking
-        /// like it moved.
+        /// Tileable liquid cargo map: broad longitudinal streaks with pressure bands and a
+        /// scatter of micro-bubbles. High contrast on purpose - a scroll has to read as flow
+        /// at gameplay distance, not as a change of shade.
         /// </summary>
-        private static Texture2D LiquidFlowTexture()
+        private static Texture2D LiquidCargoTexture()
         {
-            if (s_liquidFlow != null) return s_liquidFlow;
+            if (s_liquidCargo != null) return s_liquidCargo;
 
-            var pixels = new Color32[CargoWidth * CargoHeight];
-            for (int y = 0; y < CargoHeight; y++)
+            var tex = new Texture2D(CargoWidth, CargoHeight, TextureFormat.RGBA32, true, false)
             {
-                float v = y / (float)CargoHeight;
-                for (int x = 0; x < CargoWidth; x++)
-                {
-                    float u = x / (float)CargoWidth;
-
-                    // Long streaks that wrap in X: an integer number of lobes keeps the seam invisible.
-                    float streak = 0f;
-                    streak += 0.34f * Mathf.Sin((u * 3f + v * 1f) * Mathf.PI * 2f);
-                    streak += 0.22f * Mathf.Sin((u * 7f - v * 2f) * Mathf.PI * 2f);
-                    streak += 0.14f * Mathf.Sin((u * 13f + v * 4f) * Mathf.PI * 2f);
-
-                    // Pressure bands riding along the run.
-                    float band = 0.16f * Mathf.Sin((v * 8f) * Mathf.PI * 2f);
-
-                    // Suspended micro-bubbles: sparse round highlights, integer cells so
-                    // the map tiles vertically.
-                    float bubble = 0f;
-                    int cells = 7;
-                    float cu = u * cells;
-                    float cv = v * (cells * 2);
-                    float cellU = Mathf.Floor(cu);
-                    float cellV = Mathf.Floor(cv);
-                    float hash = Mathf.PerlinNoise(cellU * 12.9898f + 0.5f, cellV * 78.233f + 0.5f);
-                    if (hash > 0.62f)
-                    {
-                        float du = cu - cellU - 0.5f;
-                        float dv = cv - cellV - 0.5f;
-                        bubble = Mathf.Clamp01(0.55f - Mathf.Sqrt(du * du + dv * dv)) * 0.9f;
-                    }
-
-                    float shade = Mathf.Clamp01(0.52f + streak + band + bubble);
-                    byte b = (byte)Mathf.RoundToInt(shade * 255f);
-                    pixels[y * CargoWidth + x] = new Color32(b, b, b, 255);
-                }
-            }
-            s_liquidFlow = BuildCargoTexture("LiquidPipe_CargoLiquid", pixels);
-            return s_liquidFlow;
-        }
-
-        /// <summary>Wispy directional streaks for gas: thinner, faster-reading, no bubbles.</summary>
-        private static Texture2D GasFlowTexture()
-        {
-            if (s_gasFlow != null) return s_gasFlow;
-
-            var pixels = new Color32[CargoWidth * CargoHeight];
-            for (int y = 0; y < CargoHeight; y++)
-            {
-                float v = y / (float)CargoHeight;
-                for (int x = 0; x < CargoWidth; x++)
-                {
-                    float u = x / (float)CargoWidth;
-                    float wisp = 0f;
-                    wisp += 0.30f * Mathf.Sin((u * 2f + v * 3f) * Mathf.PI * 2f);
-                    wisp += 0.24f * Mathf.Sin((u * 5f - v * 6f) * Mathf.PI * 2f);
-                    wisp += 0.16f * Mathf.Sin((u * 11f + v * 9f) * Mathf.PI * 2f);
-                    float veil = Mathf.PerlinNoise(u * 4f, v * 12f) * 0.24f;
-                    float shade = Mathf.Clamp01(0.54f + wisp + veil);
-                    byte b = (byte)Mathf.RoundToInt(shade * 255f);
-                    pixels[y * CargoWidth + x] = new Color32(b, b, b, 255);
-                }
-            }
-            s_gasFlow = BuildCargoTexture("LiquidPipe_CargoGas", pixels);
-            return s_gasFlow;
-        }
-
-        private static Texture2D BuildCargoTexture(string name, Color32[] pixels)
-        {
-            var tex = new Texture2D(CargoWidth, CargoHeight, TextureFormat.RGBA32, false)
-            {
-                name = name,
+                name = "LiquidPipe_CargoLiquid",
                 wrapMode = TextureWrapMode.Repeat,
                 filterMode = FilterMode.Bilinear,
-                hideFlags = HideFlags.HideAndDontSave,
-                anisoLevel = 0
+                hideFlags = HideFlags.HideAndDontSave
             };
-            tex.SetPixels32(pixels);
-            tex.Apply(false, true);
+
+            var pixels = new Color[CargoWidth * CargoHeight];
+            var streaks = new float[CargoWidth];
+            for (int x = 0; x < CargoWidth; x++)
+            {
+                float u = x / (float)CargoWidth;
+                float s = Mathf.PerlinNoise(u * 6.5f, 0.37f);
+                float t = Mathf.PerlinNoise(u * 17.0f + 4.2f, 0.71f);
+                streaks[x] = Mathf.Clamp01(s * 0.72f + t * 0.45f);
+            }
+
+            for (int y = 0; y < CargoHeight; y++)
+            {
+                float v = y / (float)CargoHeight;
+                float band = 0.5f + 0.5f * Mathf.Sin(v * Mathf.PI * 8f);
+                float swell = Mathf.PerlinNoise(0.13f, v * 5.0f);
+                for (int x = 0; x < CargoWidth; x++)
+                {
+                    float shade = streaks[x];
+                    float grain = Mathf.PerlinNoise(x * 0.19f, y * 0.42f);
+                    float bubble = Mathf.PerlinNoise(x * 0.61f + 11f, y * 0.57f + 3f);
+                    float l = shade * 0.55f + grain * 0.25f + 0.20f;
+                    l = Mathf.Clamp01(l * (0.86f + band * 0.20f + swell * 0.12f));
+                    if (bubble > 0.78f) l = Mathf.Clamp01(l + (bubble - 0.78f) * 2.6f);
+                    pixels[y * CargoWidth + x] = new Color(l, l, l, 1f);
+                }
+            }
+
+            tex.SetPixels(pixels);
+            tex.Apply(true, false);
+            s_liquidCargo = tex;
             return tex;
         }
 
-        /// <summary>Play Mode without domain reload must not keep materials or maps alive.</summary>
-        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
-        private static void ResetSharedMaterials()
+        /// <summary>Tileable gas cargo map: thin wispy directional streaks at a higher frequency.</summary>
+        private static Texture2D GasCargoTexture()
         {
-            foreach (var kv in s_materialCache)
+            if (s_gasCargo != null) return s_gasCargo;
+
+            var tex = new Texture2D(CargoWidth, CargoHeight, TextureFormat.RGBA32, true, false)
             {
-                Material[] set = kv.Value;
-                if (set == null) continue;
-                for (int i = 0; i < set.Length; i++)
-                    if (set[i] != null) UnityEngine.Object.Destroy(set[i]);
+                name = "LiquidPipe_CargoGas",
+                wrapMode = TextureWrapMode.Repeat,
+                filterMode = FilterMode.Bilinear,
+                hideFlags = HideFlags.HideAndDontSave
+            };
+
+            var pixels = new Color[CargoWidth * CargoHeight];
+            for (int y = 0; y < CargoHeight; y++)
+            {
+                float v = y / (float)CargoHeight;
+                for (int x = 0; x < CargoWidth; x++)
+                {
+                    float u = x / (float)CargoWidth;
+                    float wisps = Mathf.PerlinNoise(u * 11f, v * 2.4f);
+                    float fine = Mathf.PerlinNoise(u * 23f + 7f, v * 6.5f + 2f);
+                    float swirl = Mathf.PerlinNoise(u * 4f + v * 2.5f, v * 3f);
+                    float l = wisps * 0.52f + fine * 0.30f + swirl * 0.18f;
+                    l = Mathf.Clamp01(l * 1.15f - 0.10f);
+                    pixels[y * CargoWidth + x] = new Color(l, l, l, 1f);
+                }
             }
-            s_materialCache.Clear();
 
-            foreach (var kv in s_coreCache)
-                if (kv.Value != null) UnityEngine.Object.Destroy(kv.Value);
-            s_coreCache.Clear();
-
-            foreach (var kv in s_meshCache)
-                if (kv.Value != null) UnityEngine.Object.Destroy(kv.Value);
-            s_meshCache.Clear();
-
-            foreach (var kv in s_coreMeshCache)
-                if (kv.Value != null) UnityEngine.Object.Destroy(kv.Value);
-            s_coreMeshCache.Clear();
-
-            if (s_liquidFlow != null) UnityEngine.Object.Destroy(s_liquidFlow);
-            s_liquidFlow = null;
-            if (s_gasFlow != null) UnityEngine.Object.Destroy(s_gasFlow);
-            s_gasFlow = null;
-
-            PipeFlowDriver.Reset();
-            PipeRupture.Reset();
-            s_litShader = null;
+            tex.SetPixels(pixels);
+            tex.Apply(true, false);
+            s_gasCargo = tex;
+            return tex;
         }
 
         // ── Shared meshes ────────────────────────────────────────────────────
 
-        private static readonly Dictionary<int, Mesh> s_meshCache = new Dictionary<int, Mesh>(32);
-        private static readonly Dictionary<int, Mesh> s_coreMeshCache = new Dictionary<int, Mesh>(32);
-
         /// <summary>
         /// The mesh for a variant, length and service, built once and shared by every pipe
-        /// that asks for the same triple. A pipe therefore owns no mesh at all.
+        /// that asks for the same set. A pipe therefore owns no mesh at all.
         /// </summary>
         public static Mesh GetSharedMesh(LiquidPipeVariant variant, int straightLength, PipeFamily family, bool glass)
         {
@@ -449,8 +534,8 @@ namespace VoxelEngine.Fluids
                 LiquidPipeDefinition.MinStraightSteps, LiquidPipeDefinition.MaxStraightSteps);
             int tier = family == PipeFamily.Gas ? 1 : 0;
             // Glass is geometry, not a tint: a sight-glass section carries tie-rods and PTFE
-            // seams where a solid run carries ribs, gussets and a valve bonnet. It is part of
-            // the cache key so the two builds can never be handed to each other.
+            // seams where a solid run carries weld necks. It is part of the cache key so the
+            // two builds can never be handed to each other.
             int key = ((int)variant * 128) + (step * 4) + (tier * 2) + (glass ? 1 : 0);
             if (s_meshCache.TryGetValue(key, out Mesh cached) && cached != null) return cached;
 
@@ -557,8 +642,15 @@ namespace VoxelEngine.Fluids
 
                 case LiquidPipeVariant.ElbowRight:
                 case LiquidPipeVariant.ElbowUp:
-                    SamplePath(dst, ElbowPath(variant == LiquidPipeVariant.ElbowUp ? Vector3.up : Vector3.right));
+                {
+                    Vector3 axis = variant == LiquidPipeVariant.ElbowUp ? Vector3.up : Vector3.right;
+                    Vector3 exit = axis * FittingReach + Vector3.forward * FittingReach;
+                    // Ports first: a fitting's flange faces are the parts most likely to clip.
+                    dst.Add(Vector3.zero);
+                    SamplePath(dst, ElbowPath(axis, LiquidDims.FlangeThick, LiquidDims.Arcs));
+                    dst.Add(exit);
                     break;
+                }
 
                 case LiquidPipeVariant.Tee:
                 case LiquidPipeVariant.Cross:
@@ -595,7 +687,910 @@ namespace VoxelEngine.Fluids
             for (int i = 0; i < path.Length - 1; i++) SampleLine(dst, path[i], path[i + 1]);
         }
 
-        // ── Mesh ─────────────────────────────────────────────────────────────
+        // ── Bend centreline ──────────────────────────────────────────────────
+
+        /// <summary>
+        /// The true circular arc between a bend's two ports, inset by the flange plate at each
+        /// end. The radius is FittingReach minus that plate, so the arc meets both flange rear
+        /// faces exactly - no pinch, no kink, no separate ring across the middle.
+        /// </summary>
+        private static Vector3[] ElbowPath(Vector3 bendAxis, float flangeThick, int steps)
+        {
+            float rho = FittingReach - flangeThick;
+            Vector3 centre = bendAxis * rho + Vector3.forward * flangeThick;
+            if (steps < 2) steps = 2;
+
+            bool riser = bendAxis.y > 0.5f;
+            Vector3 startRadial = riser ? -Vector3.up : -Vector3.right;
+            Vector3 endRadial = Vector3.forward;
+
+            var path = new Vector3[steps + 1];
+            for (int i = 0; i <= steps; i++)
+            {
+                float t = i / (float)steps;
+                Vector3 radial = Vector3.Slerp(startRadial, endRadial, t).normalized;
+                path[i] = centre + radial * rho;
+            }
+            return path;
+        }
+
+        // ── Geometry core ────────────────────────────────────────────────────
+
+        /// <summary>An oriented frame: point, tangent (the lathe axis) and the ring basis.</summary>
+        private struct Frame
+        {
+            public Vector3 P;
+            public Vector3 T;
+            public Vector3 U;
+            public Vector3 V;
+        }
+
+        private static Frame MakeFrame(Vector3 point, Vector3 tangent, Vector3 upSeed)
+        {
+            Vector3 t = tangent.sqrMagnitude > 1e-8f ? tangent.normalized : Vector3.forward;
+            Vector3 up = upSeed;
+            if (up.sqrMagnitude < 1e-8f || Mathf.Abs(Vector3.Dot(up.normalized, t)) > 0.98f)
+                up = Mathf.Abs(Vector3.Dot(t, Vector3.up)) > 0.98f ? Vector3.forward : Vector3.up;
+            up = Vector3.ProjectOnPlane(up, t);
+            if (up.sqrMagnitude < 1e-8f) up = Vector3.ProjectOnPlane(Vector3.right, t);
+            up.Normalize();
+            return new Frame { P = point, T = t, U = up, V = Vector3.Cross(t, up) };
+        }
+
+        /// <summary>One point of a lathe cross-section: radius, offset along the axis, and whether
+        /// the edge through it is a smooth blend or a sharp machined corner.</summary>
+        private struct Prof
+        {
+            public float R;
+            public float Z;
+            public bool Smooth;
+            public Prof(float r, float z, bool smooth = false) { R = r; Z = z; Smooth = smooth; }
+        }
+
+        private static Vector3 PointAt(Frame f, float radius, float z, float angle)
+        {
+            Vector3 radial = f.U * Mathf.Cos(angle) + f.V * Mathf.Sin(angle);
+            return f.P + radial * radius + f.T * z;
+        }
+
+        private static Vector3 NormalAt(Frame f, float angle, float normalRadial, float normalAxial)
+        {
+            Vector3 radial = f.U * Mathf.Cos(angle) + f.V * Mathf.Sin(angle);
+            Vector3 n = radial * normalRadial + f.T * normalAxial;
+            return n.sqrMagnitude > 1e-10f ? n.normalized : radial;
+        }
+
+        /// <summary>
+        /// Revolves a closed profile around a frame axis. The profile is traversed
+        /// counter-clockwise in the (radius, axis) plane, which makes the outward normal of
+        /// every segment (dZ, -dR) - the revolution's own tangent, never a triangle guess.
+        /// Points flagged smooth share one blended ring, so barrels read round while machined
+        /// faces stay crisp.
+        /// </summary>
+        private static void LatheClosed(Group g, Frame f, Prof[] loop, int sides)
+            => Lathe(g, f, loop, sides, true);
+
+        /// <summary>Same revolution without the closing segment: an open barrel or cone.</summary>
+        private static void LatheOpen(Group g, Frame f, Prof[] loop, int sides)
+            => Lathe(g, f, loop, sides, false);
+
+        private static void Lathe(Group g, Frame f, Prof[] loop, int sides, bool closed)
+        {
+            int n = loop.Length;
+            if (n < 2 || sides < 3) return;
+            int segments = closed ? n : n - 1;
+
+            var segNr = new float[segments];
+            var segNz = new float[segments];
+            var segOk = new bool[segments];
+            for (int k = 0; k < segments; k++)
+            {
+                int k2 = (k + 1) % n;
+                float dr = loop[k2].R - loop[k].R;
+                float dz = loop[k2].Z - loop[k].Z;
+                float len = Mathf.Sqrt(dr * dr + dz * dz);
+                if (len < 1e-7f) continue;
+                segOk[k] = true;
+                segNr[k] = dz / len;
+                segNz[k] = -dr / len;
+            }
+
+            var smoothRing = new int[n];
+            var ringNr = new float[n];
+            var ringNz = new float[n];
+            for (int i = 0; i < n; i++) smoothRing[i] = -1;
+
+            for (int i = 0; i < n; i++)
+            {
+                if (!loop[i].Smooth) continue;
+                int prev = closed ? (i - 1 + n) % n : i - 1;
+                int next = i;
+                bool hasPrev = prev >= 0 && prev < segments && segOk[prev];
+                bool hasNext = next >= 0 && next < segments && segOk[next];
+                if (!hasPrev || !hasNext) continue;
+                float nr = segNr[prev] + segNr[next];
+                float nz = segNz[prev] + segNz[next];
+                float len = Mathf.Sqrt(nr * nr + nz * nz);
+                if (len < 1e-6f) continue;
+                ringNr[i] = nr / len;
+                ringNz[i] = nz / len;
+                smoothRing[i] = AddRing(g, f, loop[i].R, loop[i].Z, ringNr[i], ringNz[i], sides, loop[i].Z);
+            }
+
+            for (int k = 0; k < segments; k++)
+            {
+                if (!segOk[k]) continue;
+                int k2 = (k + 1) % n;
+
+                int ringA = smoothRing[k] >= 0
+                    ? smoothRing[k]
+                    : AddRing(g, f, loop[k].R, loop[k].Z, segNr[k], segNz[k], sides, loop[k].Z);
+                int ringB = smoothRing[k2] >= 0
+                    ? smoothRing[k2]
+                    : AddRing(g, f, loop[k2].R, loop[k2].Z, segNr[k], segNz[k], sides, loop[k2].Z);
+
+                for (int s = 0; s < sides; s++)
+                {
+                    int a0 = ringA + s;
+                    int a1 = ringA + s + 1;
+                    int b0 = ringB + s;
+                    int b1 = ringB + s + 1;
+                    g.Index(a0, a1, b1);
+                    g.Index(a0, b1, b0);
+                }
+            }
+        }
+
+        /// <summary>Appends one ring of vertices and returns its first index.</summary>
+        private static int AddRing(Group g, Frame f, float radius, float z, float nRadial, float nAxial,
+            int sides, float vCoordinate)
+        {
+            int start = g.Verts.Count;
+            for (int s = 0; s <= sides; s++)
+            {
+                float angle = (s / (float)sides) * Mathf.PI * 2f;
+                g.Verts.Add(PointAt(f, radius, z, angle));
+                g.Normals.Add(NormalAt(f, angle, nRadial, nAxial));
+                g.Uvs.Add(new Vector2(s / (float)sides, vCoordinate));
+            }
+            return start;
+        }
+
+        /// <summary>Builds frames along a polyline, parallel-transported so a sweep never twists.</summary>
+        private static Frame[] FramesAlong(Vector3[] path, Vector3 upSeed)
+        {
+            var frames = new Frame[path.Length];
+            if (path.Length == 0) return frames;
+            Vector3 tangent = path.Length > 1 ? path[1] - path[0] : Vector3.forward;
+            frames[0] = MakeFrame(path[0], tangent, upSeed);
+            for (int i = 1; i < path.Length; i++)
+            {
+                Vector3 dir = i + 1 < path.Length ? path[i + 1] - path[i] : path[i] - path[i - 1];
+                if (dir.sqrMagnitude < 1e-9f) dir = frames[i - 1].T;
+                Quaternion turn = Quaternion.FromToRotation(frames[i - 1].T, dir.normalized);
+                frames[i] = MakeFrame(path[i], dir, turn * frames[i - 1].U);
+            }
+            return frames;
+        }
+
+        /// <summary>
+        /// One wall of a swept tube. Normals are the exact radial of each ring, so a bend is
+        /// smooth across every step instead of banded; the winding is reversed for an inner
+        /// wall so the outside of a shell and its bore both face the right way.
+        /// </summary>
+        private static void SweepWall(Group g, Frame[] frames, float radius, float normalSign, int sides)
+        {
+            if (frames == null || frames.Length < 2) return;
+            int stride = sides + 1;
+            int start = g.Verts.Count;
+
+            float travelled = 0f;
+            var path = new Vector3[frames.Length];
+            for (int i = 0; i < frames.Length; i++) path[i] = frames[i].P;
+
+            for (int i = 0; i < frames.Length; i++)
+            {
+                if (i > 0) travelled += Vector3.Distance(path[i - 1], path[i]);
+                AddRing(g, frames[i], radius, 0f, normalSign, 0f, sides, travelled);
+            }
+
+            for (int i = 0; i < frames.Length - 1; i++)
+            {
+                int ra = start + i * stride;
+                int rb = start + (i + 1) * stride;
+                for (int s = 0; s < sides; s++)
+                {
+                    int a0 = ra + s;
+                    int a1 = ra + s + 1;
+                    int b0 = rb + s;
+                    int b1 = rb + s + 1;
+                    if (normalSign >= 0f)
+                    {
+                        g.Index(a0, a1, b1);
+                        g.Index(a0, b1, b0);
+                    }
+                    else
+                    {
+                        g.Index(a0, b1, a1);
+                        g.Index(a0, b0, b1);
+                    }
+                }
+            }
+
+        }
+
+        /// <summary>A solid barrel along a path: the pipe wall itself.</summary>
+        private static void SweepBarrel(Group g, Vector3[] path, Vector3 upSeed, float radius, int sides)
+            => SweepWall(g, FramesAlong(path, upSeed), radius, 1f, sides);
+
+        /// <summary>
+        /// A hollow sight-glass bay along a path: outer wall, inner bore wall. Both ends are
+        /// buried in a PTFE seal or a flange plate, so no end cap is needed and none can be
+        /// seen through.
+        /// </summary>
+        private static void SweepShell(Group g, Vector3[] path, Vector3 upSeed,
+            float inner, float outer, int sides)
+        {
+            Frame[] frames = FramesAlong(path, upSeed);
+            SweepWall(g, frames, outer, 1f, sides);
+            SweepWall(g, frames, inner, -1f, sides);
+        }
+
+        // ── Hardware ─────────────────────────────────────────────────────────
+
+        /// <summary>Flat disc facing +/- the frame axis, used to close a prism end.</summary>
+        private static void CapDisc(Group g, Frame f, float radius, float z, float sign, int sides)
+        {
+            Vector3 n = f.T * sign;
+            int centre = g.Verts.Count;
+            g.Verts.Add(f.P + f.T * z);
+            g.Normals.Add(n);
+            g.Uvs.Add(new Vector2(0.5f, 0.5f));
+
+            int first = g.Verts.Count;
+            for (int s = 0; s <= sides; s++)
+            {
+                float angle = (s / (float)sides) * Mathf.PI * 2f;
+                Vector3 radial = f.U * Mathf.Cos(angle) + f.V * Mathf.Sin(angle);
+                g.Verts.Add(f.P + radial * radius + f.T * z);
+                g.Normals.Add(n);
+                g.Uvs.Add(new Vector2(0.5f + radial.x * 0.5f, 0.5f + radial.y * 0.5f));
+            }
+
+            for (int s = 0; s < sides; s++)
+            {
+                if (sign > 0f) g.Index(centre, first + s, first + s + 1);
+                else g.Index(centre, first + s + 1, first + s);
+            }
+        }
+
+        /// <summary>
+        /// A hex prism with flat machined faces, sharp edges and closed ends: nut, bolt head,
+        /// gland nut, stem nut. `acrossCorners` is the corner radius.
+        /// </summary>
+        private static void HexPrism(Group g, Frame f, float acrossCorners, float z0, float z1, bool caps = true)
+        {
+            const int flats = 6;
+            for (int k = 0; k < flats; k++)
+            {
+                float a0 = (k / (float)flats) * Mathf.PI * 2f;
+                float a1 = ((k + 1) / (float)flats) * Mathf.PI * 2f;
+                float am = (a0 + a1) * 0.5f;
+                Vector3 n = (f.U * Mathf.Cos(am) + f.V * Mathf.Sin(am)).normalized;
+                int i0 = g.Verts.Count;
+                g.Verts.Add(PointAt(f, acrossCorners, z0, a0)); g.Normals.Add(n); g.Uvs.Add(new Vector2(0f, z0));
+                g.Verts.Add(PointAt(f, acrossCorners, z0, a1)); g.Normals.Add(n); g.Uvs.Add(new Vector2(1f, z0));
+                g.Verts.Add(PointAt(f, acrossCorners, z1, a1)); g.Normals.Add(n); g.Uvs.Add(new Vector2(1f, z1));
+                g.Verts.Add(PointAt(f, acrossCorners, z1, a0)); g.Normals.Add(n); g.Uvs.Add(new Vector2(0f, z1));
+                g.Index(i0, i0 + 1, i0 + 2);
+                g.Index(i0, i0 + 2, i0 + 3);
+            }
+
+            if (!caps) return;
+            CapDisc(g, f, acrossCorners, z0, -1f, flats);
+            CapDisc(g, f, acrossCorners, z1, 1f, flats);
+        }
+
+        /// <summary>Domed acorn cap: a hex shoulder topped by a smooth dome, seated on a nut.</summary>
+        private static void AcornCap(Group g, Frame f, float radius, float z0, float z1)
+        {
+            // Seated a hair inside the nut under it: two discs in one plane would flicker.
+            float seat = z0 - 0.0006f;
+            float shoulder = seat + (z1 - seat) * 0.40f;
+            // Closed solid: base disc, hex shoulder, then a smooth dome to a small top face.
+            CapDisc(g, f, radius, seat, -1f, 18);
+            HexPrism(g, f, radius, seat, shoulder, false);
+
+            var dome = new[]
+            {
+                new Prof(radius, shoulder, false),
+                new Prof(radius * 0.94f, shoulder + (z1 - shoulder) * 0.42f, true),
+                new Prof(radius * 0.66f, shoulder + (z1 - shoulder) * 0.76f, true),
+                new Prof(radius * 0.30f, z1, true)
+            };
+            LatheOpen(g, f, dome, 18);
+            CapDisc(g, f, radius * 0.30f, z1, 1f, 18);
+        }
+
+        /// <summary>Flat washer pressed against a flange face.</summary>
+        private static void Washer(Group g, Frame f, float inner, float outer, float z0, float z1)
+        {
+            var loop = new[]
+            {
+                new Prof(inner, z0, false),
+                new Prof(outer, z0, false),
+                new Prof(outer, z1, false),
+                new Prof(inner, z1, false)
+            };
+            LatheClosed(g, f, loop, 18);
+        }
+
+        /// <summary>
+        /// The threaded-hardware stack on a flange face: washer flush on the face, hex nut
+        /// flush on the washer, acorn cap seated on the nut. Nothing extends in front of the
+        /// port plane, and every piece is threaded onto a rod that is really there.
+        /// </summary>
+        private static void AddStudStack(Group g, Frame f, in Dims d, float z0)
+        {
+            Washer(g, f, d.Rod * 1.15f, d.Nut * 1.12f, z0, z0 + d.WasherT);
+            HexPrism(g, f, d.Nut, z0 + d.WasherT, z0 + d.WasherT + d.NutH);
+            AcornCap(g, f, d.Nut, z0 + d.WasherT + d.NutH, z0 + d.Hardware);
+        }
+
+        /// <summary>
+        /// Tie-rods around a sight glass: continuous solid cylinders spanning both flanges along
+        /// the bolt circle, with the full hardware stack seated on each flange face.
+        /// </summary>
+        private static void AddTieRods(Group trim, in Dims d, float length)
+        {
+            if (length <= d.FlangeThick * 2f + 1e-4f) return;
+
+            for (int i = 0; i < d.Rods; i++)
+            {
+                float angle = (i / (float)d.Rods) * Mathf.PI * 2f;
+                float cx = Mathf.Cos(angle) * d.Bolt;
+                float cy = Mathf.Sin(angle) * d.Bolt;
+
+                float zFrom = d.FlangeThick * 0.5f;
+                float zTo = length - d.FlangeThick * 0.5f;
+                var rodFrame = MakeFrame(new Vector3(cx, cy, zFrom), Vector3.forward, Vector3.up);
+                var rod = new[]
+                {
+                    new Prof(d.Rod, 0f, true),
+                    new Prof(d.Rod, zTo - zFrom, true)
+                };
+                LatheOpen(trim, rodFrame, rod, 10);
+
+                AddStudStack(trim, MakeFrame(new Vector3(cx, cy, d.FlangeThick), Vector3.forward, Vector3.up), d, 0f);
+                AddStudStack(trim, MakeFrame(new Vector3(cx, cy, length - d.FlangeThick), Vector3.back, Vector3.up), d, 0f);
+            }
+        }
+
+        /// <summary>
+        /// The studs of a mid-run bolted joint. Each stud passes through both plates and
+        /// carries a washer, nut and cap on each face, so no hardware ever hangs on nothing.
+        /// </summary>
+        private static void AddJointStuds(Group trim, in Dims d, float z, float jointT)
+        {
+            for (int i = 0; i < d.Rods; i++)
+            {
+                float angle = (i / (float)d.Rods) * Mathf.PI * 2f;
+                float cx = Mathf.Cos(angle) * d.Bolt;
+                float cy = Mathf.Sin(angle) * d.Bolt;
+
+                var studFrame = MakeFrame(new Vector3(cx, cy, z - jointT), Vector3.forward, Vector3.up);
+                var stud = new[]
+                {
+                    new Prof(d.Rod, 0f, true),
+                    new Prof(d.Rod, jointT * 2f, true)
+                };
+                LatheOpen(trim, studFrame, stud, 10);
+
+                AddStudStack(trim, MakeFrame(new Vector3(cx, cy, z + jointT), Vector3.forward, Vector3.up), d, 0f);
+                AddStudStack(trim, MakeFrame(new Vector3(cx, cy, z - jointT), Vector3.back, Vector3.up), d, 0f);
+            }
+        }
+
+        // ── Fittings ─────────────────────────────────────────────────────────
+
+        /// <summary>
+        /// One flange plate: a closed lathe solid with a recessed gasket seat in the port face,
+        /// a chamfered outer rim, a machined rear face and a bore wall. The port face is the
+        /// plane z = 0, so a mating flange lands flush on it and nothing sticks out of it.
+        /// </summary>
+        private static void AddFlange(Group trim, Group seal, Frame f, in Dims d,
+            float bore, float thickness, bool gasket)
+        {
+            float c = d.Chamfer;
+            // The plate's mouth is a clearance over the barrel it carries: matching the two
+            // exactly would put a bore wall and a pipe wall in the same place and flicker.
+            float mouth = bore * 1.02f;
+            float face = Mathf.Max(d.FaceInner, mouth * 1.01f);
+            float outer = d.PlateOuter;
+            float hub = Mathf.Max(d.Hub, bore * 1.06f);
+
+            var loop = new[]
+            {
+                new Prof(mouth, d.GaskT, false),
+                new Prof(face, d.GaskT, false),
+                new Prof(face, 0f, false),
+                new Prof(outer - c, 0f, false),
+                new Prof(outer, c, false),
+                new Prof(outer, thickness - c, false),
+                new Prof(outer - c, thickness, false),
+                new Prof(hub, thickness, false),
+                new Prof(mouth, thickness, false)
+            };
+            LatheClosed(trim, f, loop, d.Sides);
+
+            if (!gasket) return;
+            var ring = new[]
+            {
+                new Prof(mouth, 0f, false),
+                new Prof(face, 0f, false),
+                new Prof(face, d.GaskT, false),
+                new Prof(mouth, d.GaskT, false)
+            };
+            LatheClosed(seal, f, ring, d.Sides);
+        }
+
+        /// <summary>
+        /// The weld-neck collar behind a solid flange: a truncated cone that takes the plate
+        /// down to the barrel, so the fitting reads as forged into the pipe rather than bolted
+        /// onto it. Its ends are buried in the plate and the barrel, so it needs no caps.
+        /// </summary>
+        private static void AddWeldNeck(Group trim, Frame f, in Dims d, float bore, float from, float to)
+        {
+            if (to <= from + 1e-4f) return;
+            var cone = new[]
+            {
+                new Prof(Mathf.Max(d.Hub, bore * 1.06f), from, true),
+                new Prof(bore * 1.06f, to, true)
+            };
+            LatheOpen(trim, f, cone, d.Sides);
+        }
+
+        /// <summary>
+        /// A collar or stiffening rib whose inner radius is exactly the surface under it, so it
+        /// always hugs the barrel or the glass instead of hovering off it.
+        /// </summary>
+        private static void AddBarrelCollar(Group dst, Frame f, float underRadius, float halfWidth, float proud)
+        {
+            var loop = new[]
+            {
+                new Prof(underRadius, -halfWidth, false),
+                new Prof(underRadius + proud, -halfWidth * 0.5f, false),
+                new Prof(underRadius + proud, halfWidth * 0.5f, false),
+                new Prof(underRadius, halfWidth, false)
+            };
+            LatheOpen(dst, f, loop, 26);
+        }
+
+        /// <summary>Service colour band: a thin ring that wraps the barrel or the glass mid-bay.</summary>
+        private static void AddServiceBand(Group band, Frame f, float underRadius, float halfWidth)
+            => AddBarrelCollar(band, f, underRadius, halfWidth, 0.006f);
+
+        /// <summary>
+        /// A bolted clamp at the root of a branch or a bend: a ring around the barrel with hex
+        /// studs rooted in its own rim. Used wherever a tie-rod cannot run.
+        /// </summary>
+        private static void AddClampCollar(Group trim, Frame f, in Dims d, float underRadius)
+        {
+            float proud = Mathf.Max(0.006f, d.FlangeThick * 0.34f);
+            AddBarrelCollar(trim, f, underRadius, d.FlangeThick * 0.34f, proud);
+
+            float rim = underRadius + proud;
+            int studs = d.Rods;
+            for (int i = 0; i < studs; i++)
+            {
+                float angle = (i / (float)studs) * Mathf.PI * 2f;
+                Vector3 radial = f.U * Mathf.Cos(angle) + f.V * Mathf.Sin(angle);
+                // Rooted inside the rim: the head emerges from the metal, it never floats.
+                Vector3 seat = f.P + radial * (rim - d.Nut * 0.30f);
+                var studFrame = MakeFrame(seat, radial, f.T);
+                HexPrism(trim, studFrame, d.Nut * 0.55f, 0f, d.NutH * 0.55f);
+            }
+        }
+
+        // ── Variant builders ─────────────────────────────────────────────────
+
+        /// <summary>
+        /// A straight run of 1-5 m: an end flange at each port, a bolted joint at every whole
+        /// metre, the barrel or sight glass between them, and tie-rods spanning the lot.
+        /// </summary>
+        private static void BuildStraightRun(Group body, Group trim, Group seal, Group band,
+            in Dims d, float length, bool glass)
+        {
+            float t = d.FlangeThick;
+            float jointT = t * 0.72f;
+            float bore = glass ? d.GlassInner * 1.02f : d.Bore;
+            int joints = Mathf.Max(0, Mathf.RoundToInt(length) - 1);
+
+            AddFlange(trim, seal, MakeFrame(Vector3.zero, Vector3.forward, Vector3.up), d, bore, t, true);
+            AddFlange(trim, seal, MakeFrame(new Vector3(0f, 0f, length), Vector3.back, Vector3.up), d, bore, t, true);
+
+            if (!glass)
+            {
+                AddWeldNeck(trim, MakeFrame(Vector3.zero, Vector3.forward, Vector3.up), d, bore, t, t + 0.024f);
+                AddWeldNeck(trim, MakeFrame(new Vector3(0f, 0f, length), Vector3.back, Vector3.up), d, bore, t, t + 0.024f);
+                var barrelPath = new[]
+                {
+                    new Vector3(0f, 0f, t - 0.002f),
+                    new Vector3(0f, 0f, length - t + 0.002f)
+                };
+                SweepBarrel(body, barrelPath, Vector3.up, d.Bore, d.Sides);
+            }
+
+            for (int j = 1; j <= joints; j++)
+            {
+                float z = j;
+                var fwd = MakeFrame(new Vector3(0f, 0f, z), Vector3.forward, Vector3.up);
+                var back = MakeFrame(new Vector3(0f, 0f, z), Vector3.back, Vector3.up);
+                AddFlange(trim, seal, fwd, d, bore, jointT, true);
+                AddFlange(trim, seal, back, d, bore, jointT, true);
+                AddJointStuds(trim, d, z, jointT);
+            }
+
+            if (glass)
+            {
+                float zFrom = t;
+                for (int bay = 0; bay <= joints; bay++)
+                {
+                    float zTo = bay < joints ? (bay + 1) - jointT : length - t;
+                    AddGlassBay(body, seal, band, d, zFrom, zTo);
+                    zFrom = bay < joints ? (bay + 1) + jointT : length - t;
+                }
+                AddTieRods(trim, d, length);
+            }
+            else
+            {
+                int bands = Mathf.Max(1, Mathf.RoundToInt(length));
+                for (int b = 0; b < bands; b++)
+                {
+                    float z = b + 0.5f;
+                    if (z <= t + 0.020f || z >= length - t - 0.020f) continue;
+                    AddServiceBand(band, MakeFrame(new Vector3(0f, 0f, z), Vector3.forward, Vector3.up),
+                        d.Bore, 0.016f);
+                }
+            }
+        }
+
+        /// <summary>
+        /// One sight-glass bay: the borosilicate tube plus a PTFE seal pressed into each end
+        /// flange face. The tube ends 1 mm inside each seal, so the joint is watertight on
+        /// screen as well as in the dimension table.
+        /// </summary>
+        private static void AddGlassBay(Group body, Group seal, Group band, in Dims d, float zFrom, float zTo)
+        {
+            float inner = d.GlassInner;
+            float outer = d.GlassOuter;
+            float t = d.SealT;
+            if (zTo - zFrom <= 2f * t + 0.004f) return;
+
+            var path = new[]
+            {
+                new Vector3(0f, 0f, zFrom + t - 0.001f),
+                new Vector3(0f, 0f, zTo - t + 0.001f)
+            };
+            SweepShell(body, path, Vector3.up, inner, outer, d.Sides);
+
+            var sealLoop = new[]
+            {
+                new Prof(inner, 0f, false),
+                new Prof(d.PtfeOuter, 0f, false),
+                new Prof(d.PtfeOuter, t, false),
+                new Prof(inner, t, false)
+            };
+            LatheClosed(seal, MakeFrame(new Vector3(0f, 0f, zFrom), Vector3.forward, Vector3.up), sealLoop, d.Sides);
+            LatheClosed(seal, MakeFrame(new Vector3(0f, 0f, zTo), Vector3.back, Vector3.up), sealLoop, d.Sides);
+
+            float mid = (zFrom + zTo) * 0.5f;
+            if (mid > zFrom + t + 0.020f && mid < zTo - t - 0.020f)
+                AddServiceBand(band, MakeFrame(new Vector3(0f, 0f, mid), Vector3.forward, Vector3.up),
+                    outer, 0.012f);
+        }
+
+        /// <summary>
+        /// A 90 degree bend: one continuous welded sweep around a true circular arc, with a
+        /// flange at each port and a bolted clamp at each root. No ring crosses the bend and no
+        /// strip is welded to its neighbour, so there is nothing to stripe or detach.
+        /// </summary>
+        private static void BuildElbow(Group body, Group trim, Group seal, Group band,
+            in Dims d, Vector3 bendAxis, bool glass)
+        {
+            float t = d.FlangeThick;
+            float bore = glass ? d.GlassInner * 1.02f : d.Bore;
+            Vector3 exitPort = bendAxis * FittingReach + Vector3.forward * FittingReach;
+            Vector3[] path = ElbowPath(bendAxis, t, d.Arcs);
+
+            AddFlange(trim, seal, MakeFrame(Vector3.zero, Vector3.forward, Vector3.up), d, bore, t, true);
+            AddFlange(trim, seal, MakeFrame(exitPort, -bendAxis, Vector3.forward), d, bore, t, true);
+
+            if (glass)
+            {
+                SweepShell(body, path, Vector3.up, d.GlassInner, d.GlassOuter, d.Sides);
+                AddGlassSeal(seal, d, Vector3.forward * t, Vector3.forward);
+                AddGlassSeal(seal, d, exitPort - bendAxis * t, -bendAxis);
+            }
+            else
+            {
+                SweepBarrel(body, path, Vector3.up, d.Bore, d.Sides);
+                AddWeldNeck(trim, MakeFrame(Vector3.zero, Vector3.forward, Vector3.up), d, bore, t, t + 0.024f);
+                AddWeldNeck(trim, MakeFrame(exitPort, -bendAxis, Vector3.forward), d, bore, t, t + 0.024f);
+            }
+
+            // Clamps that wrap the true tangent of the arc at each root.
+            Frame[] frames = FramesAlong(path, Vector3.up);
+            Frame startFrame = frames[0];
+            Frame endFrame = frames[frames.Length - 1];
+            float clampR = glass ? d.GlassOuter : d.Bore;
+            AddClampCollar(trim, startFrame, d, clampR);
+            AddClampCollar(trim, endFrame, d, clampR);
+
+            int midIndex = frames.Length / 2;
+            AddServiceBand(band, frames[midIndex], clampR, 0.010f);
+        }
+
+        private static void AddGlassSeal(Group seal, in Dims d, Vector3 origin, Vector3 inward)
+        {
+            var loop = new[]
+            {
+                new Prof(d.GlassInner, 0f, false),
+                new Prof(d.PtfeOuter, 0f, false),
+                new Prof(d.PtfeOuter, d.SealT, false),
+                new Prof(d.GlassInner, d.SealT, false)
+            };
+            LatheClosed(seal, MakeFrame(origin, inward, Vector3.up), loop, d.Sides);
+        }
+
+        /// <summary>
+        /// Tee or cross: a heavy hub with a chamfered boss, one nozzle per port, a bolted clamp
+        /// and a cast gusset at every branch root.
+        /// </summary>
+        private static void BuildJunction(Group body, Group trim, Group seal, Group band,
+            in Dims d, bool fourWay, bool glass)
+        {
+            float t = d.FlangeThick;
+            float bore = glass ? d.GlassInner * 1.02f : d.Bore;
+            Vector3 hub = new Vector3(0f, 0f, 0.5f);
+            float bossR = bore * 1.34f;
+
+            var legs = new List<Vector3>(4)
+            {
+                Vector3.zero,
+                Vector3.forward,
+                hub + Vector3.right * FittingReach
+            };
+            if (fourWay) legs.Add(hub + Vector3.left * FittingReach);
+
+            // Nozzles: from the hub out to each port.
+            for (int i = 0; i < legs.Count; i++)
+            {
+                Vector3 target = legs[i];
+                float span = (target - hub).magnitude;
+                if (span < 1e-4f) continue;
+                Vector3 inward = (hub - target) / span;
+
+                SweepBarrel(body, new[] { hub, target }, Vector3.up, bore, d.Sides);
+                AddFlange(trim, seal, MakeFrame(target, inward, Vector3.up), d, bore, t, true);
+                AddClampCollar(trim, MakeFrame(target + inward * (t + 0.034f), inward, Vector3.up), d, bore);
+                if (glass) AddGlassSeal(seal, d, target + inward * t, inward);
+            }
+
+            // Hub boss along the through axis.
+            var boss = new[]
+            {
+                new Prof(bore * 1.02f, -0.150f, false),
+                new Prof(bossR - 0.010f, -0.138f, true),
+                new Prof(bossR, -0.124f, true),
+                new Prof(bossR, 0.124f, true),
+                new Prof(bossR - 0.010f, 0.138f, true),
+                new Prof(bore * 1.02f, 0.150f, false)
+            };
+            LatheOpen(trim, MakeFrame(hub, Vector3.forward, Vector3.up), boss, d.Sides);
+
+            // Cast gussets at the crotches between the through run and the branch.
+            for (int s = -1; s <= 1; s += 2)
+            {
+                Vector3 start = hub + Vector3.forward * (bossR * 0.55f * s);
+                Vector3 end = hub + Vector3.right * (bore * 1.55f) + Vector3.forward * (bossR * 0.30f * s);
+                SweepBarrel(trim, new[] { start, end }, Vector3.up, Mathf.Max(0.006f, bore * 0.10f), 8);
+                if (!fourWay) continue;
+                Vector3 left = hub + Vector3.left * (bore * 1.55f) + Vector3.forward * (bossR * 0.30f * s);
+                SweepBarrel(trim, new[] { start, left }, Vector3.up, Mathf.Max(0.006f, bore * 0.10f), 8);
+            }
+
+            AddServiceBand(band, MakeFrame(hub, Vector3.forward, Vector3.up), bossR, 0.014f);
+        }
+
+        /// <summary>
+        /// Blind termination: a barrel stub, a thick bolted blind flange and a domed cap, with a
+        /// ring of hex bolts seated on the blind face.
+        /// </summary>
+        private static void BuildEndCap(Group body, Group trim, Group seal, Group band,
+            in Dims d, bool glass)
+        {
+            float t = d.FlangeThick;
+            float bore = glass ? d.GlassInner * 1.02f : d.Bore;
+            const float stub = 0.130f;
+            float plateT = t * 1.55f;
+            float plateZ = stub + plateT;
+
+            SweepBarrel(body, new[] { Vector3.zero, new Vector3(0f, 0f, stub + 0.004f) }, Vector3.up,
+                glass ? d.GlassOuter : d.Bore, d.Sides);
+
+            AddFlange(trim, seal, MakeFrame(Vector3.zero, Vector3.forward, Vector3.up), d, bore, t, true);
+            if (glass) AddGlassSeal(seal, d, Vector3.forward * t, Vector3.forward);
+
+            var plateFrame = MakeFrame(new Vector3(0f, 0f, stub), Vector3.forward, Vector3.up);
+            float outer = d.PlateOuter;
+            var plate = new[]
+            {
+                new Prof(bore, 0f, false),
+                new Prof(outer, 0f, false),
+                new Prof(outer, plateT - d.Chamfer, false),
+                new Prof(outer - d.Chamfer, plateT, false),
+                new Prof(bore, plateT, false)
+            };
+            LatheClosed(trim, plateFrame, plate, d.Sides);
+
+            var domeFrame = MakeFrame(new Vector3(0f, 0f, plateZ), Vector3.forward, Vector3.up);
+            AcornCap(trim, domeFrame, outer * 0.40f, 0f, 0.054f);
+
+            int bolts = d.Rods;
+            for (int i = 0; i < bolts; i++)
+            {
+                float angle = (i / (float)bolts) * Mathf.PI * 2f;
+                float ring = d.Bolt * 0.60f;
+                Vector3 seat = new Vector3(Mathf.Cos(angle) * ring, Mathf.Sin(angle) * ring, plateZ);
+                var boltFrame = MakeFrame(seat, Vector3.forward, Vector3.up);
+                HexPrism(trim, boltFrame, d.Nut * 0.80f, 0f, d.NutH * 0.60f);
+                AcornCap(trim, boltFrame, d.Nut * 0.80f, d.NutH * 0.60f, d.NutH * 0.60f + d.CapH * 0.50f);
+            }
+
+            AddServiceBand(band, MakeFrame(new Vector3(0f, 0f, stub * 0.5f), Vector3.forward, Vector3.up),
+                glass ? d.GlassOuter : d.Bore, 0.014f);
+        }
+
+        /// <summary>
+        /// Inline gate valve: a heavy flanged spool with a raised ribbed bonnet neck, a bolted
+        /// bonnet flange, a machined stem, a gland packing nut and a spoked handwheel. On a
+        /// sight-glass line the spool wall is the window, so the fitting reads as a valve
+        /// instead of a straight pipe with a band on it.
+        /// </summary>
+        private static void BuildValveCoupler(Group body, Group trim, Group seal, Group band,
+            in Dims d, bool glass)
+        {
+            float t = d.FlangeThick;
+            float bore = glass ? d.GlassInner * 1.02f : d.Bore;
+            float bodyR = bore * 1.46f;
+            const float bodyFrom = 0.300f;
+            const float bodyTo = 0.700f;
+            float bodyLen = bodyTo - bodyFrom;
+
+            if (glass)
+            {
+                var path = new[] { new Vector3(0f, 0f, t), new Vector3(0f, 0f, 1f - t) };
+                SweepShell(body, path, Vector3.up, d.GlassInner, d.GlassOuter, d.Sides);
+                AddGlassSeal(seal, d, Vector3.forward * t, Vector3.forward);
+                AddGlassSeal(seal, d, Vector3.forward * (1f - t), Vector3.back);
+            }
+            else
+            {
+                SweepBarrel(body, new[] { Vector3.zero, Vector3.forward }, Vector3.up, d.Bore, d.Sides);
+            }
+
+            AddFlange(trim, seal, MakeFrame(Vector3.zero, Vector3.forward, Vector3.up), d, bore, t, true);
+            AddFlange(trim, seal, MakeFrame(Vector3.forward, Vector3.back, Vector3.up), d, bore, t, true);
+
+            // Valve body: a heavy spool with machined shoulders.
+            var bodyLoop = new[]
+            {
+                new Prof(bore * 1.04f, 0f, false),
+                new Prof(bodyR - 0.012f, 0.016f, true),
+                new Prof(bodyR, 0.036f, true),
+                new Prof(bodyR, bodyLen - 0.036f, true),
+                new Prof(bodyR - 0.012f, bodyLen - 0.016f, true),
+                new Prof(bore * 1.04f, bodyLen, false)
+            };
+            LatheOpen(trim, MakeFrame(new Vector3(0f, 0f, bodyFrom), Vector3.forward, Vector3.up),
+                bodyLoop, d.Sides);
+
+            AddBarrelCollar(trim, MakeFrame(new Vector3(0f, 0f, bodyFrom + 0.024f), Vector3.forward, Vector3.up),
+                bodyR, 0.008f, 0.007f);
+            AddBarrelCollar(trim, MakeFrame(new Vector3(0f, 0f, bodyTo - 0.024f), Vector3.forward, Vector3.up),
+                bodyR, 0.008f, 0.007f);
+
+            // Bonnet neck rising from the body.
+            float neckBase = bodyR * 0.62f;
+            float neckLen = 0.078f;
+            var neckLoop = new[]
+            {
+                new Prof(bore * 0.46f, 0f, true),
+                new Prof(bore * 0.34f, 0.012f, true),
+                new Prof(bore * 0.34f, neckLen, true)
+            };
+            LatheOpen(trim, MakeFrame(new Vector3(0f, neckBase, 0.5f), Vector3.up, Vector3.forward),
+                neckLoop, 20);
+            AddBarrelCollar(trim, MakeFrame(new Vector3(0f, neckBase + 0.014f, 0.5f), Vector3.up, Vector3.forward),
+                bore * 0.40f, 0.008f, 0.006f);
+
+            // Bolted bonnet flange.
+            float bonnetY = neckBase + neckLen;
+            float bonnetR = bore * 0.90f;
+            var bonnetFrame = MakeFrame(new Vector3(0f, bonnetY, 0.5f), Vector3.up, Vector3.forward);
+            var bonnetLoop = new[]
+            {
+                new Prof(bore * 0.36f, 0f, false),
+                new Prof(bonnetR, 0f, false),
+                new Prof(bonnetR, 0.024f, false),
+                new Prof(bonnetR - 0.006f, 0.030f, false),
+                new Prof(bore * 0.36f, 0.030f, false)
+            };
+            LatheClosed(trim, bonnetFrame, bonnetLoop, 22);
+
+            for (int i = 0; i < 4; i++)
+            {
+                float angle = (i / 4f) * Mathf.PI * 2f + Mathf.PI * 0.25f;
+                Vector3 radial = bonnetFrame.U * Mathf.Cos(angle) + bonnetFrame.V * Mathf.Sin(angle);
+                Vector3 seat = bonnetFrame.P + radial * (bonnetR * 0.62f);
+                HexPrism(trim, MakeFrame(seat, Vector3.up, radial), d.Nut * 0.58f, 0.030f, 0.030f + d.NutH * 0.7f);
+            }
+
+            // Stem, gland packing nut and handwheel.
+            float stemBase = bonnetY + 0.030f;
+            float stemLen = 0.110f;
+            var stemLoop = new[]
+            {
+                new Prof(bore * 0.12f, 0f, true),
+                new Prof(bore * 0.12f, stemLen, true)
+            };
+            LatheOpen(trim, MakeFrame(new Vector3(0f, stemBase, 0.5f), Vector3.up, Vector3.forward), stemLoop, 12);
+
+            HexPrism(trim, MakeFrame(new Vector3(0f, stemBase + 0.016f, 0.5f), Vector3.up, Vector3.forward),
+                bore * 0.40f, 0f, 0.028f);
+
+            float wheelY = stemBase + stemLen;
+            var wheelFrame = MakeFrame(new Vector3(0f, wheelY, 0.5f), Vector3.up, Vector3.forward);
+            float rimR = bore * 1.02f;
+            float rimTube = Mathf.Max(0.007f, bore * 0.075f);
+
+            var rimLoop = new[]
+            {
+                new Prof(rimR - rimTube, -rimTube * 0.75f, true),
+                new Prof(rimR + rimTube, -rimTube * 0.75f, true),
+                new Prof(rimR + rimTube, rimTube * 0.75f, true),
+                new Prof(rimR - rimTube, rimTube * 0.75f, true)
+            };
+            LatheClosed(trim, wheelFrame, rimLoop, 26);
+
+            var hubLoop = new[]
+            {
+                new Prof(bore * 0.24f, 0f, true),
+                new Prof(bore * 0.24f, 0.026f, true)
+            };
+            LatheOpen(trim, MakeFrame(new Vector3(0f, wheelY - 0.010f, 0.5f), Vector3.up, Vector3.forward), hubLoop, 14);
+
+            int spokes = 5;
+            for (int i = 0; i < spokes; i++)
+            {
+                float angle = (i / (float)spokes) * Mathf.PI * 2f;
+                Vector3 dir = wheelFrame.U * Mathf.Cos(angle) + wheelFrame.V * Mathf.Sin(angle);
+                Vector3 a = new Vector3(0f, wheelY, 0.5f) + dir * (bore * 0.22f);
+                Vector3 b = new Vector3(0f, wheelY, 0.5f) + dir * (rimR - rimTube * 0.5f);
+                SweepBarrel(trim, new[] { a, b }, wheelFrame.T, rimTube * 0.55f, 8);
+            }
+
+            HexPrism(trim, MakeFrame(new Vector3(0f, wheelY + 0.024f, 0.5f), Vector3.up, Vector3.forward),
+                bore * 0.20f, 0f, d.NutH * 0.8f);
+
+            AddServiceBand(band, MakeFrame(new Vector3(0f, 0f, bodyFrom + 0.010f), Vector3.forward, Vector3.up),
+                bodyR, 0.010f);
+            AddServiceBand(band, MakeFrame(new Vector3(0f, 0f, bodyTo - 0.010f), Vector3.forward, Vector3.up),
+                bodyR, 0.010f);
+        }
+
+        // ── Mesh assembly ────────────────────────────────────────────────────
 
         /// <summary>
         /// Builds the four-submesh pipe mesh. Destroy the returned mesh when the pipe goes
@@ -605,782 +1600,133 @@ namespace VoxelEngine.Fluids
             float pipeRadius = PipeRadius, List<Vector3> machineTargetsLocal = null,
             bool glass = false)
         {
-            var shell = new Group();
+            var body = new Group();
             var trim = new Group();
-            var gasket = new Group();
+            var seal = new Group();
             var band = new Group();
 
+            Dims d = DimsForRadius(pipeRadius);
             float length = LiquidPipeDefinition.StraightLengthFor(straightLength);
-            float r = Mathf.Max(0.02f, pipeRadius);
 
             switch (variant)
             {
                 case LiquidPipeVariant.Straight:
-                    BuildStraightRun(shell, trim, gasket, band, length, r, glass);
+                    BuildStraightRun(body, trim, seal, band, d, length, glass);
                     break;
                 case LiquidPipeVariant.ElbowRight:
-                    BuildElbow(shell, trim, gasket, band, Vector3.right, r, glass);
+                    BuildElbow(body, trim, seal, band, d, Vector3.right, glass);
                     break;
                 case LiquidPipeVariant.ElbowUp:
-                    BuildElbow(shell, trim, gasket, band, Vector3.up, r, glass);
+                    BuildElbow(body, trim, seal, band, d, Vector3.up, glass);
                     break;
                 case LiquidPipeVariant.Tee:
-                    BuildJunction(shell, trim, gasket, band, r, false, glass);
+                    BuildJunction(body, trim, seal, band, d, false, glass);
                     break;
                 case LiquidPipeVariant.Cross:
-                    BuildJunction(shell, trim, gasket, band, r, true, glass);
+                    BuildJunction(body, trim, seal, band, d, true, glass);
                     break;
                 case LiquidPipeVariant.EndCap:
-                    BuildEndCap(shell, trim, gasket, band, r, glass);
+                    BuildEndCap(body, trim, seal, band, d, glass);
                     break;
                 case LiquidPipeVariant.ValveCoupler:
-                    BuildValveCoupler(shell, trim, gasket, band, r, glass);
+                    BuildValveCoupler(body, trim, seal, band, d, glass);
                     break;
             }
 
-            // Reach into a machine face when the caller knows where it is, so a pipe
-            // never stops short of the thing it is plugged into.
-            if (machineTargetsLocal != null && machineTargetsLocal.Count > 0)
-                ExtendToMachines(shell, trim, gasket, variant, straightLength, r, machineTargetsLocal);
+            var verts = new List<Vector3>(body.Verts.Count + trim.Verts.Count + seal.Verts.Count + band.Verts.Count);
+            var normals = new List<Vector3>(verts.Capacity);
+            var uvs = new List<Vector2>(verts.Capacity);
+            var sub0 = new List<int>();
+            var sub1 = new List<int>();
+            var sub2 = new List<int>();
+            var sub3 = new List<int>();
 
-            // Fold the three secondary groups into the shell's vertex stream, keeping
-            // their triangles in their own index lists for their own submesh.
-            var trimIdx = new List<int>(trim.Indices.Count);
-            var gasketIdx = new List<int>(gasket.Indices.Count);
-            var bandIdx = new List<int>(band.Indices.Count);
-            trim.MergeInto(shell, trimIdx);
-            gasket.MergeInto(shell, gasketIdx);
-            band.MergeInto(shell, bandIdx);
+            body.MergeInto(verts, normals, uvs, sub0);
+            trim.MergeInto(verts, normals, uvs, sub1);
+            seal.MergeInto(verts, normals, uvs, sub2);
+            band.MergeInto(verts, normals, uvs, sub3);
 
-            var mesh = new Mesh { name = "LiquidPipe_" + variant };
+            var mesh = new Mesh { name = "LiquidPipe", hideFlags = HideFlags.HideAndDontSave };
+            mesh.indexFormat = IndexFormat.UInt32;
             mesh.subMeshCount = SubmeshCount;
-            mesh.SetVertices(shell.Verts);
-            mesh.SetNormals(shell.Normals);
-            mesh.SetUVs(0, shell.Uvs);
-            mesh.SetTriangles(shell.Indices, ShellSubmesh);
-            mesh.SetTriangles(trimIdx, TrimSubmesh);
-            mesh.SetTriangles(gasketIdx, GasketSubmesh);
-            mesh.SetTriangles(bandIdx, BandSubmesh);
+            mesh.SetVertices(verts);
+            mesh.SetNormals(normals);
+            mesh.SetUVs(0, uvs);
+            mesh.SetTriangles(sub0, ShellSubmesh, false);
+            mesh.SetTriangles(sub1, TrimSubmesh, false);
+            mesh.SetTriangles(sub2, GasketSubmesh, false);
+            mesh.SetTriangles(sub3, BandSubmesh, false);
             mesh.RecalculateBounds();
-            mesh.RecalculateTangents();
             return mesh;
         }
 
-        /// <summary>
-        /// One-submesh cargo core: the shell centreline at core radius, with V running
-        /// along the axis in metres so a scrolled offset reads as motion from end to end on
-        /// straights and on bends alike.
-        /// </summary>
+        /// <summary>Cargo core: a tube along the centreline, no trim, V running the whole run.</summary>
         public static Mesh BuildCoreMesh(LiquidPipeVariant variant, int straightLength, float coreRadius)
         {
-            var core = new Group();
+            var g = new Group();
             float length = LiquidPipeDefinition.StraightLengthFor(straightLength);
-            float r = Mathf.Max(0.01f, coreRadius);
-            float v = 0f;
+            Dims d = DimsForRadius(coreRadius);
+            float t = d.FlangeThick;
 
             switch (variant)
             {
                 case LiquidPipeVariant.Straight:
-                    AddFlowSegment(core, Vector3.zero, Vector3.forward * length, r, ref v);
+                    CoreTube(g, new[] { Vector3.zero, new Vector3(0f, 0f, length) }, coreRadius);
                     break;
 
                 case LiquidPipeVariant.ElbowRight:
-                    AddFlowPath(core, ElbowPath(Vector3.right), r, ref v);
-                    break;
-
                 case LiquidPipeVariant.ElbowUp:
-                    AddFlowPath(core, ElbowPath(Vector3.up), r, ref v);
+                {
+                    // Runs port to port through the flange bores, so the column is continuous
+                    // from bore to bore with no gap at the bend.
+                    Vector3 axis = variant == LiquidPipeVariant.ElbowUp ? Vector3.up : Vector3.right;
+                    Vector3 exit = axis * FittingReach + Vector3.forward * FittingReach;
+                    Vector3[] arc = ElbowPath(axis, t, d.Arcs);
+                    var path = new Vector3[arc.Length + 2];
+                    path[0] = Vector3.zero;
+                    for (int i = 0; i < arc.Length; i++) path[i + 1] = arc[i];
+                    path[path.Length - 1] = exit;
+                    CoreTube(g, path, coreRadius);
                     break;
+                }
 
                 case LiquidPipeVariant.Tee:
                 case LiquidPipeVariant.Cross:
                 {
                     Vector3 hub = new Vector3(0f, 0f, 0.5f);
-                    AddFlowSegment(core, Vector3.zero, hub, r, ref v);
-                    v = 0f;
-                    AddFlowSegment(core, hub, Vector3.forward, r, ref v);
-                    v = 0f;
-                    AddFlowSegment(core, hub, hub + Vector3.right * FittingReach, r, ref v);
+                    CoreTube(g, new[] { Vector3.zero, hub }, coreRadius);
+                    CoreTube(g, new[] { hub, Vector3.forward }, coreRadius);
+                    CoreTube(g, new[] { hub, hub + Vector3.right * FittingReach }, coreRadius);
                     if (variant == LiquidPipeVariant.Cross)
-                    {
-                        v = 0f;
-                        AddFlowSegment(core, hub, hub + Vector3.left * FittingReach, r, ref v);
-                    }
+                        CoreTube(g, new[] { hub, hub + Vector3.left * FittingReach }, coreRadius);
                     break;
                 }
 
                 case LiquidPipeVariant.EndCap:
-                    AddFlowSegment(core, Vector3.zero, Vector3.forward * FittingReach, r, ref v);
+                    CoreTube(g, new[] { Vector3.zero, new Vector3(0f, 0f, 0.128f) }, coreRadius);
                     break;
 
                 case LiquidPipeVariant.ValveCoupler:
-                    AddFlowSegment(core, Vector3.zero, Vector3.forward, r, ref v);
+                    CoreTube(g, new[] { Vector3.zero, Vector3.forward }, coreRadius);
                     break;
             }
 
-            var mesh = new Mesh { name = "LiquidPipeCore_" + variant };
-            mesh.subMeshCount = 1;
-            mesh.SetVertices(core.Verts);
-            mesh.SetNormals(core.Normals);
-            mesh.SetUVs(0, core.Uvs);
-            mesh.SetTriangles(core.Indices, 0);
+            var mesh = new Mesh { name = "LiquidPipeCore", hideFlags = HideFlags.HideAndDontSave };
+            mesh.SetVertices(g.Verts);
+            mesh.SetNormals(g.Normals);
+            mesh.SetUVs(0, g.Uvs);
+            mesh.SetTriangles(g.Indices, 0, false);
             mesh.RecalculateBounds();
-            mesh.RecalculateTangents();
             return mesh;
         }
 
-        private static Vector3[] ElbowPath(Vector3 bendAxis)
+        /// <summary>A cargo tube along a path, with V running the whole length for the scroll.</summary>
+        private static void CoreTube(Group g, Vector3[] path, float radius)
         {
-            var path = new Vector3[ArcSegments + 1];
-            Vector3 centre = bendAxis * FittingReach;
-            for (int i = 0; i <= ArcSegments; i++)
-            {
-                float t = (i / (float)ArcSegments) * Mathf.PI * 0.5f;
-                path[i] = centre - bendAxis * (FittingReach * Mathf.Cos(t))
-                          + Vector3.forward * (FittingReach * Mathf.Sin(t));
-            }
-            return path;
-        }
-
-        private static void AddFlowPath(Group dst, Vector3[] path, float radius, ref float v)
-        {
-            if (path == null || path.Length < 2) return;
-
-            BuildRingBasis(FirstDirection(path), Vector3.up, out Vector3 bu, out Vector3 bv);
-            for (int i = 0; i < path.Length - 1; i++)
-            {
-                Vector3 dir = path[i + 1] - path[i];
-                if (dir.sqrMagnitude < 1e-6f) continue;
-                dir.Normalize();
-                if (i > 0)
-                {
-                    Quaternion turn = Quaternion.FromToRotation(path[i] - path[i - 1], dir);
-                    bu = turn * bu;
-                    bv = turn * bv;
-                }
-                AddFlowBand(dst, path[i], path[i + 1], bu, bv, radius, radius, ref v);
-            }
-        }
-
-        private static void AddFlowSegment(Group dst, Vector3 a, Vector3 b, float radius, ref float v)
-        {
-            Vector3 dir = b - a;
-            if (dir.sqrMagnitude < 1e-6f) return;
-            dir.Normalize();
-            BuildRingBasis(dir, Vector3.up, out Vector3 bu, out Vector3 bv);
-            AddFlowBand(dst, a, b, bu, bv, radius, radius, ref v);
-        }
-
-        private static void AddFlowBand(Group dst, Vector3 a, Vector3 b, Vector3 bu, Vector3 bv,
-            float ra, float rb, ref float v)
-        {
-            float span = (b - a).magnitude;
-            float v0 = v;
-            float v1 = v + span;
-            v = v1;
-
-            int start = dst.Verts.Count;
-            for (int row = 0; row < 2; row++)
-            {
-                Vector3 c = row == 0 ? a : b;
-                float rad = row == 0 ? ra : rb;
-                float vv = row == 0 ? v0 : v1;
-                for (int s = 0; s <= Sides; s++)
-                {
-                    float ang = (s / (float)Sides) * Mathf.PI * 2f;
-                    Vector3 n = bu * Mathf.Cos(ang) + bv * Mathf.Sin(ang);
-                    dst.Verts.Add(c + n * rad);
-                    dst.Normals.Add(n);
-                    dst.Uvs.Add(new Vector2(s / (float)Sides, vv));
-                }
-            }
-
-            int stride = Sides + 1;
-            for (int s = 0; s < Sides; s++)
-            {
-                int i0 = start + s;
-                int i1 = start + s + 1;
-                int i2 = start + stride + s;
-                int i3 = start + stride + s + 1;
-                Vector3 faceN = dst.Normals[i0] + dst.Normals[i1] + dst.Normals[i2];
-                AddTri(dst, i0, i2, i1, faceN);
-                AddTri(dst, i1, i2, i3, faceN);
-            }
-        }
-
-        private static void ExtendToMachines(Group shell, Group trim, Group gasket,
-            LiquidPipeVariant variant, int straightLength, float r, List<Vector3> targets)
-        {
-            var ports = GetLocalEndpoints(variant, straightLength);
-            for (int m = 0; m < targets.Count; m++)
-            {
-                Vector3 target = targets[m];
-                int best = -1;
-                float bestSq = float.MaxValue;
-                for (int p = 0; p < ports.Count; p++)
-                {
-                    float d = (ports[p].Position - target).sqrMagnitude;
-                    if (d < bestSq) { bestSq = d; best = p; }
-                }
-                if (best < 0) continue;
-
-                Vector3 from = ports[best].Position;
-                Vector3 delta = target - from;
-                float dist = delta.magnitude;
-                if (dist < 0.02f || dist > 2.5f) continue;
-
-                Vector3 dir = delta / dist;
-                AddTube(shell, from, target + dir * 0.04f, r, Vector3.up);
-                AddFlange(shell, trim, gasket, target, dir, r, false);
-            }
-        }
-
-        // ── Variant builders ─────────────────────────────────────────────────
-
-        private static void BuildStraightRun(Group shell, Group trim, Group gasket, Group band,
-            float length, float r, bool glass)
-        {
-            AddTube(shell, Vector3.zero, Vector3.forward * length, r, Vector3.up);
-            AddFlange(shell, trim, gasket, Vector3.zero, Vector3.back, r, glass);
-            AddFlange(shell, trim, gasket, Vector3.forward * length, Vector3.forward, r, glass);
-
-            // A stretched run is a stack of one-metre sight-glass sections: a real bolted
-            // joint with its own flange pair and tie-rods every metre, never one long tube.
-            int sections = Mathf.Max(1, Mathf.RoundToInt(length));
-            for (int i = 1; i < sections; i++)
-            {
-                float z = i;
-                AddFlange(shell, trim, gasket, new Vector3(0f, 0f, z), Vector3.forward, r, glass);
-                AddFlange(shell, trim, gasket, new Vector3(0f, 0f, z), Vector3.back, r, glass);
-            }
-
-            if (glass)
-            {
-                for (int i = 0; i < sections; i++)
-                    AddTieRods(trim, new Vector3(0f, 0f, i), new Vector3(0f, 0f, i + 1), r);
-            }
-            else
-            {
-                // Stiffening collar ribs and a weld seam per metre on a solid run.
-                for (int i = 0; i < sections; i++)
-                {
-                    float mid = i + 0.5f;
-                    AddCollar(band, new Vector3(0f, 0f, mid), Vector3.forward, r);
-                    AddRibRing(trim, new Vector3(0f, 0f, i + 0.22f), Vector3.forward, r);
-                    AddRibRing(trim, new Vector3(0f, 0f, i + 0.78f), Vector3.forward, r);
-                }
-            }
-        }
-
-        private static void BuildElbow(Group shell, Group trim, Group gasket, Group band,
-            Vector3 bendAxis, float r, bool glass)
-        {
-            Vector3[] path = ElbowPath(bendAxis);
-
-            AddTubePath(shell, path, r);
-            AddFlange(shell, trim, gasket, Vector3.zero, Vector3.back, r, glass);
-            AddFlange(shell, trim, gasket, path[ArcSegments], bendAxis, r, glass);
-
-            Vector3 centre = bendAxis * FittingReach;
-            Vector3 midAt = centre - bendAxis * (FittingReach * 0.30f) + Vector3.forward * (FittingReach * 0.60f);
-            Vector3 midAxis = Vector3.Normalize(Vector3.forward + bendAxis);
-
-            if (glass)
-            {
-                // Tie-rods cannot follow an arc, so a bend carries a bolted strap across it
-                // instead of pretending to be straight.
-                AddRibRing(trim, midAt, midAxis, r);
-                AddCollar(band, midAt, midAxis, r);
-            }
-            else
-            {
-                AddCollar(band, midAt, midAxis, r);
-                AddRibRing(trim, midAt, midAxis, r);
-                // Gusset wedges either side of the bend, from the shoulder into the arc.
-                AddGusset(trim, centre - bendAxis * (FittingReach * 0.55f)
-                    + Vector3.forward * (FittingReach * 0.18f), midAxis, bendAxis, r);
-            }
-        }
-
-        private static void BuildJunction(Group shell, Group trim, Group gasket, Group band,
-            float r, bool fourWay, bool glass)
-        {
-            Vector3 hub = new Vector3(0f, 0f, 0.5f);
-            float boss = r * 1.20f;
-            AddTube(shell, hub - Vector3.forward * (r * 1.25f), hub + Vector3.forward * (r * 1.25f), boss, Vector3.up);
-            AddTube(shell, hub, Vector3.zero, r, Vector3.up);
-            AddTube(shell, hub, Vector3.forward, r, Vector3.up);
-            AddTube(shell, hub, hub + Vector3.right * FittingReach, r, Vector3.up);
-            if (fourWay) AddTube(shell, hub, hub + Vector3.left * FittingReach, r, Vector3.up);
-
-            AddFlange(shell, trim, gasket, Vector3.zero, Vector3.back, r, glass);
-            AddFlange(shell, trim, gasket, Vector3.forward, Vector3.forward, r, glass);
-            AddFlange(shell, trim, gasket, hub + Vector3.right * FittingReach, Vector3.right, r, glass);
-            if (fourWay) AddFlange(shell, trim, gasket, hub + Vector3.left * FittingReach, Vector3.left, r, glass);
-
-            AddCollar(band, hub, Vector3.forward, boss);
-
-            if (!glass)
-            {
-                // Cast gussets between the hub and each nozzle: four ribs per leg.
-                AddGusset(trim, hub, Vector3.forward, Vector3.up, r);
-                AddGusset(trim, hub, Vector3.forward, Vector3.right, r);
-                AddGusset(trim, hub, Vector3.right, Vector3.up, r);
-                if (fourWay) AddGusset(trim, hub, Vector3.left, Vector3.up, r);
-            }
-        }
-
-        private static void BuildEndCap(Group shell, Group trim, Group gasket, Group band,
-            float r, bool glass)
-        {
-            Vector3 end = Vector3.forward * FittingReach;
-            AddTube(shell, Vector3.zero, end, r, Vector3.up);
-            AddFlange(shell, trim, gasket, Vector3.zero, Vector3.back, r, glass);
-            AddCollar(band, Vector3.forward * (FittingReach * 0.42f), Vector3.forward, r);
-
-            // Bolted blind flange: a thick plate, a raised face and a hex-studded rim.
-            float plateWidth = FlangeWidthFor(r) * 1.6f;
-            float plateOuter = FlangeOuterFor(r) * 1.06f;
-            AddRingBand(trim, end - Vector3.forward * plateWidth, end, RingU(Vector3.forward), RingV(Vector3.forward),
-                plateOuter, plateOuter * 0.96f);
-            AddAnnulus(trim, end, Vector3.forward, r * 0.98f, plateOuter * 0.96f);
-            AddAnnulus(trim, end - Vector3.forward * plateWidth, Vector3.back, r, plateOuter);
-            AddBoltRing(trim, end - Vector3.forward * (plateWidth * 0.5f), Vector3.forward,
-                r * BoltRatio, BoltCountFor(r), r, true);
-            AddCapDisc(shell, end, Vector3.forward, r * 0.98f);
-        }
-
-        private static void BuildValveCoupler(Group shell, Group trim, Group gasket, Group band,
-            float r, bool glass)
-        {
-            AddTube(shell, Vector3.zero, Vector3.forward, r, Vector3.up);
-            AddFlange(shell, trim, gasket, Vector3.zero, Vector3.back, r, glass);
-            AddFlange(shell, trim, gasket, Vector3.forward, Vector3.forward, r, glass);
-
-            // Valve body: a machined casting with a shoulder at each end and a sight band.
-            AddTube(shell, Vector3.forward * 0.30f, Vector3.forward * 0.70f, r * 1.34f, Vector3.up);
-            AddTube(shell, Vector3.forward * 0.26f, Vector3.forward * 0.30f, r * 1.14f, Vector3.up);
-            AddTube(shell, Vector3.forward * 0.70f, Vector3.forward * 0.74f, r * 1.14f, Vector3.up);
-            AddTube(band, Vector3.forward * 0.43f, Vector3.forward * 0.57f, r * 1.40f, Vector3.up);
-            AddBoltRing(trim, Vector3.forward * 0.30f, Vector3.forward, r * 1.42f, BoltCountFor(r), r, false);
-            AddBoltRing(trim, Vector3.forward * 0.70f, Vector3.forward, r * 1.42f, BoltCountFor(r), r, false);
-
-            if (!glass)
-            {
-                // Bolted bonnet and a handwheel: the part that says "this is a valve".
-                Vector3 neckBase = Vector3.forward * 0.5f + Vector3.up * (r * 1.05f);
-                Vector3 neckTop = Vector3.forward * 0.5f + Vector3.up * (r * 2.35f);
-                AddTube(trim, neckBase, neckTop, r * 0.42f, Vector3.forward);
-                AddAnnulus(trim, neckTop, Vector3.up, r * 0.42f, r * 0.86f);
-                AddRingBand(trim, neckTop, neckTop + Vector3.up * (FlangeWidthFor(r) * 0.9f),
-                    RingU(Vector3.up), RingV(Vector3.up), r * 0.86f, r * 0.86f);
-                AddBoltRing(trim, neckTop + Vector3.up * (FlangeWidthFor(r) * 0.45f), Vector3.up,
-                    r * 0.66f, 4, r * 0.7f, true);
-
-                Vector3 wheelCentre = neckTop + Vector3.up * (r * 0.42f + 0.012f);
-                AddRingBand(trim, wheelCentre, wheelCentre + Vector3.up * 0.010f,
-                    RingU(Vector3.up), RingV(Vector3.up), r * 1.02f, r * 1.02f);
-                AddAnnulus(trim, wheelCentre + Vector3.up * 0.010f, Vector3.up, r * 0.86f, r * 1.02f);
-                for (int i = 0; i < 4; i++)
-                {
-                    float ang = (i / 4f) * Mathf.PI * 2f;
-                    Vector3 dir = new Vector3(Mathf.Cos(ang), 0f, Mathf.Sin(ang));
-                    AddTube(trim, wheelCentre, wheelCentre + dir * (r * 0.98f), r * 0.07f, Vector3.up);
-                }
-            }
-        }
-
-        // ── Fitting proportions ──────────────────────────────────────────────
-
-        private static float FlangeOuterFor(float r) => r * FlangeRatio;
-        private static float FlangeFaceOuterFor(float r) => r * FlangeFaceRatio;
-        private static float FlangeHubOuterFor(float r) => r * FlangeHubRatio;
-        private static float GasketOuterFor(float r) => r * GasketRatio;
-        private static float SealOuterFor(float r) => r * SealRatio;
-        private static float FlangeWidthFor(float r) => Mathf.Clamp(r * 0.34f, 0.020f, 0.052f);
-        private static float GasketWidthFor(float r) => Mathf.Clamp(r * 0.10f, 0.008f, 0.016f);
-        private static float BandWidthFor(float r) => Mathf.Clamp(r * 0.28f, 0.020f, 0.045f);
-        private static float RodRadiusFor(float r) => Mathf.Clamp(r * RodRatio, 0.0045f, 0.010f);
-        private static int BoltCountFor(float r) => r > 0.08f ? 6 : 4;
-        private static int TieRodCountFor(float r) => r > 0.08f ? 6 : 4;
-
-        // ── Pressurised fittings ─────────────────────────────────────────────
-
-        /// <summary>
-        /// One machined joint: a weld-neck hub, a stepped chamfered flange body, both machined
-        /// faces, a seal ring at the glass bore, and a stud set. The flange face sits exactly
-        /// ON the port, so a mating pipe meets it flush.
-        /// </summary>
-        private static void AddFlange(Group shell, Group trim, Group gasket, Vector3 port,
-            Vector3 outward, float radius, bool glass)
-        {
-            Vector3 axis = outward.sqrMagnitude > 1e-5f ? outward.normalized : Vector3.forward;
-            Vector3 u = RingU(axis);
-            Vector3 v = RingV(axis);
-
-            float outer = FlangeOuterFor(radius);
-            float faceOuter = FlangeFaceOuterFor(radius);
-            float hubOuter = FlangeHubOuterFor(radius);
-            float width = FlangeWidthFor(radius);
-            float gasketWidth = GasketWidthFor(radius);
-
-            // The flange body runs from (port - width) to the port: the machined face is the
-            // port plane and the chamfer narrows it, so nothing sticks past the cell.
-            Vector3 back = port - axis * width;
-            AddRingBand(trim, back, port - axis * (width * 0.30f), u, v, outer, faceOuter);
-            AddRingBand(trim, port - axis * (width * 0.30f), port, u, v, faceOuter, faceOuter);
-            AddAnnulus(trim, port, axis, radius * 0.99f, faceOuter);
-            AddAnnulus(trim, back, -axis, radius, outer);
-            AddRingBand(trim, back + axis * (width * 0.30f), back + axis * (width * 0.62f),
-                u, v, hubOuter, hubOuter);
-            AddAnnulus(trim, back + axis * (width * 0.62f), -axis, radius * 0.99f, hubOuter);
-
-            // Seal: frosted PTFE at the glass joint, dark rubber on a solid run.
-            if (glass)
-            {
-                float sealOuter = SealOuterFor(radius);
-                Vector3 sealA = port + axis * (gasketWidth * 0.15f);
-                AddRingBand(gasket, sealA, sealA + axis * (gasketWidth * 1.15f), u, v, sealOuter, sealOuter);
-                AddAnnulus(gasket, sealA, -axis, radius * 0.99f, sealOuter);
-                AddAnnulus(gasket, sealA + axis * (gasketWidth * 1.15f), axis, radius * 0.99f, sealOuter);
-            }
-            else
-            {
-                float gasketOuter = GasketOuterFor(radius);
-                Vector3 gasketCentre = port - axis * (gasketWidth * 0.5f);
-                AddRingBand(gasket, gasketCentre - axis * (gasketWidth * 0.5f),
-                    gasketCentre + axis * (gasketWidth * 0.5f), u, v, gasketOuter, gasketOuter);
-                AddAnnulus(gasket, port, -axis, radius, gasketOuter);
-            }
-
-            AddBoltRing(trim, port - axis * (width * 0.55f), axis, radius * BoltRatio,
-                BoltCountFor(radius), radius, true);
-        }
-
-        /// <summary>
-        /// A stud with a washer, a hex nut and a domed acorn cap, all merged into the trim
-        /// submesh. This is the detail that reads as "pressurised" at a glance.
-        /// </summary>
-        private static void AddBoltRing(Group dst, Vector3 centre, Vector3 axis, float radius,
-            int count, float barrelRadius, bool acorn)
-        {
-            Vector3 a = axis.sqrMagnitude > 1e-5f ? axis.normalized : Vector3.forward;
-            Vector3 u = RingU(a);
-            Vector3 v = RingV(a);
-            float studRadius = RodRadiusFor(barrelRadius);
-            float studLength = Mathf.Clamp(barrelRadius * 0.30f, 0.014f, 0.034f);
-
-            for (int i = 0; i < count; i++)
-            {
-                float ang = (i / (float)count) * Mathf.PI * 2f;
-                Vector3 at = centre + (u * Mathf.Cos(ang) + v * Mathf.Sin(ang)) * radius;
-
-                Vector3 a0 = at - a * (studLength * 0.45f);
-                Vector3 a1 = at + a * (studLength * 0.55f);
-                AddTube(dst, a0, a1, studRadius, u);
-
-                // Washer + hex nut on both faces of the flange.
-                AddWasher(dst, a0 + a * (studRadius * 1.2f), a, studRadius);
-                AddHexNut(dst, a0 + a * (studRadius * 2.0f), a, studRadius);
-                AddWasher(dst, a1 - a * (studRadius * 1.2f), a, studRadius);
-                AddHexNut(dst, a1 - a * (studRadius * 2.0f), a, studRadius);
-
-                if (acorn) AddAcornCap(dst, a1 + a * (studRadius * 1.1f), a, studRadius);
-            }
-        }
-
-        private static void AddWasher(Group dst, Vector3 centre, Vector3 axis, float studRadius)
-        {
-            Vector3 a = axis.sqrMagnitude > 1e-5f ? axis.normalized : Vector3.forward;
-            Vector3 u = RingU(a);
-            Vector3 v = RingV(a);
-            float inner = studRadius;
-            float outer = studRadius * 1.85f;
-            float half = studRadius * 0.35f;
-            AddRingBand(dst, centre - a * half, centre + a * half, u, v, outer, outer);
-            AddAnnulus(dst, centre, -a, inner, outer);
-        }
-
-        private static void AddHexNut(Group dst, Vector3 centre, Vector3 axis, float studRadius)
-        {
-            Vector3 a = axis.sqrMagnitude > 1e-5f ? axis.normalized : Vector3.forward;
-            Vector3 u = RingU(a);
-            Vector3 v = RingV(a);
-            float outer = studRadius * 2.05f;
-            float half = studRadius * 1.15f;
-            AddRingBandSides(dst, centre - a * half, centre + a * half, u, v, outer, outer, 6);
-            AddAnnulusSides(dst, centre + a * half, a, studRadius, outer, 6);
-        }
-
-        private static void AddAcornCap(Group dst, Vector3 centre, Vector3 axis, float studRadius)
-        {
-            Vector3 a = axis.sqrMagnitude > 1e-5f ? axis.normalized : Vector3.forward;
-            Vector3 u = RingU(a);
-            Vector3 v = RingV(a);
-            float outer = studRadius * 1.95f;
-            float height = studRadius * 2.2f;
-            AddRingBand(dst, centre, centre + a * (height * 0.45f), u, v, outer, outer * 0.86f);
-            AddRingBand(dst, centre + a * (height * 0.45f), centre + a * (height * 0.78f), u, v,
-                outer * 0.86f, outer * 0.42f);
-            AddCapDisc(dst, centre + a * (height * 0.78f), a, outer * 0.42f);
-        }
-
-        /// <summary>
-        /// Full-length threaded tie-rods outside the glass, spanning flange face to flange
-        /// face, with washer + hex nut + domed acorn cap at each end.
-        /// </summary>
-        private static void AddTieRods(Group trim, Vector3 from, Vector3 to, float r)
-        {
-            Vector3 axis = to - from;
-            if (axis.sqrMagnitude < 1e-5f) return;
-            axis.Normalize();
-
-            Vector3 u = RingU(axis);
-            Vector3 v = RingV(axis);
-            float circle = r * TieRodRatio;
-            float rod = RodRadiusFor(r);
-            int count = TieRodCountFor(r);
-
-            // Rods stop just short of each flange face so they read as spanning the gap.
-            Vector3 a = from + axis * (FlangeWidthFor(r) * 0.85f);
-            Vector3 b = to - axis * (FlangeWidthFor(r) * 0.85f);
-            if ((b - a).magnitude < 0.05f) return;
-
-            for (int i = 0; i < count; i++)
-            {
-                float ang = (i / (float)count) * Mathf.PI * 2f;
-                Vector3 offset = (u * Mathf.Cos(ang) + v * Mathf.Sin(ang)) * circle;
-                Vector3 p0 = a + offset;
-                Vector3 p1 = b + offset;
-
-                AddTube(trim, p0, p1, rod, u);
-
-                AddWasher(trim, p0 + axis * (rod * 1.4f), axis, rod);
-                AddHexNut(trim, p0 + axis * (rod * 3.4f), axis, rod);
-                AddAcornCap(trim, p0 - axis * (rod * 1.2f), -axis, rod);
-
-                AddWasher(trim, p1 - axis * (rod * 1.4f), axis, rod);
-                AddHexNut(trim, p1 - axis * (rod * 3.4f), axis, rod);
-                AddAcornCap(trim, p1 + axis * (rod * 1.2f), axis, rod);
-            }
-        }
-
-        /// <summary>Stiffening collar rib: a thin machined ring proud of the barrel.</summary>
-        private static void AddRibRing(Group dst, Vector3 centre, Vector3 axis, float radius)
-        {
-            Vector3 a = axis.sqrMagnitude > 1e-5f ? axis.normalized : Vector3.forward;
-            Vector3 u = RingU(a);
-            Vector3 v = RingV(a);
-            float ribOuter = radius * 1.16f;
-            float half = Mathf.Clamp(radius * 0.05f, 0.004f, 0.010f);
-            AddRingBand(dst, centre - a * half, centre + a * half, u, v, ribOuter, ribOuter);
-            AddAnnulus(dst, centre - a * half, -a, radius, ribOuter);
-            AddAnnulus(dst, centre + a * half, a, radius, ribOuter);
-        }
-
-        /// <summary>A cast gusset between a hub and a nozzle: two wedged ribs, not a solid block.</summary>
-        private static void AddGusset(Group dst, Vector3 hub, Vector3 legDir, Vector3 around, float r)
-        {
-            Vector3 leg = legDir.sqrMagnitude > 1e-5f ? legDir.normalized : Vector3.forward;
-            Vector3 side = around.sqrMagnitude > 1e-5f ? around.normalized : Vector3.up;
-            if (Mathf.Abs(Vector3.Dot(leg, side)) > 0.95f) side = Vector3.Cross(leg, Vector3.forward);
-
-            float reach = r * 1.5f;
-            float ribRadius = Mathf.Clamp(r * 0.11f, 0.005f, 0.014f);
-            for (int s = -1; s <= 1; s += 2)
-            {
-                Vector3 offset = side * (r * 1.05f * s);
-                Vector3 a = hub + offset;
-                Vector3 b = hub + leg * reach + offset * 0.62f;
-                AddTube(dst, a, b, ribRadius, Vector3.up);
-            }
-        }
-
-        /// <summary>Painted/stiffening collar, kept on the flange shoulder and off the glass.</summary>
-        private static void AddCollar(Group dst, Vector3 centre, Vector3 axis, float radius)
-        {
-            Vector3 a = axis.sqrMagnitude > 1e-5f ? axis.normalized : Vector3.forward;
-            Vector3 u = RingU(a);
-            Vector3 v = RingV(a);
-            float width = BandWidthFor(radius);
-            float bandR = radius * CollarRatio;
-            AddRingBand(dst, centre - a * (width * 0.5f), centre + a * (width * 0.5f), u, v, bandR, bandR);
-            AddAnnulus(dst, centre - a * (width * 0.5f), -a, radius, bandR);
-            AddAnnulus(dst, centre + a * (width * 0.5f), a, radius, bandR);
-        }
-
-        // ── Geometry primitives ──────────────────────────────────────────────
-
-        private static void AddTube(Group dst, Vector3 a, Vector3 b, float radius, Vector3 seed)
-        {
-            Vector3 dir = b - a;
-            if (dir.sqrMagnitude < 1e-6f) return;
-            dir.Normalize();
-            BuildRingBasis(dir, seed, out Vector3 u, out Vector3 v);
-            AddRingBand(dst, a, b, u, v, radius, radius);
-        }
-
-        /// <summary>Bishop-framed sweep through a polyline: no pinched bends, no twist.</summary>
-        private static void AddTubePath(Group dst, Vector3[] path, float radius)
-        {
-            if (path == null || path.Length < 2) return;
-
-            BuildRingBasis(FirstDirection(path), Vector3.up, out Vector3 u, out Vector3 v);
-            for (int i = 0; i < path.Length - 1; i++)
-            {
-                Vector3 dir = path[i + 1] - path[i];
-                if (dir.sqrMagnitude < 1e-6f) continue;
-                dir.Normalize();
-                if (i > 0)
-                {
-                    Quaternion turn = Quaternion.FromToRotation(path[i] - path[i - 1], dir);
-                    u = turn * u;
-                    v = turn * v;
-                }
-                AddRingBand(dst, path[i], path[i + 1], u, v, radius, radius);
-            }
-        }
-
-        private static Vector3 FirstDirection(Vector3[] path)
-        {
-            for (int i = 0; i < path.Length - 1; i++)
-            {
-                Vector3 d = path[i + 1] - path[i];
-                if (d.sqrMagnitude > 1e-6f) return d.normalized;
-            }
-            return Vector3.forward;
-        }
-
-        private static void BuildRingBasis(Vector3 dir, Vector3 seed, out Vector3 u, out Vector3 v)
-        {
-            Vector3 s = Mathf.Abs(Vector3.Dot(dir, seed)) > 0.95f ? Vector3.right : seed;
-            u = Vector3.Cross(dir, s);
-            if (u.sqrMagnitude < 1e-4f) u = Vector3.Cross(dir, Vector3.forward);
-            u.Normalize();
-            v = Vector3.Cross(dir, u).normalized;
-        }
-
-        private static void AddRingBand(Group dst, Vector3 a, Vector3 b, Vector3 u, Vector3 v, float ra, float rb)
-            => AddRingBandSides(dst, a, b, u, v, ra, rb, Sides);
-
-        private static void AddRingBandSides(Group dst, Vector3 a, Vector3 b, Vector3 u, Vector3 v,
-            float ra, float rb, int sides)
-        {
-            int start = dst.Verts.Count;
-            for (int row = 0; row < 2; row++)
-            {
-                Vector3 c = row == 0 ? a : b;
-                float rad = row == 0 ? ra : rb;
-                for (int s = 0; s <= sides; s++)
-                {
-                    float ang = (s / (float)sides) * Mathf.PI * 2f;
-                    Vector3 n = u * Mathf.Cos(ang) + v * Mathf.Sin(ang);
-                    dst.Verts.Add(c + n * rad);
-                    dst.Normals.Add(n);
-                    dst.Uvs.Add(new Vector2(s / (float)sides, row));
-                }
-            }
-
-            int stride = sides + 1;
-            for (int s = 0; s < sides; s++)
-            {
-                int i0 = start + s;
-                int i1 = start + s + 1;
-                int i2 = start + stride + s;
-                int i3 = start + stride + s + 1;
-                Vector3 faceN = dst.Normals[i0] + dst.Normals[i1] + dst.Normals[i2];
-                AddTri(dst, i0, i2, i1, faceN);
-                AddTri(dst, i1, i2, i3, faceN);
-            }
-        }
-
-        private static void AddAnnulus(Group dst, Vector3 centre, Vector3 normal, float inner, float outer)
-            => AddAnnulusSides(dst, centre, normal, inner, outer, Sides);
-
-        private static void AddAnnulusSides(Group dst, Vector3 centre, Vector3 normal,
-            float inner, float outer, int sides)
-        {
-            Vector3 a = normal.sqrMagnitude > 1e-5f ? normal.normalized : Vector3.forward;
-            Vector3 u = RingU(a);
-            Vector3 v = RingV(a);
-            int start = dst.Verts.Count;
-            for (int ring = 0; ring < 2; ring++)
-            {
-                float rad = ring == 0 ? inner : outer;
-                for (int s = 0; s <= sides; s++)
-                {
-                    float ang = (s / (float)sides) * Mathf.PI * 2f;
-                    dst.Verts.Add(centre + (u * Mathf.Cos(ang) + v * Mathf.Sin(ang)) * rad);
-                    dst.Normals.Add(a);
-                    dst.Uvs.Add(new Vector2(s / (float)sides, ring));
-                }
-            }
-
-            int stride = sides + 1;
-            for (int s = 0; s < sides; s++)
-            {
-                int i0 = start + s;
-                int i1 = start + s + 1;
-                int i2 = start + stride + s;
-                int i3 = start + stride + s + 1;
-                AddTri(dst, i0, i2, i1, a);
-                AddTri(dst, i1, i2, i3, a);
-            }
-        }
-
-        private static void AddCapDisc(Group dst, Vector3 centre, Vector3 normal, float radius)
-        {
-            Vector3 a = normal.sqrMagnitude > 1e-5f ? normal.normalized : Vector3.forward;
-            Vector3 u = RingU(a);
-            Vector3 v = RingV(a);
-            int centreIndex = dst.Verts.Count;
-            dst.Verts.Add(centre);
-            dst.Normals.Add(a);
-            dst.Uvs.Add(new Vector2(0.5f, 0.5f));
-
-            int first = dst.Verts.Count;
-            for (int s = 0; s <= Sides; s++)
-            {
-                float ang = (s / (float)Sides) * Mathf.PI * 2f;
-                Vector3 radial = u * Mathf.Cos(ang) + v * Mathf.Sin(ang);
-                dst.Verts.Add(centre + radial * radius);
-                dst.Normals.Add(a);
-                dst.Uvs.Add(new Vector2(0.5f + radial.x * 0.5f, 0.5f + radial.y * 0.5f));
-            }
-
-            for (int s = 0; s < Sides; s++)
-                AddTri(dst, centreIndex, first + s, first + s + 1, a);
-        }
-
-        private static Vector3 RingU(Vector3 axis)
-        {
-            Vector3 seed = Mathf.Abs(Vector3.Dot(axis, Vector3.up)) > 0.95f ? Vector3.right : Vector3.up;
-            Vector3 u = Vector3.Cross(axis, seed);
-            if (u.sqrMagnitude < 1e-6f) u = Vector3.Cross(axis, Vector3.forward);
-            return u.normalized;
-        }
-
-        private static Vector3 RingV(Vector3 axis) => Vector3.Cross(axis, RingU(axis)).normalized;
-
-        /// <summary>
-        /// Appends one triangle, flipping it when the winding would face away from the
-        /// surface normal we want. Every face in this builder goes through here, so no
-        /// winding convention has to be guessed anywhere.
-        /// </summary>
-        private static void AddTri(Group dst, int ia, int ib, int ic, Vector3 faceNormal)
-        {
-            Vector3 pa = dst.Verts[ia];
-            Vector3 pb = dst.Verts[ib];
-            Vector3 pc = dst.Verts[ic];
-            if (Vector3.Dot(Vector3.Cross(pb - pa, pc - pa), faceNormal) < 0f)
-            {
-                int swap = ib;
-                ib = ic;
-                ic = swap;
-            }
-            dst.Indices.Add(ia);
-            dst.Indices.Add(ib);
-            dst.Indices.Add(ic);
+            Frame[] frames = FramesAlong(path, Vector3.up);
+            if (frames.Length < 2) return;
+            const int sides = 16;
+            SweepWall(g, frames, radius, 1f, sides);
         }
 
         // ── Buffers ──────────────────────────────────────────────────────────
@@ -1393,13 +1739,20 @@ namespace VoxelEngine.Fluids
             public readonly List<Vector2> Uvs = new List<Vector2>(1024);
             public readonly List<int> Indices = new List<int>(2048);
 
-            /// <summary>Folds this group into a host vertex stream, writing its indices into dst.</summary>
-            public void MergeInto(Group host, List<int> dst)
+            public void Index(int a, int b, int c)
             {
-                int offset = host.Verts.Count;
-                host.Verts.AddRange(Verts);
-                host.Normals.AddRange(Normals);
-                host.Uvs.AddRange(Uvs);
+                Indices.Add(a);
+                Indices.Add(b);
+                Indices.Add(c);
+            }
+
+            /// <summary>Folds this group into a shared vertex stream, offsetting its indices.</summary>
+            public void MergeInto(List<Vector3> verts, List<Vector3> normals, List<Vector2> uvs, List<int> dst)
+            {
+                int offset = verts.Count;
+                verts.AddRange(Verts);
+                normals.AddRange(Normals);
+                uvs.AddRange(Uvs);
                 for (int i = 0; i < Indices.Count; i++) dst.Add(Indices[i] + offset);
             }
         }

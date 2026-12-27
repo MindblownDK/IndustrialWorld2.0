@@ -1,9 +1,39 @@
 # IndustrialCrusaders — Changelog
 
 **Branch:** `Dev`  
-**Current Version:** `21.3.0`
+**Current Version:** `21.3.1`
 
 All release notes are maintained here so `Roadmap.md` remains focused on planned work and execution status.
+
+### [21.3.1] Keyword Space, Machined Pipes, Real Plumbing
+
+**Type:** PATCH (save-compatible). Fixes the Unity load error, rebuilds the pipe set so every flange is a closed machined solid, and makes a connection mean a connection: a pipe draws cargo only when an open flange is actually mated to a port.
+
+#### Fixed
+
+- **Unity load error - `Local keyword space not synchronized with global space`.** The cause was the glass material, and it was the only new thing on the load path: `CreateGlass` built a URP Lit material and then toggled `_SURFACE_TYPE_TRANSPARENT`, `_ALPHATEST_ON` and `_ALPHAPREMULTIPLY_ON` through `Material.EnableKeyword(string)` / `DisableKeyword(string)`. URP declares those three with `shader_feature_local`, while the string overloads write the legacy GLOBAL set, which leaves the material's local keyword bitset out of step with the shader it points at - and the editor reports that mismatch the next time it repaints a view, which is why the stack looked like GUI code instead of a material. There is now no keyword write anywhere on the pipe path: URP Lit takes its blend, depth and cull from `_SrcBlend`, `_DstBlend`, `_ZWrite` and `_Cull`, and its queue from `renderQueue`, so the barrel is set up entirely from properties it already reads, with the depth and shadow passes switched off for the pane. Every other material in the game - ghosts, previews, Engine Works PBR sets - is untouched, because none of them changed in this round and the previous build loaded without this error.
+- **Sight-glass geometry rebuilt around one dimension contract per family**, so the ring, bolt and gap defects in the playtest screenshots cannot recur:
+  - Flanges are now **closed lathe solids** - recessed gasket seat, machined face, chamfered rim, rear face and bore wall - with every normal taken from the revolution's own tangent. The old plate was a stack of open bands whose winding was decided by a triangle-cross guess, and on a thin band that guess inverted half the flange, which is what showed as a hollow, backface-culled ring.
+  - **Bends are one welded sweep** along a true circular arc with parallel-transported frames and analytic radial normals. The old elbow stitched separate per-segment tubes with independently built ring bases: neighbouring strips disagreed about where the ring started, which produced the zebra banding, and the stiffening collar that crossed the middle of the elbow was drawn on a guessed axis instead of the curve tangent at that point. There is no per-strip weld any more, and every collar, clamp and band is placed on a frame taken from the centreline itself.
+  - **No hardware outside the rim** and no hardware hovering. The flange outer radius is checked against bolt circle + nut + rim margin, washers sit flush on the flange face, the hex nut sits on the washer, the acorn cap seats on the nut (a fraction of a millimetre inside it, so no two discs share a plane), and every one of them is threaded onto a rod that is modelled in the same place. Band rings and collars take their inner radius from the barrel or the glass they wrap, so they touch it.
+  - **Nothing sits in front of a port plane.** The flange face is the port, the recessed gasket fills its own seat flush, and a mating flange lands exactly on it.
+  - **Round where it should be round, sharp where it should be sharp**: 30 radial segments on a liquid main and 22 on a gas line (were 14 for both, which is what made the flanges read octagonal), 20 steps around a bend, smooth blended normals down every barrel and crisp duplicated rings on every machined face and bolt flat.
+- **ValveCoupler is a gate valve.** Its dial entry said `VALVE GLASS` and described a "sight-glass band", and its icon was the step silhouette - a part that reads as a slight bend. It now says `GATE VALVE` / "Inline pressurized valve with shutoff handwheel and flow window", draws a valve on the dial, and the mesh is a real valve: flanged spool with machined shoulders and stiffening ribs, a raised bonnet neck, a bolted bonnet flange with four hex bolts, a machined stem, a hex gland packing nut and a five-spoke handwheel with a rim, hub, spokes and centre nut. On a sight-glass line the spool wall between the body and the flange is the flow window.
+- **Sideways siphoning.** A pipe lying against a tank wall, never mated to anything, could drain that tank. The cause was pure distance: `GridLiquidNetwork.BlocksAreLiquidLinked` accepted any liquid port marker within 2.5 cells of the pipe's pivot and any part of the machine body within 3 cells, `IsTankPortWithinDetailLink` accepted a named tank port within FIVE cells along a cardinal corridor, and the corridor probe reused that same five-cell reach. `GridGasNetwork` mirrored all of it, and `GasPipe` read its cargo from a 4 m search around itself. None of those tests ever asked whether a flange met something.
+- **Grid pipes now snap like ground pipes.** A held liquid or gas pipe grips the nearest authored `Port_LiquidIO_*` / `Port_GasIO_*` socket on the block under the cursor, puts its entry flange dead on it, runs the barrel out along the socket's own outward normal and claims the cell beyond it, so hull plumbing no longer drops a cell short of the port. Free placement reads the same sockets as snap candidates alongside open pipe ports, and prefers a finished pipe port when it is closer.
+
+#### Changed
+
+- **One connection rule, in one place.** `Fluids/PipeSnap` now owns it: a flange connects when it sits on a socket within 0.16 m and faces into it, or sits on one face of a grid cell and runs straight into it. Pipe to pipe needs two open ports to coincide and their barrels to leave along the same axis. Tank and machine cells without a named marker still connect through their own cell faces, and multi-cell engines keep working through the ports they already publish.
+- A glass run's body is on the transparent submesh and every steel part is on the trim submesh, so a sight-glass flange is no longer drawn with the glass material; tie-rods carry six studs on a liquid main and four on a gas line, span flange face to flange face and pass through every bolted bay on a stretched run.
+
+#### Notes
+
+- **Save compatible.** No new persisted fields, and shapes, lengths and families read exactly as 21.3.0 wrote them.
+- Plumbing is now physical, so a run that was never flange-mated reads as unconnected until it is seated on a port. That is the intended behaviour change, not a regression, and it needs no fresh world.
+- No pipe owns an `Update()`, no per-frame allocation was added, and every new cache (keyword space, sockets, meshes, materials, textures) clears on `SubsystemRegistration`.
+
+---
 
 ### [21.3.0] Pressurised Pipe Set: Live Glass Cargo, Flange Snapping, Rupture
 

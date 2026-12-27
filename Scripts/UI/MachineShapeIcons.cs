@@ -152,7 +152,7 @@ namespace VoxelEngine.UI
                 case "Tee":           PipeHub(b);          break;
                 case "Cross":         PipeCross(b);        break;
                 case "EndCap":        PipeStraight(b);     break;
-                case "ValveCoupler":  PipeStep(b, false);  break;
+                case "ValveCoupler":  PipeValve(b);        break;
                 default:              PipeStraight(b);     break;
             }
         });
@@ -173,6 +173,30 @@ namespace VoxelEngine.UI
 
         /// <summary>A coupling ring dropped on a bend so the turn reads as a fitting.</summary>
         private static void Coupling(LineArtBuilder b, Vector2 at) => b.Circle(at, 0.075f, 12);
+
+        /// <summary>
+        /// An inline gate valve: the run, two seat collars, a raised bonnet between them, a
+        /// stem and a spoked handwheel. It used to reuse the step silhouette, which read as a
+        /// slight bend and described a part the player was not holding.
+        /// </summary>
+        private static void PipeValve(LineArtBuilder b)
+        {
+            Vector2 a = new(-0.5f, 0f), c = new(0.5f, 0f);
+            Duct(b, a, c);
+            Collar(b, a, Vector2.right);
+            Collar(b, c, Vector2.right);
+
+            Vector2 seatLeft = new(-0.18f, 0f), seatRight = new(0.18f, 0f);
+            Vector2 crown = new(0f, 0.20f);
+            b.Line(seatLeft, crown);
+            b.Line(crown, seatRight);
+            Vector2 baseLeft = new(-0.18f, -0.13f), baseRight = new(0.18f, -0.13f);
+            b.Line(baseLeft, baseRight);
+            b.Line(baseLeft, seatLeft);
+            b.Line(seatRight, baseRight);
+            b.Line(crown, new Vector2(0f, 0.30f));
+            b.Circle(new Vector2(0f, 0.40f), 0.12f, 14);
+        }
 
         private static void PipeStraight(LineArtBuilder b)
         {

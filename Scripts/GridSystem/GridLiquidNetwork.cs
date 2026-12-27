@@ -325,7 +325,8 @@ namespace VoxelEngine.GridSystem
 
             CollectPlumbingPoints(endpoint, s_endpointPoints);
             foreach (var adjacent in UnifiedGridTopology.AdjacentBlocks(grid, endpoint))
-                if (IsLiquidPipe(adjacent)) SeedPipe(adjacent);
+                if (IsLiquidPipe(adjacent) && BlocksAreLiquidLinked(endpoint, adjacent, cs, s_endpointPoints))
+                    SeedPipe(adjacent);
             foreach (var pipe in grid.AllBlocks)
             {
                 if (pipe == null || !IsLiquidPipe(pipe)) continue;
@@ -355,7 +356,8 @@ namespace VoxelEngine.GridSystem
                         && !WrenchBlacklist.IsBlocked(pipeBlock.gameObject, tank.gameObject))
                     {
                         bool typeOk = tank.liquidType == type || (!requireExistingType && tank.stored <= 0.001f);
-                        if (typeOk && yieldedTanks.Add(tank)) yield return tank;
+                        if (typeOk && PipeReachesTank(pipeBlock, tank, cs) && yieldedTanks.Add(tank))
+                            yield return tank;
                     }
                 }
                 foreach (var maybeTank in ProximityBlocks(grid, pipeBlock, cs, liquidOnly: false))
@@ -363,7 +365,8 @@ namespace VoxelEngine.GridSystem
                     if (maybeTank is not GridLiquidTank tank || !tank.Enabled || tank.mode == GridTankMode.Stockpile
                         || WrenchBlacklist.IsBlocked(pipeBlock.gameObject, tank.gameObject)) continue;
                     bool typeOk = tank.liquidType == type || (!requireExistingType && tank.stored <= 0.001f);
-                    if (typeOk && yieldedTanks.Add(tank)) yield return tank;
+                    if (typeOk && PipeReachesTank(pipeBlock, tank, cs) && yieldedTanks.Add(tank))
+                        yield return tank;
                 }
                 ProbeGridTankCorridor(pipeBlock, type, requireExistingType, yieldedTanks, corridorTanks);
                 for (int i = 0; i < corridorTanks.Count; i++)
@@ -382,8 +385,7 @@ namespace VoxelEngine.GridSystem
                     if (!typeOk) continue;
                     foreach (var pipe in visitedPipes)
                     {
-                        if (IsTankPortWithinDetailLink(grid, pipe, tank,
-                                VoxelEngine.Maritime.MaritimePorts.LiquidPrefixes, smallStep))
+                        if (PipeReachesTank(pipe, tank, smallStep))
                         {
                             if (yieldedTanks.Add(tank)) yield return tank;
                             break;
@@ -425,28 +427,104 @@ namespace VoxelEngine.GridSystem
             return BlocksAreLiquidLinked(endpoint, pipe, cs, s_plumbingPoints);
         }
 
+        /// <summary>
+        /// True when these two blocks are really plumbed together. 21.3.1 replaced the old
+        /// proximity radii (a liquid port within 2.5 cells, a machine body within 3 cells) with
+        /// the one rule that describes a connection: an OPEN FLANGE of the pipe must sit on the
+        /// socket and leave along its normal, or sit on one face of a grid cell and run straight
+        /// into it. Those radii were why a pipe lying sideways against a tank wall - never mated
+        /// to anything - still drawn liquid out of that tank.
+        /// </summary>
         private static bool BlocksAreLiquidLinked(GridBlock endpoint, GridBlock pipe, float cs, List<Vector3> points)
         {
             if (endpoint == null || pipe == null) return false;
-            float portRange = cs * 2.5f;
-            float portRange2 = portRange * portRange;
-            foreach (Transform child in endpoint.transform.GetComponentsInChildren<Transform>(true))
+
+            var water = pipe.GetComponentInChildren<VoxelEngine.Fluids.WaterPipe>(true);
+            if (water != null)
             {
-                if (child == null || child == endpoint.transform) continue;
-                bool liquidPort = false;
-                for (int i = 0; i < VoxelEngine.Maritime.MaritimePorts.LiquidPrefixes.Length; i++)
-                {
-                    if (child.name.StartsWith(VoxelEngine.Maritime.MaritimePorts.LiquidPrefixes[i], System.StringComparison.Ordinal)) { liquidPort = true; break; }
-                }
-                if (!liquidPort) continue;
-                if ((child.position - pipe.transform.position).sqrMagnitude <= portRange2) return true;
+                // Cheapest test first: a flange plugged into one of the target's own cells.
+                for (int i = 0; i < points.Count; i++)
+                    if (VoxelEngine.Fluids.PipeSnap.IsPluggedIntoCell(water, points[i], cs)) return true;
+                // Then the authored sockets, which cost a child scan.
+                return PipeMatesPublishedPort(water, endpoint);
             }
-            float bodyRange = endpoint.EffectiveCellSize * 3.0f;
-            float bodyRange2 = bodyRange * bodyRange;
-            Vector3 pipePos = pipe.transform.position;
-            for (int i = 0; i < points.Count; i++)
-                if ((points[i] - pipePos).sqrMagnitude <= bodyRange2) return true;
+
+            // A non-pipe member (a flare stack): it has to be its own cell against one of the
+            // endpoint's cells. Nothing connects across open air.
+            return BlocksTouch(endpoint, pipe);
+        }
+
+        /// <summary>True when any open flange of this pipe is plugged into a named port of the target.</summary>
+        private static bool PipeMatesPublishedPort(VoxelEngine.Fluids.WaterPipe water, GridBlock target)
+        {
+            if (water == null || target == null) return false;
+            Transform root = target.transform;
+            Vector3 rootPos = root.position;
+            foreach (Transform child in root.GetComponentsInChildren<Transform>(true))
+            {
+                if (child == null || child == root) continue;
+                if (!NameHasPrefix(child.name, VoxelEngine.Maritime.MaritimePorts.LiquidPrefixes)) continue;
+                Vector3 fallback = child.position - rootPos;
+                Vector3 outward = VoxelEngine.Maritime.MaritimePorts.PortOutwardWorld(child,
+                    fallback.sqrMagnitude > 1e-6f ? fallback.normalized : Vector3.up);
+                if (VoxelEngine.Fluids.PipeSnap.IsPluggedIntoSocket(water, child.position, outward)) return true;
+            }
             return false;
+        }
+
+        private static bool NameHasPrefix(string name, string[] prefixes)
+        {
+            if (string.IsNullOrEmpty(name) || prefixes == null) return false;
+            for (int i = 0; i < prefixes.Length; i++)
+                if (name.StartsWith(prefixes[i], System.StringComparison.Ordinal)) return true;
+            return false;
+        }
+
+        /// <summary>True when the two blocks occupy touching cells of the same grid.</summary>
+        private static bool BlocksTouch(GridBlock a, GridBlock b)
+        {
+            if (a == null || b == null) return false;
+            var grid = a.Grid;
+            if (grid == null || b.Grid != grid) return false;
+            float cs = grid.gridSize.CellSize();
+            float step2 = cs * cs * 1.35f;
+
+            foreach (var cellA in grid.OccupiedCells)
+            {
+                if (cellA.Value != a) continue;
+                Vector3 wa = grid.GridToWorld(cellA.Key);
+                foreach (var cellB in grid.OccupiedCells)
+                {
+                    if (cellB.Value != b) continue;
+                    if ((grid.GridToWorld(cellB.Key) - wa).sqrMagnitude <= step2) return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// True when this pipe is genuinely plumbed into the tank: either plugged onto one of
+        /// the tank's published liquid ports, or plugged straight into one of its cell faces.
+        /// </summary>
+        private static bool PipeReachesTank(GridBlock pipeBlock, GridBlock tank, float cs)
+        {
+            if (pipeBlock == null || tank == null) return false;
+            var water = pipeBlock.GetComponentInChildren<VoxelEngine.Fluids.WaterPipe>(true);
+            if (water == null) return false;
+            if (PipeMatesPublishedPort(water, tank)) return true;
+
+            var grid = tank.Grid;
+            if (grid != null)
+            {
+                foreach (var cell in grid.OccupiedCells)
+                {
+                    if (cell.Value != tank) continue;
+                    if (VoxelEngine.Fluids.PipeSnap.IsPluggedIntoCell(water, grid.GridToWorld(cell.Key), cs))
+                        return true;
+                }
+                return false;
+            }
+            return VoxelEngine.Fluids.PipeSnap.IsPluggedIntoCell(water, tank.transform.position, cs);
         }
 
         /// <summary>
@@ -521,8 +599,7 @@ namespace VoxelEngine.GridSystem
                     if (tank != null && tank.Enabled && tank.mode != GridTankMode.Stockpile && !yieldedTanks.Contains(tank))
                     {
                         bool typeOk = tank.liquidType == type || (!requireExistingType && tank.stored <= 0.001f);
-                        bool portAligned = IsTankPortWithinDetailLink(pipeBlock.Grid, pipeBlock, tank,
-                            VoxelEngine.Maritime.MaritimePorts.LiquidPrefixes, detail);
+                        bool portAligned = PipeReachesTank(pipeBlock, tank, detail);
                         if (typeOk && portAligned && yieldedTanks.Add(tank)) newlyLinked?.Add(tank);
                     }
                     return false;
@@ -537,31 +614,15 @@ namespace VoxelEngine.GridSystem
             return PipeAdjacency.IsCoplanarPipeLinkDelta(localDelta, detail, 5f, detail * 0.18f);
         }
 
+        /// <summary>
+        /// 21.3.1: this used to accept any named tank port within FIVE cells along a cardinal
+        /// line, which is how a pipe parked far from a tank still counted as plumbed to it. It
+        /// now accepts only a flange genuinely plugged onto the port, so the corridor shortcut
+        /// is gone and every connection is a physical one.
+        /// </summary>
         private static bool IsTankPortWithinDetailLink(GridEntity grid, GridBlock pipe, GridBlock tank,
             string[] portPrefixes, float detailStep)
-        {
-            if (grid == null || pipe == null || tank == null) return false;
-            detailStep = detailStep > 0.0001f ? detailStep : GridSize.Small.CellSize();
-
-            bool TestTarget(Vector3 targetWorld)
-            {
-                Vector3 localDelta = grid.transform.InverseTransformVector(targetWorld - pipe.transform.position);
-                return PipeAdjacency.IsCardinalLinkDelta(localDelta, detailStep, 5f, detailStep * 0.55f);
-            }
-
-            foreach (Transform child in tank.transform.GetComponentsInChildren<Transform>(true))
-            {
-                if (child == null || child == tank.transform) continue;
-                bool matches = false;
-                for (int i = 0; i < portPrefixes.Length; i++)
-                {
-                    if (child.name.StartsWith(portPrefixes[i], System.StringComparison.Ordinal)) { matches = true; break; }
-                }
-                if (matches && TestTarget(child.position)) return true;
-            }
-
-            return TestTarget(tank.transform.position);
-        }
+            => PipeReachesTank(pipe, tank, detailStep > 0.0001f ? detailStep : GridSize.Small.CellSize());
 
         private static bool IsLiquidPipe(GridBlock block)
         {

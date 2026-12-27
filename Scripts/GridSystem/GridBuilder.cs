@@ -2628,7 +2628,8 @@ namespace VoxelEngine.GridSystem
         {
             None,
             Exhaust,
-            ShaftDriven
+            ShaftDriven,
+            Fluid
         }
 
         private bool IsTurbochargerItem(GridBlockItem item, out TurboTier tier)
@@ -2653,6 +2654,11 @@ namespace VoxelEngine.GridSystem
             if (item == null || item.blockPrefab == null) return MaritimePortSnapKind.None;
             if (item.blockPrefab.GetComponentInChildren<GridExhaustPipe>(true) != null)
                 return MaritimePortSnapKind.Exhaust;
+            // 21.3.1: liquid and gas pipes snap their ENTRY FLANGE onto an authored tank or
+            // engine port on grids too, so hull plumbing feels the same as ground plumbing
+            // instead of dropping a cell short of the socket.
+            if (IsPipeItem(item, out PipeFamily fluidFamily) && fluidFamily != PipeFamily.Item)
+                return MaritimePortSnapKind.Fluid;
             if (item.blockPrefab.GetComponentInChildren<GridCustomEngine>(true) != null
                 || item.blockPrefab.GetComponentInChildren<GridDriveShaft>(true) != null
                 || item.blockPrefab.GetComponentInChildren<GridShaftHousing>(true) != null
@@ -2719,6 +2725,9 @@ namespace VoxelEngine.GridSystem
             if (kind == MaritimePortSnapKind.ShaftDriven)
                 return TryApplyMechanicalPortSnap(item, grid, hitBlock, hit, ref gridPos, ref worldPos, ref rotation);
 
+            if (kind == MaritimePortSnapKind.Fluid)
+                return TryApplyFluidPortSnap(item, grid, hitBlock, hit, ref gridPos, ref worldPos, ref rotation);
+
             // Exhaust pipes retain their existing single-port snap path.
             if (!TryFindNearestNamedPort(hitBlock.transform, MaritimePorts.ExhaustOutputPrefixes, hit.point, out var port))
             {
@@ -2738,6 +2747,49 @@ namespace VoxelEngine.GridSystem
             Vector3Int snappedCell = RoundHalfUp((gridLocalPort + (Vector3)outAxis * (cs * 0.55f)) / cs);
             if (outAxis != Vector3Int.zero && snappedCell == hitBlock.GridPos)
                 snappedCell = hitBlock.GridPos + outAxis;
+            if (!grid.CanPlace(snappedCell)) return false;
+
+            gridPos = snappedCell;
+            worldPos = port.position;
+            Vector3 upAxis = Mathf.Abs(Vector3.Dot(outWorld, grid.transform.up)) > 0.95f
+                ? grid.transform.forward
+                : grid.transform.up;
+            rotation = Quaternion.LookRotation(outWorld, upAxis.normalized);
+            return true;
+        }
+
+        /// <summary>
+        /// Puts a held liquid or gas pipe's entry flange dead on the nearest authored
+        /// <c>Port_LiquidIO_*</c> / <c>Port_GasIO_*</c> socket of the block under the cursor,
+        /// with the barrel running straight out along that socket's own outward normal and the
+        /// block one cell further out. Ghost and commit share this pose, so the preview is the
+        /// pose that drops.
+        /// </summary>
+        private bool TryApplyFluidPortSnap(GridBlockItem item, GridEntity grid, GridBlock hitBlock, RaycastHit hit,
+            ref Vector3Int gridPos, ref Vector3 worldPos, ref Quaternion rotation)
+        {
+            if (item == null || grid == null || hitBlock == null) return false;
+            if (!IsPipeItem(item, out PipeFamily family) || family == PipeFamily.Item) return false;
+
+            string[] prefixes = family == PipeFamily.Gas
+                ? MaritimePorts.GasPrefixes
+                : MaritimePorts.LiquidPrefixes;
+
+            if (!TryFindNearestNamedPort(hitBlock.transform, prefixes, hit.point, out Transform port))
+                return false;
+
+            float cs = grid.gridSize.CellSize();
+            Vector3 fallbackAxisWorld = hitBlock.transform.TransformDirection(
+                (Vector3)SnapToCardinalAxis(hitBlock.transform.InverseTransformPoint(port.position)));
+            Vector3 outWorld = MaritimePorts.PortOutwardWorld(port, fallbackAxisWorld);
+            if (outWorld.sqrMagnitude < 1e-6f) return false;
+
+            Vector3 gridLocalPort = grid.transform.InverseTransformPoint(port.position);
+            Vector3Int outAxis = SnapToCardinalAxis(grid.transform.InverseTransformDirection(outWorld));
+            if (outAxis == Vector3Int.zero) return false;
+
+            Vector3Int snappedCell = RoundHalfUp((gridLocalPort + (Vector3)outAxis * (cs * 0.55f)) / cs);
+            if (snappedCell == hitBlock.GridPos) snappedCell = hitBlock.GridPos + outAxis;
             if (!grid.CanPlace(snappedCell)) return false;
 
             gridPos = snappedCell;

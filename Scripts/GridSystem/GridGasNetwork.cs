@@ -446,8 +446,10 @@ namespace VoxelEngine.GridSystem
             var adj = new List<GridBlock>();
             foreach (var adjacent in UnifiedGridTopology.AdjacentBlocks(grid, pipe))
             {
-                if (adjacent != null && adjacent != pipe && IsGasPipe(adjacent) && !adj.Contains(adjacent))
-                    adj.Add(adjacent);
+                if (adjacent == null || adjacent == pipe || !IsGasPipe(adjacent)) continue;
+                if (adj.Contains(adjacent)) continue;
+                if (!PipeEndpointsMate(pipe, adjacent)) continue;
+                adj.Add(adjacent);
             }
             topo.pipeLinksAdj[pipe] = adj;
 
@@ -456,6 +458,7 @@ namespace VoxelEngine.GridSystem
             {
                 if (candidate == null || candidate == pipe) continue;
                 if (!AreDetailPipesCardinalLinked(grid, pipe, candidate)) continue;
+                if (!PipeEndpointsMate(pipe, candidate)) continue;
                 if (!adj.Contains(candidate) && !prox.Contains(candidate)) prox.Add(candidate);
             }
             topo.pipeLinksProx[pipe] = prox;
@@ -467,11 +470,13 @@ namespace VoxelEngine.GridSystem
             var direct = new List<GridGasTank>();
             foreach (var adjacent in UnifiedGridTopology.AdjacentBlocks(grid, pipe))
             {
-                if (adjacent is GridGasTank tank && !direct.Contains(tank)) direct.Add(tank);
+                if (adjacent is GridGasTank tank && !direct.Contains(tank)
+                    && PipeReachesTarget(pipe, tank, cs)) direct.Add(tank);
             }
             foreach (var nearby in ProximityBlocks(grid, pipe, cs))
             {
-                if (nearby is GridGasTank tank && !direct.Contains(tank)) direct.Add(tank);
+                if (nearby is GridGasTank tank && !direct.Contains(tank)
+                    && PipeReachesTarget(pipe, tank, cs)) direct.Add(tank);
             }
             topo.pipeTanksDirect[pipe] = direct;
 
@@ -675,25 +680,122 @@ namespace VoxelEngine.GridSystem
         private static readonly Collider[] s_gasProbe = new Collider[32];
         private static readonly List<GridBlock> s_gasProximityResult = new(32);
 
+        /// <summary>
+        /// True when these two blocks are really plumbed together: an open flange of the pipe
+        /// sits on one face of the other block's cell and runs straight into it, or it is
+        /// plugged onto one of the block's authored gas sockets. The old proximity radii (a gas
+        /// port within 2.5 cells, a body within 3) let a pipe that merely lay against a tank
+        /// pull gas out of it, which is the sideways siphon this replaces.
+        /// </summary>
         private static bool BlocksAreGasLinked(GridBlock endpoint, GridBlock pipe, float cs)
         {
             if (endpoint == null || pipe == null) return false;
-            float portRange = cs * 2.5f;
-            float portRange2 = portRange * portRange;
-            foreach (Transform child in endpoint.transform.GetComponentsInChildren<Transform>(true))
+
+            var gasPipe = pipe.GetComponentInChildren<VoxelEngine.Gas.GasPipe>(true);
+            if (gasPipe != null) return PipeReachesTarget(pipe, endpoint, cs);
+
+            return BlocksTouchGas(endpoint, pipe);
+        }
+
+        /// <summary>True when any open flange of this pipe is plugged onto a named socket of the target.</summary>
+        private static bool PipeMatesPublishedPort(VoxelEngine.Gas.GasPipe gasPipe, GridBlock target)
+        {
+            if (gasPipe == null || target == null) return false;
+            Transform root = target.transform;
+            Vector3 rootPos = root.position;
+            foreach (Transform child in root.GetComponentsInChildren<Transform>(true))
             {
-                if (child == null || child == endpoint.transform) continue;
-                bool gasPort = false;
-                for (int i = 0; i < VoxelEngine.Maritime.MaritimePorts.GasPrefixes.Length; i++)
-                {
-                    if (child.name.StartsWith(VoxelEngine.Maritime.MaritimePorts.GasPrefixes[i], System.StringComparison.Ordinal)) { gasPort = true; break; }
-                }
-                if (!gasPort) continue;
-                if ((child.position - pipe.transform.position).sqrMagnitude <= portRange2) return true;
+                if (child == null || child == root) continue;
+                if (!NameHasPrefix(child.name, VoxelEngine.Maritime.MaritimePorts.GasPrefixes)) continue;
+                Vector3 fallback = child.position - rootPos;
+                Vector3 outward = VoxelEngine.Maritime.MaritimePorts.PortOutwardWorld(child,
+                    fallback.sqrMagnitude > 1e-6f ? fallback.normalized : Vector3.up);
+                if (VoxelEngine.Fluids.PipeSnap.IsPluggedIntoSocket(gasPipe, child.position, outward)) return true;
             }
-            // More tolerant body range — gas tanks sit 1 face away and should still link
-            float bodyRange = endpoint.EffectiveCellSize * 3.0f;
-            return (endpoint.transform.position - pipe.transform.position).sqrMagnitude <= bodyRange * bodyRange;
+            return false;
+        }
+
+        private static bool NameHasPrefix(string name, string[] prefixes)
+        {
+            if (string.IsNullOrEmpty(name) || prefixes == null) return false;
+            for (int i = 0; i < prefixes.Length; i++)
+                if (name.StartsWith(prefixes[i], System.StringComparison.Ordinal)) return true;
+            return false;
+        }
+
+        /// <summary>
+        /// True when two grid pipes are joined flange to flange: an open port of one sits on an
+        /// open port of the other, with the two barrels leaving along the same axis. A pipe
+        /// lying alongside another pipe is not connected to it.
+        /// </summary>
+        private static bool PipeEndpointsMate(GridBlock a, GridBlock b)
+        {
+            if (a == null || b == null || a == b) return false;
+            var pa = a.GetComponentInChildren<VoxelEngine.Gas.GasPipe>(true);
+            var pb = b.GetComponentInChildren<VoxelEngine.Gas.GasPipe>(true);
+            if (pa == null || pb == null) return false;
+
+            float tolerance = VoxelEngine.Fluids.PipeSnap.MateTolerance * VoxelEngine.Fluids.PipeSnap.MateTolerance;
+            for (int i = 0; i < VoxelEngine.Fluids.PipeSnap.MaxPorts; i++)
+            {
+                if (!VoxelEngine.Fluids.PipeSnap.TryGetPortPose(pa, i, out Vector3 posA, out Vector3 normalA, out _)) continue;
+                for (int j = 0; j < VoxelEngine.Fluids.PipeSnap.MaxPorts; j++)
+                {
+                    if (!VoxelEngine.Fluids.PipeSnap.TryGetPortPose(pb, j, out Vector3 posB, out Vector3 normalB, out _)) continue;
+                    if ((posA - posB).sqrMagnitude > tolerance) continue;
+                    if (Vector3.Dot(normalA, normalB) <= -VoxelEngine.Fluids.PipeSnap.MatingFacing) return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>True when the two blocks occupy touching cells of the same grid.</summary>
+        private static bool BlocksTouchGas(GridBlock a, GridBlock b)
+        {
+            if (a == null || b == null) return false;
+            var grid = a.Grid;
+            if (grid == null || b.Grid != grid) return false;
+            float cs = grid.gridSize.CellSize();
+            float step2 = cs * cs * 1.35f;
+            foreach (var cellA in grid.OccupiedCells)
+            {
+                if (cellA.Value != a) continue;
+                Vector3 wa = grid.GridToWorld(cellA.Key);
+                foreach (var cellB in grid.OccupiedCells)
+                {
+                    if (cellB.Value != b) continue;
+                    if ((grid.GridToWorld(cellB.Key) - wa).sqrMagnitude <= step2) return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// True when this pipe is genuinely plumbed into the target: plugged onto one of its
+        /// authored gas sockets, or plugged straight into one of its cell faces.
+        /// </summary>
+        private static bool PipeReachesTarget(GridBlock pipeBlock, GridBlock target, float cs)
+        {
+            if (pipeBlock == null || target == null) return false;
+            var gasPipe = pipeBlock.GetComponentInChildren<VoxelEngine.Gas.GasPipe>(true);
+            if (gasPipe == null) return false;
+
+            var grid = target.Grid;
+            if (grid != null)
+            {
+                foreach (var cell in grid.OccupiedCells)
+                {
+                    if (cell.Value != target) continue;
+                    if (VoxelEngine.Fluids.PipeSnap.IsPluggedIntoCell(gasPipe, grid.GridToWorld(cell.Key), cs))
+                        return true;
+                }
+            }
+            else if (VoxelEngine.Fluids.PipeSnap.IsPluggedIntoCell(gasPipe, target.transform.position, cs))
+            {
+                return true;
+            }
+
+            return PipeMatesPublishedPort(gasPipe, target);
         }
 
         private static IEnumerable<GridBlock> ProximityPipes(GridEntity grid, GridBlock origin, float cs)
@@ -773,31 +875,14 @@ namespace VoxelEngine.GridSystem
             }
         }
 
+        /// <summary>
+        /// 21.3.1: this used to accept a named gas port within FIVE cells along a cardinal line,
+        /// so a pipe parked well clear of a tank still counted as plumbed to it. It now only
+        /// accepts a flange genuinely plugged onto the socket or into one of the target's cells.
+        /// </summary>
         private static bool IsTankPortWithinDetailLink(GridEntity grid, GridBlock pipe, GridBlock tank,
             string[] portPrefixes, float detailStep)
-        {
-            if (grid == null || pipe == null || tank == null) return false;
-            detailStep = detailStep > 0.0001f ? detailStep : GridSize.Small.CellSize();
-
-            bool TestTarget(Vector3 targetWorld)
-            {
-                Vector3 localDelta = grid.transform.InverseTransformVector(targetWorld - pipe.transform.position);
-                return PipeAdjacency.IsCardinalLinkDelta(localDelta, detailStep, 5f, detailStep * 0.55f);
-            }
-
-            foreach (Transform child in tank.transform.GetComponentsInChildren<Transform>(true))
-            {
-                if (child == null || child == tank.transform) continue;
-                bool matches = false;
-                for (int i = 0; i < portPrefixes.Length; i++)
-                {
-                    if (child.name.StartsWith(portPrefixes[i], System.StringComparison.Ordinal)) { matches = true; break; }
-                }
-                if (matches && TestTarget(child.position)) return true;
-            }
-
-            return TestTarget(tank.transform.position);
-        }
+            => PipeReachesTarget(pipe, tank, detailStep > 0.0001f ? detailStep : GridSize.Small.CellSize());
 
         private static bool IsGasPipe(GridBlock block)
         {

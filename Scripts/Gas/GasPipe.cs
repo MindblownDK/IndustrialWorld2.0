@@ -256,6 +256,42 @@ namespace VoxelEngine.Gas
         /// Finds what this run is fed with. Off a grid the nearest gas tank on the network
         /// knows its own type; on a grid GridGasNetwork is the one authority asked.
         /// </summary>
+        /// <summary>True when one of this pipe's open flanges is plugged onto a gas socket of the target.</summary>
+        private bool IsPlumbedTo(Component target)
+        {
+            if (target == null) return false;
+            Transform root = target.transform;
+            Vector3 rootPosition = root.position;
+            foreach (Transform child in root.GetComponentsInChildren<Transform>(true))
+            {
+                if (child == null || child == root) continue;
+                string name = child.name;
+                bool gasPort = false;
+                for (int i = 0; i < VoxelEngine.Maritime.MaritimePorts.GasPrefixes.Length; i++)
+                {
+                    if (name.StartsWith(VoxelEngine.Maritime.MaritimePorts.GasPrefixes[i],
+                        System.StringComparison.Ordinal)) { gasPort = true; break; }
+                }
+                if (!gasPort) continue;
+                Vector3 fallback = child.position - rootPosition;
+                Vector3 outward = VoxelEngine.Maritime.MaritimePorts.PortOutwardWorld(child,
+                    fallback.sqrMagnitude > 1e-6f ? fallback.normalized : Vector3.up);
+                if (PipeSnap.IsPluggedIntoSocket(this, child.position, outward)) return true;
+            }
+            return false;
+        }
+
+        /// <summary>True when at least one of this pipe's own ports really meets another pipe.</summary>
+        public bool HasMatedPort()
+        {
+            for (int p = 0; p < PipeSnap.MaxPorts; p++)
+            {
+                if (!PipeSnap.TryGetPortPose(this, p, out Vector3 position, out _, out _)) continue;
+                if (PipeSnap.IsPortMated(position, this)) return true;
+            }
+            return false;
+        }
+
         private void ScanSources(ref GasType? gas, ref bool charged)
         {
             var network = GasNetwork.Instance;
@@ -265,6 +301,12 @@ namespace VoxelEngine.Gas
                 {
                     var tank = network.FindTankNear(transform.position, ServiceTypes[i], false, 4f);
                     if (tank == null) continue;
+                    // 21.3.1: that search is a radius, and a radius is not a connection. A tank
+                    // only lights this run when the run is genuinely plumbed - plugged onto the
+                    // tank's own gas socket, or mated flange to flange somewhere along itself.
+                    // A pipe lying against a tank wall now carries nothing, which is the whole
+                    // point of the change.
+                    if (!IsPlumbedTo(tank) && !HasMatedPort()) continue;
                     if (!gas.HasValue) gas = tank.EffectiveType;
                     if (tank.storedAmount > 0.001f) { charged = true; return; }
                 }

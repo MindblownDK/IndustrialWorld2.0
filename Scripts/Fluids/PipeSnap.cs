@@ -33,16 +33,29 @@ namespace VoxelEngine.Fluids
         /// <summary>How close two ports have to be to count as mated (or as sealing one).</summary>
         public const float MateTolerance = 0.14f;
 
+        /// <summary>How close a flange has to sit to a published socket to count as plugged in.</summary>
+        public const float SocketTolerance = 0.16f;
+
+        /// <summary>How squarely a flange has to face into the thing it is plugged into.</summary>
+        public const float MatingFacing = 0.86f;
+
+        /// <summary>Most ports any variant publishes (a cross has four).</summary>
+        public const int MaxPorts = 4;
+
         private static readonly Dictionary<int, LiquidPipeMeshBuilder.EndpointInfo[]> s_portCache =
             new Dictionary<int, LiquidPipeMeshBuilder.EndpointInfo[]>(16);
         private static readonly List<Vector3> s_samples = new List<Vector3>(64);
         private static readonly Collider[] s_overlap = new Collider[12];
+        private static readonly Collider[] s_socketProbe = new Collider[16];
+        private static readonly Dictionary<Transform, Transform[]> s_socketCache =
+            new Dictionary<Transform, Transform[]>(32);
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
-        private static void Reset() 
+        public static void Reset() 
         {
             s_portCache.Clear();
             s_samples.Clear();
+            s_socketCache.Clear();
         }
 
         // ── Ports ────────────────────────────────────────────────────────────
@@ -120,6 +133,167 @@ namespace VoxelEngine.Fluids
             return false;
         }
 
+        // ── Connection rules ─────────────────────────────────────────────────
+
+        /// <summary>
+        /// True when a flange is genuinely plugged into a socket: its face sits on the socket
+        /// and its barrel leaves along the socket's own outward normal. This is the difference
+        /// between a pipe that is plumbed in and one that happens to lie against a tank wall -
+        /// the second one used to siphon liquid out of a tank it never touched.
+        /// </summary>
+        public static bool FlangeMeetsSocket(Vector3 flangePosition, Vector3 flangeOutward,
+            Vector3 socketPosition, Vector3 socketNormal)
+        {
+            if ((flangePosition - socketPosition).sqrMagnitude > SocketTolerance * SocketTolerance) return false;
+            if (flangeOutward.sqrMagnitude < 1e-6f || socketNormal.sqrMagnitude < 1e-6f) return true;
+            // The pipe leaves the socket, so the two outward normals point at each other.
+            return Vector3.Dot(flangeOutward.normalized, socketNormal.normalized) <= -MatingFacing;
+        }
+
+        /// <summary>
+        /// True when a flange is plugged into one face of a bare grid cell: the face is where
+        /// the flange sits and the barrel runs straight into the cell. Used for tank and
+        /// machine cells that publish no named port marker of their own.
+        /// </summary>
+        public static bool FlangeMeetsCell(Vector3 flangePosition, Vector3 flangeOutward,
+            Vector3 cellCentre, float cellSize)
+        {
+            float reach = cellSize > 0.0001f ? cellSize * 0.80f : 0.80f;
+            Vector3 toCentre = cellCentre - flangePosition;
+            if (toCentre.sqrMagnitude > reach * reach) return false;
+            if (flangeOutward.sqrMagnitude < 1e-6f || toCentre.sqrMagnitude < 1e-6f) return true;
+            return Vector3.Dot(flangeOutward.normalized, toCentre.normalized) >= MatingFacing;
+        }
+
+        /// <summary>True when any open flange of this pipe is plugged into the given socket.</summary>
+        public static bool IsPluggedIntoSocket(WaterPipe pipe, Vector3 socketPosition, Vector3 socketNormal)
+        {
+            if (pipe == null) return false;
+            for (int p = 0; p < MaxPorts; p++)
+            {
+                if (!TryGetPortPose(pipe, p, out Vector3 pos, out Vector3 normal, out _)) continue;
+                if (FlangeMeetsSocket(pos, normal, socketPosition, socketNormal)) return true;
+            }
+            return false;
+        }
+
+        /// <summary>True when any open flange of this pipe is plugged into the given socket.</summary>
+        public static bool IsPluggedIntoSocket(GasPipe pipe, Vector3 socketPosition, Vector3 socketNormal)
+        {
+            if (pipe == null) return false;
+            for (int p = 0; p < MaxPorts; p++)
+            {
+                if (!TryGetPortPose(pipe, p, out Vector3 pos, out Vector3 normal, out _)) continue;
+                if (FlangeMeetsSocket(pos, normal, socketPosition, socketNormal)) return true;
+            }
+            return false;
+        }
+
+        /// <summary>True when any open flange of this pipe is plugged into the given grid cell.</summary>
+        public static bool IsPluggedIntoCell(WaterPipe pipe, Vector3 cellCentre, float cellSize)
+        {
+            if (pipe == null) return false;
+            for (int p = 0; p < MaxPorts; p++)
+            {
+                if (!TryGetPortPose(pipe, p, out Vector3 pos, out Vector3 normal, out _)) continue;
+                if (FlangeMeetsCell(pos, normal, cellCentre, cellSize)) return true;
+            }
+            return false;
+        }
+
+        /// <summary>True when any open flange of this pipe is plugged into the given grid cell.</summary>
+        public static bool IsPluggedIntoCell(GasPipe pipe, Vector3 cellCentre, float cellSize)
+        {
+            if (pipe == null) return false;
+            for (int p = 0; p < MaxPorts; p++)
+            {
+                if (!TryGetPortPose(pipe, p, out Vector3 pos, out Vector3 normal, out _)) continue;
+                if (FlangeMeetsCell(pos, normal, cellCentre, cellSize)) return true;
+            }
+            return false;
+        }
+
+        // ── Authored sockets ─────────────────────────────────────────────────
+
+        /// <summary>
+        /// The authored liquid and gas socket markers under one machine root, collected once.
+        /// A machine's port markers are static for its lifetime, so caching them keeps the
+        /// ghost path free of a full child scan on every frame.
+        /// </summary>
+        private static Transform[] SocketsOf(Transform root)
+        {
+            if (root == null) return null;
+            if (s_socketCache.TryGetValue(root, out Transform[] cached)) return cached;
+
+            var found = new List<Transform>(8);
+            foreach (Transform child in root.GetComponentsInChildren<Transform>(true))
+            {
+                if (child == null || child == root) continue;
+                string name = child.name;
+                if (!HasPrefix(name, MaritimePorts.LiquidPrefixes)
+                    && !HasPrefix(name, MaritimePorts.GasPrefixes)) continue;
+                found.Add(child);
+            }
+
+            Transform[] array = found.ToArray();
+            s_socketCache[root] = array;
+            return array;
+        }
+
+        private static bool HasPrefix(string name, string[] prefixes)
+        {
+            if (string.IsNullOrEmpty(name) || prefixes == null) return false;
+            for (int i = 0; i < prefixes.Length; i++)
+                if (name.StartsWith(prefixes[i], System.StringComparison.Ordinal)) return true;
+            return false;
+        }
+
+        /// <summary>
+        /// Nearest authored socket of a family around the aim point: probes the colliders in
+        /// reach, reads each machine's own port markers from cache and returns the one the
+        /// player is actually aiming at, with its authored outward normal.
+        /// </summary>
+        private static bool TryFindSocketNear(Vector3 aim, bool gas,
+            out Vector3 position, out Vector3 normal, out float sqrDistance)
+        {
+            position = default;
+            normal = default;
+            sqrDistance = SnapRadius * SnapRadius;
+
+            string[] prefixes = gas ? MaritimePorts.GasPrefixes : MaritimePorts.LiquidPrefixes;
+            float keep = sqrDistance;
+            bool found = false;
+
+            int count = Physics.OverlapSphereNonAlloc(aim, SnapRadius, s_socketProbe, ~0, QueryTriggerInteraction.Collide);
+            for (int i = 0; i < count; i++)
+            {
+                Collider collider = s_socketProbe[i];
+                s_socketProbe[i] = null;
+                if (collider == null) continue;
+
+                Transform root = collider.transform;
+                Transform[] sockets = SocketsOf(root);
+                if (sockets == null) continue;
+
+                for (int k = 0; k < sockets.Length; k++)
+                {
+                    Transform socket = sockets[k];
+                    if (socket == null || !HasPrefix(socket.name, prefixes)) continue;
+                    float d = (socket.position - aim).sqrMagnitude;
+                    if (d > keep) continue;
+                    keep = d;
+                    position = socket.position;
+                    Vector3 fallback = socket.position - root.position;
+                    normal = MaritimePorts.PortOutwardWorld(socket,
+                        fallback.sqrMagnitude > 1e-6f ? fallback.normalized : Vector3.up);
+                    found = true;
+                }
+            }
+
+            sqrDistance = keep;
+            return found;
+        }
+
         // ── Snap ─────────────────────────────────────────────────────────────
 
         /// <summary>
@@ -184,9 +358,26 @@ namespace VoxelEngine.Fluids
                 }
             }
 
+            // Authored tank and engine sockets are sockets too, on grids and off them. They
+            // win only when they are closer than any open pipe port, so a finished run is
+            // always preferred over the tank it came from.
+            if (TryFindSocketNear(aim, wantGas, out Vector3 socketPosition, out Vector3 socketNormal, out float socketSqr))
+            {
+                if (!found || socketSqr < bestSqr)
+                {
+                    found = true;
+                    bestPosition = socketPosition;
+                    bestNormal = socketNormal;
+                    bestUp = Vector3.up;
+                    bestOwner = null;
+                    bestSqr = socketSqr;
+                }
+            }
+
             if (!found) return false;
             // An already mated port is not a socket, it is a joint.
-            if (IsPortMated(bestPosition, bestOwner)) return false;
+            if (bestOwner != null && IsPortMated(bestPosition, bestOwner)) return false;
+            if (bestOwner == null && IsPortMated(bestPosition, null)) return false;
 
             position = bestPosition;
             rotation = BuildMateRotation(bestNormal, bestUp, rollSteps);

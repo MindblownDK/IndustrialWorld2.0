@@ -265,31 +265,10 @@ namespace VoxelEngine.Maritime
             }
         }
 
-        /// <summary>
-        /// Cosmetic rotation only - never called from the simulation tick. The
-        /// flywheel/crank/pulleys are driven from the render frame so 1444 RPM reads
-        /// as a fast, alive spin instead of a 5 Hz step, with inertia so it winds up
-        /// and coasts down, and a readable-rotation cap so a 60 Hz display never
-        /// strobes it backwards.
-        /// </summary>
-        public float VisualRpm { get; private set; }
-
-        private const float VisualRevPerSecCap = 2.6f;
-
         public void StepAnimation(float dt, float rpm, bool running)
         {
-            if (dt <= 0f) return;
-            if (dt > 0.05f) dt = 0.05f;                 // a hitch must not teleport the crank
-
-            float target = running ? Mathf.Clamp(rpm, 0f, 4000f) : 0f;
-            // Wind up quickly, coast down slowly: a heavy flywheel, not a switch.
-            VisualRpm = Mathf.MoveTowards(VisualRpm, target,
-                (target > VisualRpm ? 2600f : 900f) * dt);
-
-            float revPerSec = VisualRpm * (1f / 60f);
-            if (revPerSec > VisualRevPerSecCap) revPerSec = VisualRevPerSecCap;
-            float angular = revPerSec * Mathf.PI * 2f;
-
+            if (dt <= 0f || !running) return;
+            float angular = Mathf.Clamp(rpm / 520f, 2.5f, 18.0f);
             CrankPhase += dt * angular;
             if (CrankPhase > Mathf.PI * 200f) CrankPhase -= Mathf.PI * 200f;
 
@@ -841,16 +820,11 @@ namespace VoxelEngine.Maritime
                 }
             }
 
-            public void AddHoseClamp(Transform parent, Vector3 pos, Vector3 axis, float pipeRadius, float width = 0.014f, float housingRollDeg = 0f)
+            public void AddHoseClamp(Transform parent, Vector3 pos, Vector3 axis, float pipeRadius, float width = 0.014f)
             {
                 // Stainless steel band + worm-gear screw housing + tiny hex adjuster screw
                 AddRing(parent, _stainlessMat, pos, axis, pipeRadius + 0.0055f, pipeRadius + 0.001f, width, 18, 0.96f);
-                // FromToRotation only aims the axis, so the screw housing always ended up
-                // pointing "up" in world-ish space whatever the pipe did. The roll lets the
-                // caller park it outboard of the pipe, and the ring itself is symmetric under
-                // that roll, so the band still wraps concentrically.
-                var q = Quaternion.FromToRotation(Vector3.forward, axis.normalized)
-                        * Quaternion.AngleAxis(housingRollDeg, Vector3.forward);
+                var q = Quaternion.FromToRotation(Vector3.forward, axis.normalized);
                 Vector3 housingOff = q * new Vector3(0f, pipeRadius + 0.010f, 0f);
                 AddBox(parent, _stainlessMat, pos + housingOff, q, new Vector3(0.016f, 0.011f, width * 1.15f), 0.95f);
                 AddHexBolt(parent, _brassMat, pos + housingOff + q * new Vector3(0.008f, 0f, 0f), q * Vector3.right, 0.005f, 0.008f, 0.95f);
@@ -1683,25 +1657,23 @@ namespace VoxelEngine.Maritime
                     new Vector3(oilX - 0.04f, CrankY - 0.055f, oilZ1),
                     0.014f, 16, 12, true),
                 Vector3.zero, Quaternion.identity, _copperMat, layer);
-            // The clamps sit on the pipe's straight run, not 12 mm outboard of it, and the
-            // screw housing is rolled outboard (+X) so the band reads as wrapping the tube.
-            batch.AddHoseClamp(rig.Root.transform, new Vector3(oilX + 0.02f, CrankY - 0.055f, oilZ0 + 0.09f), Vector3.forward, 0.014f, 0.012f, -90f);
-            batch.AddHoseClamp(rig.Root.transform, new Vector3(oilX + 0.02f, CrankY - 0.055f, oilZ1 - 0.09f), Vector3.forward, 0.014f, 0.012f, -90f);
+            batch.AddHoseClamp(rig.Root.transform, new Vector3(oilX + 0.008f, CrankY - 0.055f, oilZ0 + 0.09f), Vector3.forward, 0.014f, 0.012f);
+            batch.AddHoseClamp(rig.Root.transform, new Vector3(oilX + 0.008f, CrankY - 0.055f, oilZ1 - 0.09f), Vector3.forward, 0.014f, 0.012f);
 
             // Rear stepped bolted bellhousing collar flush against crankcase centerline
             float rearZ = length * 0.50f;
             MeshPart(rig, "BellhousingCollar", rig.Root.transform,
                 MakeLatheZ(new[]
                 {
-                    new Vector2(0.120f, rearZ - 0.015f),
-                    new Vector2(0.166f, rearZ + 0.004f),
-                    new Vector2(0.176f, rearZ + 0.011f),
-                    new Vector2(0.176f, rearZ + 0.022f),
-                    new Vector2(0.150f, rearZ + 0.022f),
+                    new Vector2(0.145f, rearZ - 0.015f),
+                    new Vector2(0.245f, rearZ + 0.004f),
+                    new Vector2(0.258f, rearZ + 0.012f),
+                    new Vector2(0.258f, rearZ + 0.028f),
+                    new Vector2(0.215f, rearZ + 0.028f),
                 }, 44, true),
                 new Vector3(0f, CrankY, 0f), Quaternion.identity, _castAlumMat, layer);
             EmitHexRing(batch, rig.Root.transform, _stainlessMat,
-                new Vector3(0f, CrankY, rearZ + 0.022f), Vector3.forward, 0.162f, 10, 0.008f, 0.009f);
+                new Vector3(0f, CrankY, rearZ + 0.028f), Vector3.forward, 0.238f, 10, 0.009f, 0.010f);
 
             // ALL crank children strictly centered at local (0, 0, z) under CrankPivot (y = CrankY)
             Prim("Crankshaft", rig.CrankPivot, PrimitiveType.Cylinder,
@@ -1851,18 +1823,6 @@ namespace VoxelEngine.Maritime
                     MakeSweptCubic(colStart, colStart + Vector3.forward * 0.14f, colEnd - Vector3.forward * 0.14f, colEnd,
                         0.036f, 16, 14, true),
                     Vector3.zero, Quaternion.identity, _exhaustMat, layer, rig.ExhaustRenderers);
-                // The collector used to end in an open hollow lip just past the last runner
-                // junction. Cap it with a machined dark disc and seat a collar flush on the
-                // seam, so the glowing manifold closes cleanly on every layout.
-                MeshPart(rig, $"CollectorCap_{b}", bankExhaust,
-                    MakeLatheZ(new[]
-                    {
-                        new Vector2(0.026f, -0.008f), new Vector2(0.040f, -0.002f),
-                        new Vector2(0.040f, 0.008f), new Vector2(0.014f, 0.013f),
-                    }, 24, true),
-                    colEnd + Vector3.forward * 0.002f, Quaternion.identity, _darkIronMat, layer, rig.ExhaustRenderers);
-                batch.AddRing(bankExhaust, _darkIronMat, colEnd + Vector3.forward * 0.004f,
-                    Vector3.forward, 0.044f, 0.032f, 0.014f, 16, 0.78f);
                 rig.RegisterExplode(bankExhaust, sideDir * (outSign * 0.20f) + axis * 0.08f);
 
                 // Multi-stepped ribbed valve cover + recessed dark trough + perimeter bolts + coil bosses + knurled brass cap

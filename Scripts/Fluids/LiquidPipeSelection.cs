@@ -94,7 +94,7 @@ namespace VoxelEngine.Fluids
                 case LiquidPipeVariant.EndCap:
                     return "BOLTED END-CAP";
                 case LiquidPipeVariant.ValveCoupler:
-                    return "INLINE VALVE / SIGHT-GLASS";
+                    return "GATE VALVE";
                 default:
                     return v.ToString().ToUpperInvariant();
             }
