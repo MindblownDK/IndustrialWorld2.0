@@ -470,7 +470,16 @@ namespace VoxelEngine.Maritime
             var plan = new Plan();
             if (grid == null || engine == null) return plan;
 
+            // A custom engine only grows this component the first time a pipe is
+            // actually installed on it, so aiming at a fresh engine - or at its
+            // placement ghost - handed ResolveService a null and the whole pipe snap
+            // died with a NullReferenceException before it could resolve anything.
+            // Resolve it exactly the way the placement path does, creating it when the
+            // engine has never been plumbed, so aiming, ghosting and placing all see
+            // one real port set on every tier.
             var vports = engine.GetComponent<MaritimeVariablePorts>();
+            if (vports == null) vports = engine.GetComponentInChildren<MaritimeVariablePorts>(true);
+            if (vports == null) vports = engine.gameObject.AddComponent<MaritimeVariablePorts>();
             float reach = detailCell * 1.5f;
             PortService service = ResolveService(family, grid, vports, engine.Scale, hitPointWorld, engine, reach);
             plan.service = service;
@@ -603,6 +612,10 @@ namespace VoxelEngine.Maritime
         // caller surfaces the "<service> already connected (max N)" message.
         private static PortService ResolveLiquidService(GridEntity grid, MaritimeVariablePorts vports, Vector3 hitPoint)
         {
+            // Belt and braces: an engine with no port registry yet simply has nothing
+            // installed, so the first liquid run it receives is its fuel line.
+            if (vports == null) return PortService.Fuel;
+
             bool hasFuel = false, hasCoolant = false;
             var net = GridLiquidNetwork.Instance;
             var seed = FindNearestPipe(grid, hitPoint, isGas: false);

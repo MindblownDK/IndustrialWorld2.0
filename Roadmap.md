@@ -1,8 +1,8 @@
 # 🏭 IndustrialCrusaders — Factory-Forward Development Roadmap
 
 **Branch:** `Dev`  
-**Current Version:** `20.0.0`
-**Roadmap Version:** `20.0.0`
+**Current Version:** `20.0.1`
+**Roadmap Version:** `20.0.1`
 **Date:** 27-12-2026
 **Status:** Working dev version.
 **Release Notes:** [`Changelog.md`](Changelog.md)
@@ -29,6 +29,11 @@
 ---
 
 ## 0. Recently Done
+
+### 20.0.1 - Pipe Snap Crash, Dead Drivetrain & A Console You Can Read
+- `MaritimePortPlanner.PlanPipe` resolves (and creates) `MaritimeVariablePorts` before resolving a service, so aiming or placing liquid and gas pipes on any engine tier no longer throws
+- `MaritimeMechanicalPorts` publishes one output boss per exterior face from the real footprint with an axis-aligned pairing tolerance, `GridCustomEngine` centres the rig on that footprint, and `GridDriveShaft` turns a cosmetic coupling from the reported RPM
+- Engine console enlarged by layout (188 px tach, 36 px thermometer, 20 px manifold, 15 px sight glasses, larger type and lifted secondary contrast) and the mass formatter documented as invariant
 
 ### 20.0.0 - One Connection Rule, Honest Boiler Feed & Shafts That Grip
 - Grid and world share one rule: frame-conducted electricity, pipe-only liquids and gases, real wires and pipes off the grid, and no save migration
@@ -68,9 +73,7 @@
 
 ### Open Scope (named with the version that deferred it)
 
-- **Pipe visuals (deferred by 20.0.0).** Connection geometry for liquid and gas runs: cylindrical connector legs flush into the neighbour's exterior face, bolted mating flanges with dark gasket rings, machined end-caps on open ends, smooth constant-diameter elbows/T/crosses/union sleeves, type-strict ports, matte brushed-steel and gunmetal PBR with thin painted band collars (amber-ochre fuel, steel-blue water, desaturated teal coolant, slate gas), and bolted fuel/coolant/intake flange bosses on `Small`/`Medium`/`Large`/`Massive` engines. Rebuild on topology change only; no per-pipe material instances.
-- **Rear flywheel hub centring (deferred by 20.0.0).** Align the procedural flywheel/output hub centre with the mechanical output socket centreline so an attached shaft mates flush dead-centre on the `3x3x5` Massive instead of at a bottom-left edge offset.
-- **Engine-room console enlargement (deferred by 20.0.0).** Scale the placed console up to the full docked height and remaining right-side width alongside Inventory and Equipment, with larger title/section/hero/label/button type, higher secondary-text contrast, and a larger tach dial, thermometer, manifold and sight glasses.
+- **Pipe visuals (still open after 20.0.1).** Connection geometry for liquid and gas runs: cylindrical connector legs flush into the neighbour's exterior face, bolted mating flanges with dark gasket rings, machined end-caps on open ends, smooth constant-diameter elbows/T/crosses/union sleeves, type-strict ports, matte brushed-steel and gunmetal PBR with thin painted band collars (amber-ochre fuel, steel-blue water, desaturated teal coolant, slate gas), and bolted flange bosses on the procedural engine mesh itself. The mesh owner is `Networks/PipeVisualBuilder.RebuildFromScratch`; 20.0.1 published the engine's real face sockets for it to mate onto.
 - **Speed-unit display setting (18.41.0):** add a setting to toggle movement speed display between `m/s` and `km/s` (unimplemented; not started yet).
 - **Team locator runtime acceptance (18.17.0-dev):** confirm in Unity that in a two-player team each player sees the other's marker with their name and live distance, that the marker turns into a screen-edge arrow when the teammate leaves the frame, that it dims when they stand behind terrain or a base wall, that it disappears inside four metres and returns past it, that the health bar appears only once health drops below full and reads DOWN at zero, that a player in no team sees no markers at all, that a third player outside the team never sees one, and that Settings - Interface - World HUD - Team Locator switches the whole layer off and on without a reload.
 - **Team ping runtime acceptance (18.16.0-dev):** CONFIRMED by Thomas on 12-11-2026 ("it works perfectly") - verified in Unity: the ping key (middle mouse by default, rebindable as **Ping Location** in Settings - Keybinds) plants a marker on the point under the crosshair and 60 m out when the crosshair meets nothing, that the pinger's own marker reads cyan with a "You" tag while a teammate's reads amber with their name and live distance, that turning away from a ping turns it into a screen-edge arrow pointing at it, that a second press inside 1.5 s is ignored, that a marker fades out after 8 s, that a player in no team pings alone, that in a two-player session a non-teammate never sees the ping, that a ping claiming a position beyond 300 m of the sender's own avatar is refused in the host log, and that single-player pings apply instantly with no network traffic.

@@ -129,7 +129,8 @@ namespace VoxelEngine.Maritime
             var bPorts = new List<MechanicalPort>(4);
             CollectPorts(a.transform, a, cellSize, aPorts);
             CollectPorts(b.transform, b, cellSize, bPorts);
-            return FindCompatiblePair(aPorts, bPorts, cellSize, false);
+            return FindCompatiblePair(aPorts, bPorts, cellSize, false,
+                a is GridCustomEngine || b is GridCustomEngine);
         }
 
         /// <summary>True only when rotation may travel from <paramref name="from"/> to <paramref name="to"/>.</summary>
@@ -140,7 +141,8 @@ namespace VoxelEngine.Maritime
             var toPorts = new List<MechanicalPort>(4);
             CollectPorts(from.transform, from, cellSize, fromPorts);
             CollectPorts(to.transform, to, cellSize, toPorts);
-            return FindCompatiblePair(fromPorts, toPorts, cellSize, true);
+            return FindCompatiblePair(fromPorts, toPorts, cellSize, true,
+                from is GridCustomEngine || to is GridCustomEngine);
         }
 
         public static Vector3Int SnapToCardinalAxis(Vector3 localDirection)
@@ -199,18 +201,35 @@ namespace VoxelEngine.Maritime
         }
 
         private static bool FindCompatiblePair(List<MechanicalPort> aPorts, List<MechanicalPort> bPorts,
-            float cellSize, bool requireAtoB)
+            float cellSize, bool requireAtoB, bool enginePair = false)
         {
             float maxDistance = Mathf.Max(0.18f, cellSize * 0.42f);
             float maxDistanceSqr = maxDistance * maxDistance;
+            // A custom engine is several cells tall, so its output boss sits well above
+            // a one-cell shaft sitting on the deck. For pairs that include an engine the
+            // faces only have to be square to each other and roughly on the same seam;
+            // requiring a tight centre-to-centre distance is what kept every shaft
+            // clamped to an engine face out of the chain.
+            float engineAlongSqr = (cellSize * 1.25f) * (cellSize * 1.25f);
+            float enginePerp = cellSize * 2.5f;
             for (int i = 0; i < aPorts.Count; i++)
             {
                 for (int j = 0; j < bPorts.Count; j++)
                 {
                     var a = aPorts[i];
                     var b = bPorts[j];
-                    if ((a.WorldPosition - b.WorldPosition).sqrMagnitude > maxDistanceSqr) continue;
                     if (Vector3.Dot(a.WorldOutward, b.WorldOutward) > FacingDotThreshold) continue;
+
+                    Vector3 sep = a.WorldPosition - b.WorldPosition;
+                    if (enginePair)
+                    {
+                        Vector3 axis = a.WorldOutward.sqrMagnitude > 0.0001f
+                            ? a.WorldOutward.normalized : Vector3.forward;
+                        float along = Vector3.Dot(sep, axis);
+                        Vector3 perp = sep - axis * along;
+                        if (along * along > engineAlongSqr || perp.sqrMagnitude > enginePerp * enginePerp) continue;
+                    }
+                    else if (sep.sqrMagnitude > maxDistanceSqr) continue;
 
                     if (requireAtoB)
                     {
@@ -330,11 +349,37 @@ namespace VoxelEngine.Maritime
                 return;
             }
             if (owner is GridCustomEngine engine)
-            {
-                var fp = GridEngineWorks.GetFootprintSize(engine.Scale);
-                float z = (fp.z * 0.5f) * cellSize;
-                AddFallback(root, ports, new Vector3(0f, 0f, z), Vector3.forward, MechanicalPortRole.Output);
-            }
+                PublishEngineFacePorts(root, engine, cellSize, ports);
+        }
+
+        /// <summary>
+        /// A custom engine authors no port markers of its own, so its mechanical sockets
+        /// are derived from its footprint: one output boss at the centre of every exterior
+        /// face except the deck it stands on. The old single port sat <c>fp.z * 0.5</c>
+        /// cells from the anchor, which for a 3x3x5 is two cells INSIDE the hull, so no
+        /// shaft bolted to any exterior cell could ever pass the pairing test and the whole
+        /// drivetrain downstream stayed dead.
+        /// </summary>
+        private static void PublishEngineFacePorts(Transform root, GridCustomEngine engine,
+            float cellSize, List<MechanicalPort> ports)
+        {
+            Vector3Int sz = GridEngineWorks.GetFootprintSize(engine.Scale);
+            if (sz.x <= 0 || sz.y <= 0 || sz.z <= 0) return;
+
+            // Footprint cells run X/Z centred on the anchor cell and Y upward from it, so
+            // the exterior face centres are half a cell outside the outermost cell row.
+            float cx = (-sz.x / 2 + (sz.x - 1) * 0.5f) * cellSize;
+            float cz = (-sz.z / 2 + (sz.z - 1) * 0.5f) * cellSize;
+            float cy = (sz.y - 1) * 0.5f * cellSize;
+            float hx = sz.x * 0.5f * cellSize;
+            float hz = sz.z * 0.5f * cellSize;
+            float yTop = (sz.y - 0.5f) * cellSize;
+
+            AddFallback(root, ports, new Vector3(cx, cy, cz + hz), Vector3.forward, MechanicalPortRole.Output);
+            AddFallback(root, ports, new Vector3(cx, cy, cz - hz), Vector3.back, MechanicalPortRole.Output);
+            AddFallback(root, ports, new Vector3(cx + hx, cy, cz), Vector3.right, MechanicalPortRole.Output);
+            AddFallback(root, ports, new Vector3(cx - hx, cy, cz), Vector3.left, MechanicalPortRole.Output);
+            AddFallback(root, ports, new Vector3(cx, yTop, cz), Vector3.up, MechanicalPortRole.Output);
         }
 
         private static void AddFallback(Transform root, List<MechanicalPort> ports,

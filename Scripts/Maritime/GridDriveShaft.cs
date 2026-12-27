@@ -20,11 +20,86 @@ namespace VoxelEngine.Maritime
         /// <summary>Current RPM passing through (written back by ApplyResults).</summary>
         public float CurrentRPM { get; private set; }
 
+        private Transform _coupling;
+        private Renderer _couplingRenderer;
+        private Renderer _bodyRenderer;
+        private bool _visualBuilt;
+        private float _phase;
+        private float _visualRpm;
+
+        // Same readable-rotation cap the engine rig uses, so a shaft at engine speed
+        // reads as a fast blur-free spin and never strobes backwards on a 60 Hz display.
+        private const float VisualRevPerSecCap = 2.6f;
+
         public override void OnPlaced()
         {
             base.OnPlaced();
             if (string.IsNullOrEmpty(blockName) || blockName == "Armor Block")
                 blockName = "Drive Shaft";
+            EnsureCouplingVisual();
+        }
+
+        /// <summary>
+        /// Cosmetic only. A shaft used to receive CurrentRPM and never move, so a fully
+        /// plumbed drivetrain looked dead while the engine beside it turned. This adds one
+        /// knurled coupling collar at the output end and turns it at the RPM the
+        /// propagation job reports - no simulation is read or written here.
+        /// </summary>
+        private void EnsureCouplingVisual()
+        {
+            if (_visualBuilt) return;
+            _visualBuilt = true;
+
+            _bodyRenderer = GetComponentInChildren<MeshRenderer>(true);
+
+            var go = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            go.name = "ShaftCoupling";
+            go.layer = gameObject.layer;
+            var primCollider = go.GetComponent<Collider>();
+            if (primCollider != null) { primCollider.enabled = false; Destroy(primCollider); }
+
+            float cs = EffectiveCellSize > 0.0001f ? EffectiveCellSize : 0.5f;
+            var t = go.transform;
+            t.SetParent(transform, false);
+            t.localPosition = new Vector3(0f, 0f, cs * 0.34f);
+            t.localScale = new Vector3(cs * 1.12f, cs * 0.22f, cs * 1.12f);
+            // A primitive cylinder runs along local Y; tilt it onto the block's local Z
+            // shaft line once, then spin about its own axis in Update.
+            _coupling = t;
+            _coupling.localRotation = CouplingPose(0f);
+
+            _couplingRenderer = go.GetComponent<MeshRenderer>();
+            if (_couplingRenderer != null && _bodyRenderer != null)
+                _couplingRenderer.sharedMaterial = _bodyRenderer.sharedMaterial;
+        }
+
+        private static Quaternion CouplingPose(float phaseRad)
+            => Quaternion.Euler(90f, 0f, 0f) * Quaternion.AngleAxis(phaseRad * Mathf.Rad2Deg, Vector3.up);
+
+        private void Update()
+        {
+            if (!_visualBuilt) EnsureCouplingVisual();
+            if (_coupling == null) return;
+
+            // Off screen costs nothing: the renderer already knows, so no camera lookup
+            // and no allocation happen on the render frame.
+            if (_couplingRenderer != null && !_couplingRenderer.isVisible
+                && (_bodyRenderer == null || !_bodyRenderer.isVisible)) return;
+
+            float dt = Time.deltaTime;
+            if (dt <= 0f) return;
+            if (dt > 0.05f) dt = 0.05f;
+
+            float target = Enabled ? Mathf.Clamp(CurrentRPM, 0f, maxSafeRPM * 2f) : 0f;
+            _visualRpm = Mathf.MoveTowards(_visualRpm, target,
+                (target > _visualRpm ? 2600f : 900f) * dt);
+
+            float revPerSec = _visualRpm * (1f / 60f);
+            if (revPerSec > VisualRevPerSecCap) revPerSec = VisualRevPerSecCap;
+            _phase += dt * revPerSec * Mathf.PI * 2f;
+            if (_phase > Mathf.PI * 200f) _phase -= Mathf.PI * 200f;
+
+            _coupling.localRotation = CouplingPose(_phase);
         }
 
         public override void PopulateMaritimeNode(ref MechanicalNode node)

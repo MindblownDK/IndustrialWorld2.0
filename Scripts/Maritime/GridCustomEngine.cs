@@ -512,6 +512,21 @@ namespace VoxelEngine.Maritime
                 _rig.Root.transform.localPosition = p;
             }
 
+            // 20.0.1: centre the model on its own footprint. A tier with an even width or
+            // length (Medium 1x1x2, Large 2x2x3) anchors on a corner cell, so a rig built
+            // around the anchor origin sat half a cell to one side and the rear flywheel
+            // hub read bottom-left of the output socket instead of dead centre. This shift
+            // is in block-local space, so it matches the rotated footprint exactly.
+            {
+                var fp = GridEngineWorks.GetFootprintSize(spec.scale);
+                float centreX = (-fp.x / 2 + (fp.x - 1) * 0.5f) * cs;
+                float centreZ = (-fp.z / 2 + (fp.z - 1) * 0.5f) * cs;
+                Vector3 p = _rig.Root.transform.localPosition;
+                p.x -= centreX;
+                p.z -= centreZ;
+                _rig.Root.transform.localPosition = p;
+            }
+
             // 4) Fit tight compound BoxColliders directly to the real procedural sub-assemblies.
             _colliderHolder = new GameObject(ColliderHolderName) { layer = gameObject.layer };
             _colliderHolder.transform.SetParent(transform, false);

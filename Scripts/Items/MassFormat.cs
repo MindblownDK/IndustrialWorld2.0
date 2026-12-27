@@ -44,7 +44,10 @@ namespace VoxelEngine.Items
             return (1_000_000f, "kt");
         }
 
-        // Up to 2 decimals, no trailing zeros (e.g. 12, 12.5, 12.25).
+        // Up to 2 decimals, no trailing zeros (e.g. 12, 12.5, 12.25), and always with
+        // a dot as the decimal mark: this is the only place in the game that appends
+        // " t" to a number, so the invariant culture here is what keeps a da-DK machine
+        // from reading "9,98 t" on an engine nameplate.
         private static string Trim(float v)
             => v.ToString("0.##", CultureInfo.InvariantCulture);
     }

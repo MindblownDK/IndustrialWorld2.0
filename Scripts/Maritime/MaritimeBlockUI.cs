@@ -210,8 +210,8 @@ namespace VoxelEngine.Maritime
             static VisualElement SectionHead(string index, string title, Color dim, Color faint, Color rule)
             {
                 var row = new VisualElement { style = { flexDirection = FlexDirection.Row, alignItems = Align.Center } };
-                row.style.marginTop = 9; row.style.marginBottom = 5;
-                var idx = Text(index, 9, faint, true);
+                row.style.marginTop = 11; row.style.marginBottom = 7;
+                var idx = Text(index, 11, faint, true);
                 idx.style.letterSpacing = 0.8f;
                 idx.style.marginRight = 6;
                 row.Add(idx);
@@ -273,29 +273,30 @@ namespace VoxelEngine.Maritime
 
             // ── Chassis ─────────────────────────────────────────────────
             var root = new VisualElement { name = "CustomEngineConsole" };
-            root.style.width = 452;
+            root.style.width = 512;
+            root.style.minWidth = 452;
             root.style.flexGrow = 0;
             root.style.flexShrink = 0;
             root.style.alignSelf = Align.Center;
             root.style.backgroundColor = ink;
             Border(root, new Color(1f, 1f, 1f, 0.10f), 1f);
             Square(root, 3f);
-            root.style.paddingLeft = 12; root.style.paddingRight = 12;
-            root.style.paddingTop = 10; root.style.paddingBottom = 10;
+            root.style.paddingLeft = 14; root.style.paddingRight = 14;
+            root.style.paddingTop = 12; root.style.paddingBottom = 12;
 
             // ── Stamped nameplate ───────────────────────────────────────
             var head = new VisualElement { style = { flexDirection = FlexDirection.Row, alignItems = Align.FlexStart } };
             head.style.paddingBottom = 8;
 
             var titleCol = new VisualElement { style = { flexGrow = 1, flexShrink = 1 } };
-            var title = Text($"{GridEngineWorks.GetScaleLabel(s.scale)} {GridEngineWorks.GetLayoutNote(s.config, s.cylinders)}", 17, txt, true);
+            var title = Text($"{GridEngineWorks.GetScaleLabel(s.scale)} {GridEngineWorks.GetLayoutNote(s.config, s.cylinders)}", 21, txt, true);
             title.style.letterSpacing = 0.6f;
             titleCol.Add(title);
             var specStrip = Text(
                 $"{GridEngineWorks.GetScaleDimsLabel(s.scale)} · {F(b.displacementL, "0.#")} L · {s.fuel.DisplayName().ToUpperInvariant()} · {MassFormat.Format(eng.TotalMass)}",
-                9, txtDim);
+                11, txtDim);
             specStrip.style.letterSpacing = 0.5f;
-            specStrip.style.marginTop = 2;
+            specStrip.style.marginTop = 3;
             titleCol.Add(specStrip);
             head.Add(titleCol);
 
@@ -329,15 +330,15 @@ namespace VoxelEngine.Maritime
             lampDot.style.borderBottomLeftRadius = 1; lampDot.style.borderBottomRightRadius = 1;
             lampWell.Add(lampDot);
             annun.Add(lampWell);
-            var stateLbl = Text(stateWord, 9, lamp, true);
+            var stateLbl = Text(stateWord, 11, lamp, true);
             stateLbl.style.letterSpacing = 1.3f;
             stateLbl.style.marginLeft = 6;
             annun.Add(stateLbl);
             head.Add(annun);
 
             var closeBtn = new Button(() => GameUIController.Instance?.CloseAll()) { text = "×" };
-            closeBtn.style.width = 20; closeBtn.style.height = 20;
-            closeBtn.style.fontSize = 14;
+            closeBtn.style.width = 24; closeBtn.style.height = 24;
+            closeBtn.style.fontSize = 16;
             closeBtn.style.color = txtFaint;
             closeBtn.style.backgroundColor = Color.clear;
             closeBtn.style.borderTopWidth = 0; closeBtn.style.borderBottomWidth = 0;
@@ -364,11 +365,11 @@ namespace VoxelEngine.Maritime
             float kw01 = kwNow / kwRated;
 
             var dialWell = new VisualElement();
-            dialWell.style.width = 146; dialWell.style.height = 146;
+            dialWell.style.width = 188; dialWell.style.height = 188;
             dialWell.style.backgroundColor = well;
             Border(dialWell, hairLit, 1f);
             Square(dialWell, 2f);
-            dialWell.style.marginRight = 12;
+            dialWell.style.marginRight = 14;
             dialWell.style.justifyContent = Justify.Center;
             dialWell.style.alignItems = Align.Center;
             var dial = new VisualElement();
@@ -378,34 +379,34 @@ namespace VoxelEngine.Maritime
             {
                 var c = new Vector2(r.width * 0.5f, r.height * 0.5f);
                 p.strokeColor = new Color(1f, 1f, 1f, 0.10f);
-                p.lineWidth = 2f;
-                Arc(p, c, 56f, 135f, 405f, 84);
+                p.lineWidth = 3f;
+                Arc(p, c, 74f, 135f, 405f, 96);
                 // Load sweep, drawn over the track from the 135 degree seat.
                 p.strokeColor = eng.IsOverheating ? ledAmber : (eng.Running ? ledGreen : new Color(1f, 1f, 1f, 0.22f));
-                p.lineWidth = 2f;
-                Arc(p, c, 56f, 135f, 135f + 270f * Mathf.Clamp01(kw01), 64);
+                p.lineWidth = 3f;
+                Arc(p, c, 74f, 135f, 135f + 270f * Mathf.Clamp01(kw01), 80);
                 // Tachometer needle lags the load sweep a touch, so the two arcs read apart.
                 p.strokeColor = new Color(1f, 1f, 1f, 0.34f);
-                p.lineWidth = 1f;
-                Arc(p, c, 47f, 135f, 135f + 270f * Mathf.Clamp01(rpm01), 64);
+                p.lineWidth = 1.5f;
+                Arc(p, c, 62f, 135f, 135f + 270f * Mathf.Clamp01(rpm01), 80);
             });
             dialWell.Add(dial);
 
             var dialText = new VisualElement { style = { alignItems = Align.Center } };
-            var rpmBig = Text(F(rpmNow, "0"), 26, txt, true);
+            var rpmBig = Text(F(rpmNow, "0"), 34, txt, true);
             rpmBig.style.letterSpacing = 0.4f;
             dialText.Add(rpmBig);
-            var rpmSub = Text($"OF {F(rpmPeak, "0")} RPM", 8, txtFaint);
+            var rpmSub = Text($"OF {F(rpmPeak, "0")} RPM", 11, txtDim);
             rpmSub.style.letterSpacing = 1.1f;
             dialText.Add(rpmSub);
             var dialRule = new VisualElement();
-            dialRule.style.height = 1; dialRule.style.width = 44;
+            dialRule.style.height = 1; dialRule.style.width = 58;
             dialRule.style.backgroundColor = hair;
-            dialRule.style.marginTop = 5; dialRule.style.marginBottom = 5;
+            dialRule.style.marginTop = 7; dialRule.style.marginBottom = 7;
             dialText.Add(dialRule);
-            var kwBig = Text($"{F(kwNow, "0")} kW", 12, eng.Running ? txt : txtDim, true);
+            var kwBig = Text($"{F(kwNow, "0")} kW", 16, eng.Running ? txt : txtDim, true);
             dialText.Add(kwBig);
-            var kwSub = Text($"OF {F(kwRated, "0")} kW · {F(eng.CurrentTorque, "0")} N·m", 8, txtFaint);
+            var kwSub = Text($"OF {F(kwRated, "0")} kW · {F(eng.CurrentTorque, "0")} N·m", 11, txtDim);
             kwSub.style.letterSpacing = 0.4f;
             dialText.Add(kwSub);
             dialWell.Add(dialText);
@@ -422,7 +423,7 @@ namespace VoxelEngine.Maritime
             float temp01 = Mathf.InverseLerp(GridCustomEngine.AmbientTemperatureC, GridCustomEngine.MaxTemperatureC, eng.CasingTemperatureC);
 
             var thermRow = new VisualElement { style = { flexDirection = FlexDirection.Row, alignItems = Align.Center } };
-            var thermCap = Text("CASING", 9, txtFaint, true);
+            var thermCap = Text("CASING", 11, txtDim, true);
             thermCap.style.letterSpacing = 1.1f;
             thermCap.style.flexGrow = 1;
             thermRow.Add(thermCap);
@@ -430,16 +431,16 @@ namespace VoxelEngine.Maritime
                 : eng.CasingTemperatureC >= GridCustomEngine.CriticalTemperatureC ? ledRed
                 : eng.CasingTemperatureC >= GridCustomEngine.KnockingTemperatureC ? ledAmber
                 : txt;
-            var tempVal = Text($"{F(eng.CasingTemperatureC, "0")} °C", 12, tempCol, true);
+            var tempVal = Text($"{F(eng.CasingTemperatureC, "0")} °C", 16, tempCol, true);
             thermRow.Add(tempVal);
             stack.Add(thermRow);
 
             var thermoWell = new VisualElement();
-            thermoWell.style.height = 26;
+            thermoWell.style.height = 36;
             thermoWell.style.backgroundColor = well;
             Border(thermoWell, hairLit, 1f);
             Square(thermoWell, 2f);
-            thermoWell.style.marginTop = 4;
+            thermoWell.style.marginTop = 6;
             var thermo = new VisualElement { style = { position = Position.Absolute, left = 0, top = 0, right = 0, bottom = 0 } };
             Paint(thermo, (p, r) =>
             {
@@ -510,15 +511,15 @@ namespace VoxelEngine.Maritime
             stack.Add(intakeHead);
 
             var intakeWell = new VisualElement { style = { flexDirection = FlexDirection.Row } };
-            intakeWell.style.height = 12;
-            intakeWell.style.marginTop = 4;
+            intakeWell.style.height = 20;
+            intakeWell.style.marginTop = 6;
             int segments = 20;
             int litSegments = Mathf.Clamp(Mathf.RoundToInt(b.airQuality01 * segments), 0, segments);
             for (int i = 0; i < segments; i++)
             {
                 var seg = new VisualElement();
                 seg.style.flexGrow = 1;
-                seg.style.height = 12;
+                seg.style.height = 20;
                 seg.style.marginRight = i == segments - 1 ? 0 : 2;
                 bool lit = i < litSegments;
                 bool notch = i == 4 || i == 9 || i == 14;   // 25 / 50 / 75
@@ -573,21 +574,21 @@ namespace VoxelEngine.Maritime
             {
                 var row = new VisualElement { style = { flexDirection = FlexDirection.Row, alignItems = Align.Center } };
                 row.style.marginTop = 5;
-                var name = Text(caption, 10, dry ? txtFaint : txtDim);
+                var name = Text(caption, 12, dry ? txtDim : txt);
                 name.style.flexGrow = 1;
                 name.style.flexShrink = 1;
                 name.style.overflow = Overflow.Hidden;
                 row.Add(name);
-                var amt = Text(amount, 10, dry ? txtFaint : txt, true);
+                var amt = Text(amount, 12, dry ? txtDim : txt, true);
                 row.Add(amt);
                 host.Add(row);
 
                 var glass = new VisualElement();
-                glass.style.height = 9;
+                glass.style.height = 15;
                 glass.style.backgroundColor = well;
                 Border(glass, hair, 1f);
                 Square(glass, 1f);
-                glass.style.marginTop = 2;
+                glass.style.marginTop = 3;
                 var fill = new VisualElement();
                 fill.style.position = Position.Absolute;
                 fill.style.left = 1; fill.style.top = 1; fill.style.bottom = 1;
@@ -740,7 +741,7 @@ namespace VoxelEngine.Maritime
             ignition.style.flexGrow = 1;
             ignition.style.height = 30;
             ignition.style.marginRight = 8;
-            ignition.style.fontSize = 11;
+            ignition.style.fontSize = 14;
             ignition.style.unityFontStyleAndWeight = FontStyle.Bold;
             ignition.style.letterSpacing = 1.1f;
             Color ignFace = eng.Running ? new Color(0.30f, 0.13f, 0.12f) : canStart ? new Color(0.10f, 0.20f, 0.17f) : new Color(0.09f, 0.11f, 0.13f);
@@ -765,7 +766,7 @@ namespace VoxelEngine.Maritime
             }) { text = "DISMANTLE" };
             reclaim.style.width = 92;
             reclaim.style.height = 30;
-            reclaim.style.fontSize = 9;
+            reclaim.style.fontSize = 11;
             reclaim.style.unityFontStyleAndWeight = FontStyle.Bold;
             reclaim.style.letterSpacing = 0.9f;
             reclaim.style.color = txtFaint;
@@ -945,7 +946,7 @@ namespace VoxelEngine.Maritime
             slider.style.marginTop = 2;
 
             var ratioSummary = new Label();
-            ratioSummary.style.fontSize = 10;
+            ratioSummary.style.fontSize = 12;
             ratioSummary.style.marginTop = 4;
             ratioSummary.style.color = new StyleColor(T.TextSecondary);
             ratioSummary.style.whiteSpace = WhiteSpace.Normal;

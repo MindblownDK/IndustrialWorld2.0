@@ -1,9 +1,30 @@
 # IndustrialCrusaders — Changelog
 
 **Branch:** `Dev`  
-**Current Version:** `20.0.0`
+**Current Version:** `20.0.1`
 
 All release notes are maintained here so `Roadmap.md` remains focused on planned work and execution status.
+
+### [20.0.1] Pipe Snap Crash, Dead Drivetrain & A Console You Can Read
+
+**Type:** PATCH (defect fixes following `20.0.0`; no rule change). Aiming a liquid or gas pipe at a custom engine threw a `NullReferenceException` and killed both the ghost and the placement, a shaft bolted to an engine face never turned, and the engine console was too small to read at a glance. All three are fixed at their cause.
+
+**GitHub title:** `[20.0.1] Pipe snap crash, dead drivetrain and a larger engine console`
+
+#### Fixed
+
+- **Pipe snapping no longer throws on a custom engine** (`Scripts/Maritime/MaritimeVariablePorts.cs`) — `MaritimePortPlanner.PlanPipe` asked the engine for its `MaritimeVariablePorts` component, but that component is only created the first time a pipe is actually installed on that engine. Aiming at a freshly placed engine, or at its placement ghost, therefore handed `ResolveService` a null and `ResolveLiquidService` dereferenced it at the `HasAny` query — which is why both `BuildSystem.UpdateGhost` and `TryPlaceUnifiedPipe` died on the same line. The planner now resolves the component exactly the way the placement path does and creates it when the engine has never been plumbed, so ghosting, aiming and placing all see one real port set on every tier. `ResolveLiquidService` also treats a missing registry as "nothing installed yet" and answers `Fuel` instead of dereferencing it. The gas path already guarded its one use and is unchanged.
+- **A shaft bolted to an engine face now turns** (`Scripts/Maritime/MaritimeMechanicalPorts.cs`, `Scripts/Maritime/GridDriveShaft.cs`) — two separate faults. A custom engine authors no mechanical port markers, so `AddFallbackPorts` synthesised a single output at `fp.z * 0.5` cells from the anchor: for a `3x3x5` that point sits two cells *inside* the hull, so no shaft on any exterior cell could reach it within the 0.42-cell pairing distance and the whole drivetrain stayed dead. Engines now publish an output boss at the centre of every exterior face except the deck, derived from the real footprint, and the pairing test for engine pairs compares face alignment along the axis with a much larger perpendicular tolerance, because a three-cell-tall engine's boss is naturally well above a one-cell shaft on the deck. Shaft-versus-shaft pairing stays strict. Separately, `GridDriveShaft` received `CurrentRPM` and never moved: it now carries one knurled coupling collar at its output end that turns at the reported RPM with the engine's inertia ramp, readable-speed cap and off-screen skip, so a live drivetrain visibly turns instead of looking frozen. Nothing in the simulation was moved.
+- **The engine console is legible** (`Scripts/Maritime/MaritimeBlockUI.cs`) — a real layout pass, not a font multiplier: the chassis widened to 512 with a 452 minimum, the tachometer well grew from 146 to 188 with matching arcs and needle, the hero RPM went 26 to 34 and the kW line 12 to 16, the casing thermometer well grew to 36 px, the 20-segment manifold from 12 to 20 px, sight glasses from 9 to 15 px, and section indices, nameplate, state word, captions and switchgear all stepped up. Muted secondary text (`OF … RPM`, `OF … kW · N·m`, sight-glass captions, casing label) moved off the faintest tone so it reads at 1080p. Every row still uses flex with explicit minimums, so nothing clips.
+- **Mass always reads with a dot** (`Scripts/Items/MassFormat.cs`) — `MassFormat.Format` is the only formatter in the game that appends `" t"`, and it now documents and enforces `CultureInfo.InvariantCulture` at the trim, which is what a da-DK locale needs to render `9.98 t` instead of `9,98 t`.
+- **Model centred on its footprint** (`Scripts/Maritime/GridCustomEngine.cs`) — tiers with an even width or length (`Medium 1x1x2`, `Large 2x2x3`) anchor on a corner cell, so a rig built around the anchor origin sat half a cell to one side and the rear flywheel hub read bottom-left of the output socket. The rig is now shifted by the footprint centre in X/Z after deck grounding, so the hub sits dead centre on the socket line on all four tiers.
+
+#### Notes
+
+- No save schema change; `20.0.0` worlds load unchanged.
+- Pipe visual geometry (connector legs, mating flanges, elbow/T/cross joints and painted band collars, plus bolted bosses on the engine mesh itself) is still open and tracked in `Roadmap.md`. This patch publishes the engine's real face sockets, which is the anchor that work mates onto.
+
+---
 
 ### [20.0.0] One Connection Rule, Honest Boiler Feed & Shafts That Grip
 
