@@ -51,6 +51,16 @@ namespace VoxelEngine.Fluids
         /// <summary>Interpenetration a flush joint is allowed to hide, in metres.</summary>
         private const float OverlapSkin = 0.004f;
 
+        /// <summary>
+        /// Axial window a joint is allowed to hide, in metres. Two collinear barrels that
+        /// share more than this much length are telescoped into each other, which is the
+        /// failure a green ghost halfway down a placed pipe used to be.
+        /// </summary>
+        public const float FlushSeamTolerance = 0.02f;
+
+        /// <summary>How opposed two joined port normals have to be: 0.95 is a 162 degree pair.</summary>
+        public const float OpposingNormalDot = -0.95f;
+
         /// <summary>How close a flange has to sit to a seat to count as seated in it.</summary>
         private const float SeatTolerance = SocketTolerance * 1.5f;
         private static readonly Collider[] s_socketProbe = new Collider[16];
@@ -62,6 +72,8 @@ namespace VoxelEngine.Fluids
         {
             s_portCache.Clear();
             s_socketCache.Clear();
+            s_clearanceValid = false;
+            s_clearanceStamp = 0;
         }
 
         // ── Ports ────────────────────────────────────────────────────────────
@@ -615,11 +627,6 @@ namespace VoxelEngine.Fluids
             var mine = LiquidPipeMeshBuilder.CapsuleSet(family, variant, straightLength);
             if (mine == null || mine.Length == 0) return false;
 
-            Vector3 matedPort = mate is Component mateComponent
-                ? MatedPortOf(mate, position, rotation)
-                : Vector3.zero;
-            bool haveMatedPort = mate is Component;
-
             for (int pass = 0; pass < 2; pass++)
             {
                 int total = pass == 0 ? WaterPipe.All.Count : GasPipe.All.Count;
@@ -652,7 +659,11 @@ namespace VoxelEngine.Fluids
                     for (int a = 0; a < mine.Length; a++)
                     {
                         LiquidPipeMeshBuilder.Capsule left = mine[a];
-                        if (entrySeated && left.Port == 0) continue;
+                        // 21.6.0 — no capsule is skipped any more, entry flange included: the old
+                        // entry-seat carve-out hid exactly the capsule that sits inside a
+                        // neighbour's barrel on a half-cell slide. The butt-joint and seam rules
+                        // below are what make a flush joint legal now, so nothing has to be
+                        // exempted from being looked at.
                         Vector3 la = position + rotation * left.A;
                         Vector3 lb = position + rotation * left.B;
 
@@ -662,29 +673,180 @@ namespace VoxelEngine.Fluids
                             Vector3 ra = toOther.MultiplyPoint3x4(right.A);
                             Vector3 rb = toOther.MultiplyPoint3x4(right.B);
 
-                            // The one legal contact: this side's seated plate against the
-                            // mate's own plate at the shared port plane.
-                            if (haveMatedPort)
-                            {
-                                bool leftIsSeat = left.Port >= 0
-                                    && (la - matedPort).sqrMagnitude <= SeatTolerance * SeatTolerance;
-                                bool rightIsSeat = right.Port >= 0
-                                    && (ra - matedPort).sqrMagnitude <= SeatTolerance * SeatTolerance;
-                                if (leftIsSeat && rightIsSeat) continue;
-                                if (leftIsSeat && (rb - matedPort).sqrMagnitude
-                                        <= SeatTolerance * SeatTolerance) continue;
-                                if (rightIsSeat && (lb - matedPort).sqrMagnitude
-                                        <= SeatTolerance * SeatTolerance) continue;
-                            }
-
                             float gap = SegmentDistance(la, lb, ra, rb);
-                            if (gap < left.Radius + right.Radius - OverlapSkin) return true;
+                            if (gap >= left.Radius + right.Radius - OverlapSkin) continue;
+
+                            // The bodies touch. Exactly one contact is legal, and it is
+                            // geometric rather than an exemption for a particular pipe:
+                            //   - a butt joint: two collinear barrels on opposite sides of one
+                            //     plane, sharing no more than FlushSeamTolerance of length;
+                            //   - a seam: two flange plates on that same plane whose outward
+                            //     normals oppose each other (dot <= -0.95).
+                            // Everything else - a barrel inside a barrel, a half-cell slide, a
+                            // side stab, a T-penetration - is an overlap.
+                            if (IsButtJoint(left, la, lb, right, ra, rb)) continue;
+                            if (IsFlangeSeam(left, la, rotation, variant, straightLength,
+                                    right, ra, owner)) continue;
+                            return true;
                         }
                     }
                 }
             }
 
             return false;
+        }
+
+        /// <summary>
+        /// Two barrels that meet end to end on one line without entering each other. The
+        /// axial test is the point: a collinear pair has zero perpendicular separation
+        /// whatever it does, so distance alone cannot tell a butt joint from a pipe shoved
+        /// halfway down another one.
+        /// </summary>
+        private static bool IsButtJoint(LiquidPipeMeshBuilder.Capsule left, Vector3 la, Vector3 lb,
+            LiquidPipeMeshBuilder.Capsule right, Vector3 ra, Vector3 rb)
+        {
+            Vector3 spanA = lb - la;
+            Vector3 spanB = rb - ra;
+            if (spanA.sqrMagnitude < 1e-6f || spanB.sqrMagnitude < 1e-6f) return false;
+
+            Vector3 axis = spanA.normalized;
+            Vector3 otherAxis = spanB.normalized;
+            float alignment = Vector3.Dot(axis, otherAxis);
+            if (alignment * alignment < 0.9025f) return false;   // |dot| < 0.95: not one line
+
+            Vector3 offset = ra - la;
+            Vector3 radial = offset - Vector3.Dot(offset, axis) * axis;
+            float radialGap = radial.magnitude;
+            // Same barrel line: the two cross-sections sit on top of each other.
+            if (radialGap > Mathf.Min(left.Radius, right.Radius) * 0.6f) return false;
+
+            float aMin = 0f;
+            float aMax = spanA.magnitude;
+            float bMin = Vector3.Dot(ra - la, axis);
+            float bMax = Vector3.Dot(rb - la, axis);
+            if (bMin > bMax) { float swap = bMin; bMin = bMax; bMax = swap; }
+
+            float shared = Mathf.Min(aMax, bMax) - Mathf.Max(aMin, bMin);
+            return shared <= FlushSeamTolerance;
+        }
+
+        /// <summary>
+        /// Two flange plates meeting on one plane with their faces turned toward each other.
+        /// This is the joint every connected run is made of, and the only plate contact that
+        /// is allowed at all: the normals must oppose (dot at or below -0.95) and the plates
+        /// must be the same joint, within MateTolerance.
+        /// </summary>
+        private static bool IsFlangeSeam(LiquidPipeMeshBuilder.Capsule left, Vector3 la, Quaternion rotation,
+            LiquidPipeVariant variant, int straightLength,
+            LiquidPipeMeshBuilder.Capsule right, Vector3 ra, Object otherOwner)
+        {
+            if (left.Port < 0 || right.Port < 0) return false;
+            Vector3 delta = ra - la;
+            if (delta.sqrMagnitude > MateTolerance * MateTolerance) return false;
+
+            Vector3 myNormal = PortNormalOf(variant, straightLength, left.Port, rotation);
+            Vector3 otherNormal = PortNormalOf(otherOwner, right.Port);
+            if (myNormal.sqrMagnitude < 0.5f || otherNormal.sqrMagnitude < 0.5f) return false;
+            return Vector3.Dot(myNormal, otherNormal) <= OpposingNormalDot;
+        }
+
+        /// <summary>Outward normal of one port of a candidate pose, in world space.</summary>
+        private static Vector3 PortNormalOf(LiquidPipeVariant variant, int straightLength, int port,
+            Quaternion rotation)
+        {
+            var ports = PortsOf(variant, Mathf.Clamp(straightLength,
+                LiquidPipeDefinition.MinStraightSteps, LiquidPipeDefinition.MaxStraightSteps));
+            if (ports == null || port < 0 || port >= ports.Length) return Vector3.zero;
+            return (rotation * ports[port].Normal).normalized;
+        }
+
+        /// <summary>Outward normal of one port of a placed pipe, in world space.</summary>
+        private static Vector3 PortNormalOf(Object owner, int port)
+        {
+            if (owner is WaterPipe water && TryGetPortPose(water, port, out _, out Vector3 waterNormal, out _))
+                return waterNormal;
+            if (owner is GasPipe gas && TryGetPortPose(gas, port, out _, out Vector3 gasNormal, out _))
+                return gasNormal;
+            return Vector3.zero;
+        }
+
+        // ── Cached verdict for a ghost that is re-judged every frame ─────────
+        // A ghost pose is stable between aim changes, so the whole swept test is answered
+        // once per pose. The key carries the topology generation and both pipe registry
+        // counts, so a pipe appearing, moving or being removed re-opens the question without
+        // anybody having to remember to invalidate by hand.
+
+        private struct ClearanceKey
+        {
+            public int stamp;
+            public int pipes;
+            public int variant;
+            public int steps;
+            public int family;
+            public int seated;
+            public long pose;
+        }
+
+        private static int s_clearanceStamp;
+        private static ClearanceKey s_clearanceKey;
+        private static bool s_clearanceBlocked;
+        private static bool s_clearanceValid;
+
+        /// <summary>Bumped by every seam that moves plumbing, so a stale verdict cannot survive it.</summary>
+        public static void NotifyTopologyChanged()
+        {
+            s_clearanceStamp++;
+            s_clearanceValid = false;
+        }
+
+        /// <summary>
+        /// The full clearance verdict - solids along the whole swept body, then pipe against
+        /// pipe - memoised against the pose. Returns true when the pose is free.
+        /// </summary>
+        public static bool ClearanceCached(PipeFamily family, LiquidPipeVariant variant, int straightLength,
+            Vector3 position, Quaternion rotation, int layerMask, Transform selfRoot, bool entrySeated)
+        {
+            var key = new ClearanceKey
+            {
+                stamp = s_clearanceStamp,
+                pipes = WaterPipe.All.Count + GasPipe.All.Count,
+                variant = (int)variant,
+                steps = straightLength,
+                family = (int)family,
+                seated = entrySeated ? 1 : 0,
+                pose = PoseKey(position, rotation),
+            };
+            if (s_clearanceValid
+                && key.stamp == s_clearanceKey.stamp && key.pipes == s_clearanceKey.pipes
+                && key.variant == s_clearanceKey.variant && key.steps == s_clearanceKey.steps
+                && key.family == s_clearanceKey.family && key.seated == s_clearanceKey.seated
+                && key.pose == s_clearanceKey.pose)
+                return !s_clearanceBlocked;
+
+            bool blocked = IsBlocked(family, variant, straightLength, position, rotation,
+                layerMask, selfRoot, null, entrySeated);
+            s_clearanceKey = key;
+            s_clearanceBlocked = blocked;
+            s_clearanceValid = true;
+            return !blocked;
+        }
+
+        /// <summary>Centimetre-quantised pose, so float drift cannot defeat the memo.</summary>
+        private static long PoseKey(Vector3 position, Quaternion rotation)
+        {
+            long x = Mathf.RoundToInt(position.x * 100f);
+            long y = Mathf.RoundToInt(position.y * 100f);
+            long z = Mathf.RoundToInt(position.z * 100f);
+            long qx = Mathf.RoundToInt(rotation.x * 1000f);
+            long qy = Mathf.RoundToInt(rotation.y * 1000f);
+            long qz = Mathf.RoundToInt(rotation.z * 1000f);
+            long qw = Mathf.RoundToInt(rotation.w * 1000f);
+            long hash = x * 73856093L ^ y * 19349663L ^ z * 83492791L;
+            hash = hash * 31L + qx * 2654435761L;
+            hash = hash * 31L + qy * 40503L;
+            hash = hash * 31L + qz * 12289L;
+            hash = hash * 31L + qw * 40961L;
+            return hash;
         }
 
         /// <summary>Furthest any capsule of a fitting reaches from its own origin, radius included.</summary>

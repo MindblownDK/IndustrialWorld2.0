@@ -119,6 +119,8 @@ namespace VoxelEngine.Fluids
             All.Remove(this);
             if (_gridBlock != null) GridLiquidNetwork.ForgetPipe(_gridBlock);
             GridLiquidNetwork.Instance?.SetDirty();
+            VoxelEngine.Maritime.ManifoldBundles.NotifySevered(this);
+            PipeSnap.NotifyTopologyChanged();
         }
 
         private void OnDestroy()

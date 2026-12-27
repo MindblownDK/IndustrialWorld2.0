@@ -1,9 +1,37 @@
 # IndustrialCrusaders — Changelog
 
 **Branch:** `Dev`  
-**Current Version:** `21.5.0`
+**Current Version:** `21.6.0`
 
 All release notes are maintained here so `Roadmap.md` remains focused on planned work and execution status.
+
+### [21.6.0] Pipe Clearance That Tells the Truth, and Hoses That Dress a Real Connection
+
+**Type:** MINOR (save-compatible). Two things that were only ever half true are now true: a pipe can no longer be placed inside another pipe, and a pipe that terminates on an engine, tank or multi-port machine gets the hose, collar and bolted plates that joint always implied. No new serialised field, so an existing save reloads as it is.
+
+#### Fixed
+
+- **A green ghost that placed a pipe halfway inside another pipe.** The playtest screenshot showed a `[B] FLUID PIPE - STRAIGHT [1 m]` ghost sitting green while collinear with a placed glass run, its rear flange mid-barrel, one half-metre step along the same axis. Three separate holes lined up to allow it, and all three were in the clearance path rather than in the ghost art:
+  1. **The tank-socket branch never asked the question.** In `GridSystem/GridBuilder` the detail-lattice socket branch (`TryGetGridTankVariablePortSnap` -> `HandlePrecisionAttachment`) marked the ghost `valid` from the socket's own facing verdict and never called `PipeFitsAt` at all, so on a tank face the sweep the clearance test performs was never entered.
+  2. **When it did run, it skipped the entry capsule and granted an unnamed mate.** `PipeFitsAt` called `PipeSnap.OverlapsPipe` with `entrySeated: true` and `mate == null`: the flag suppressed the capsule at the entry port - exactly the capsule that would have hit the neighbouring barrel - and the null mate still produced a carve-out, so a run was excused a penetration without the test ever knowing *which* pipe it was mated to.
+  3. **The capsule test had no collinear case.** `OverlapsPipe` measured capsule-to-capsule `SegmentDistance` against the sum of the two radii. A run on the *same* axis, shifted half a cell, has its rear flange inside the neighbour's barrel while its own axis is nearly parallel, so the closest-approach figure stayed just above the radius sum and the overlap read clean.
+- **Contact is now geometric instead of positional.** `Fluids/PipeSnap` accepts exactly two legal contacts and refuses everything else: a **butt joint** (axes collinear within `0.95`, radial offset under `0.6` of the smaller radius, shared axial length under `FlushSeamTolerance` = 2 cm) or a **flange seam** (both capsules carry a port index, plate centres within `MateTolerance` = 14 cm, the two port normals opposing within `OpposingNormalDot` = -0.95). Any collinear telescoping, half-cell shift, side stab or T-penetration returns false.
+- **The ghost says why.** A blocked socket ghost draws its ring red and the commit is refused with `BLOCKED - PIPE OVERLAP` instead of silently placing.
+
+#### Added
+
+- **Manifold hose bundles (stage 4), `Maritime/ManifoldBundles`.** A pipe that terminates on a custom engine, a liquid or gas tank, a farm, a biofarm, an H2O2 generator, a cryobed or an exhaust runs its last hand-span as a real bundle: a swept flex line between the pipe's open flange and the machine's own fitting, a bolted circular mounting plate and a dark gasket ring at **both** ends, and a stainless clamp at each shoulder. Every line is drawn over the existing Bishop-frame swept-cubic tube, so a bend is a real arc with an outward normal and no pinch.
+- **The service decides the hardware.** Fuels (HFO, Diesel, Marine Gas Oil, Biofuel, Liquid Fuel, Kerosene, Gasoline, LPG) draw as an armored line with muted amber-ochre collars into a fuel-rail or injector-manifold fitting; Water and Marine Engine Coolant draw as a steel-blue or desaturated-teal line into a heat-exchanger or cooling-manifold boss; gas services draw as a braided slate and silver-cyan line into an intake-plenum or gas-manifold boss. A line with no fluid in it yet takes a neutral slate.
+- **Parallel lines get lanes.** Lines converging on one block are offset along a tangent lane and share the clamp plate, so a fuel main, its return and a coolant pair sit beside each other instead of clipping through one another.
+- **A socket carries one pipe.** Once a `Port_LiquidIO_*` or `Port_GasIO_*` socket is mated, `TryGetGridTankVariablePortSnap` returns `This socket already carries a pipe`, so only the placed pipe's far open flange remains a snap target - the socket cannot be used to stack a second run into the first.
+
+#### Changed
+
+- **One cached verdict per pose.** `PipeSnap.ClearanceCached` memoises the full solid plus swept answer keyed on the quantised pose, the lattice layer mask and a topology stamp, so a ghost that is not moving costs one dictionary lookup per frame and a topology event - a placement, a removal, a shape change - is the only thing that invalidates it. Nothing was added to `PipeFlowDriver`: the driver's steady state is still zero overlap queries, zero component lookups and zero allocations, and no `Update()` was introduced anywhere in this round.
+- **Bundles are built on events, not frames.** `Maritime/ManifoldBundles` rebuilds only from the topology seam (`Networks/PipeVisualBuilder.NotifyTopologyChanged`), a fluid-type change, a block release or a sever, deduplicated to one rebuild per block per event; a damaged pipe calls `NotifySevered` and tears down only its own line. Materials come from `LiquidPipeMeshBuilder.GetSharedMaterials`, so a bundle owns no material instance, and clamps and collars neither cast nor receive shadows.
+- **Ownership stays single.** `Fluids/PipeSnap` is the only place a contact is judged, `Networks/PipeVisualBuilder` is the only place a topology change is announced, and `Maritime/ManifoldBundles` is the only place a bundle exists. No second clearance test and no second topology walk were introduced.
+
+---
 
 ### [21.5.0] Fluid-Driven Engine Power: Fuel Grades, Coolant Bands and a Real Thermal Ceiling
 

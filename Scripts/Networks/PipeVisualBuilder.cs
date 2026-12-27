@@ -113,6 +113,13 @@ namespace VoxelEngine.Networks
             }
             for (int i = 0; i < s_builderScratch.Count; i++)
                 s_builderScratch[i].RequestTopologyRefresh();
+
+            // 21.6.0 — the seam that re-dresses a pipe also re-dresses the hose ending on the
+            // machine it is plumbed to, and re-opens the cached pipe clearance verdict. One
+            // topology event, one owner for each answer.
+            VoxelEngine.Fluids.PipeSnap.NotifyTopologyChanged();
+            VoxelEngine.Maritime.ManifoldBundles.NotifyTopologyChanged(changedPosition,
+                influenceRadius > 0f ? influenceRadius : DefaultTopologyInfluenceRadius);
         }
 
         // ── Legacy compat / visual toggles ───────────────────────────

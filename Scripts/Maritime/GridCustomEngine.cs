@@ -434,6 +434,8 @@ namespace VoxelEngine.Maritime
 
         private void OnDisable()
         {
+            // 21.6.0 — the bundle is instanced geometry owned by this block: it goes with it.
+            ManifoldBundles.Release(this);
             Active.Remove(this);
             DestroyVisual();
             if (_lastWasteReported > 0f)

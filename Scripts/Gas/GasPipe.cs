@@ -123,6 +123,8 @@ namespace VoxelEngine.Gas
             All.Remove(this);
             GasNetwork.Instance?.Unregister(this);
             GridGasNetwork.Instance?.SetDirty();
+            VoxelEngine.Maritime.ManifoldBundles.NotifySevered(this);
+            VoxelEngine.Fluids.PipeSnap.NotifyTopologyChanged();
         }
 
         private void OnDestroy()

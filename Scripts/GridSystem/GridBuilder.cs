@@ -1640,11 +1640,30 @@ namespace VoxelEngine.GridSystem
                     ShowPrecisionLattice(grid, tankHostStructuralPos, tankFaceAxis);
                     Vector3 worldPos = grid.transform.TransformPoint(tankAnchorLocal);
                     Quaternion rotation = grid.transform.rotation * Quaternion.Euler(_rotSteps.x * 90f, _rotSteps.y * 90f, _rotSteps.z * 90f);
-                    ShowGhost(item, worldPos, rotation, valid: true);
-                    ShowGhostPortRingForBlockColor(hitBlock, tankPortLocalPos, tankPortOutLocal, GridTankVariablePorts.ColorFor(tankPortFamily));
+                    // 21.6.0 — this ghost used to be stamped valid no matter what, and the
+                    // commit was gated on the detail cell alone. The seat cell is a different
+                    // half-metre cell from the pipe already on that socket, so a second pipe
+                    // could be seated with its rear flange halfway down the first one while
+                    // the preview read green. The verdict is now the same swept-volume rule
+                    // the world path uses, memoised against the ghost pose.
+                    bool pipeFits = PipeFitsAt(family, worldPos, rotation, hitBlock);
+                    if (!pipeFits)
+                    {
+                        s_portCapBlocked = true;
+                        s_portCapReason = "That socket already carries a pipe, or the run would telescope into one.";
+                        s_portCapPipeFamily = family == PipeFamily.Gas ? "Gas" : "Liquid";
+                    }
+                    ShowGhost(item, worldPos, rotation, valid: pipeFits);
+                    ShowGhostPortRingForBlockColor(hitBlock, tankPortLocalPos, tankPortOutLocal,
+                        pipeFits ? GridTankVariablePorts.ColorFor(tankPortFamily) : Color.red);
 
                     if (GameSettings.WasPressed(InputAction.Build))
                     {
+                        if (!pipeFits)
+                        {
+                            VoxelEngine.UI.BuildFeedbackHud.Show("Placement Blocked", "BLOCKED - PIPE OVERLAP", item.icon, Color.red);
+                            return;
+                        }
                         bool commitSnapped = TryGetGridTankVariablePortSnap(grid, hitBlock, family, hit, true,
                             out string commitFeedback,
                             out Vector3Int cPrec, out Vector3Int cHost, out Vector3Int cFace,
@@ -2055,6 +2074,18 @@ namespace VoxelEngine.GridSystem
             portLocalPos = targetBlock.transform.InverseTransformPoint(portWorld);
             portOutLocal = targetBlock.transform.InverseTransformDirection(outWorld).normalized;
             if (portOutLocal.sqrMagnitude < 0.0001f) portOutLocal = Vector3.up;
+
+            // 21.6.0 — a port that already has a pipe flange seated on it offers nothing. It
+            // is a joint, not a socket: only the placed pipe's own far open flange stays
+            // available to extend the run from.
+            if (VoxelEngine.Fluids.PipeSnap.IsPortMated(portWorld, null))
+            {
+                feedback = "This socket already carries a pipe";
+                s_portCapBlocked = true;
+                s_portCapReason = feedback;
+                s_portCapPipeFamily = tankFamily == GridTankPortFamily.Gas ? "Gas" : "Liquid";
+                return false;
+            }
 
             if (commit)
             {
@@ -2822,11 +2853,10 @@ namespace VoxelEngine.GridSystem
         {
             var variant = VoxelEngine.Fluids.LiquidPipeSelection.Variant;
             int steps = VoxelEngine.Fluids.LiquidPipeSelection.StraightLength;
-            Object mate = null;
-            if (VoxelEngine.Fluids.PipeSnap.IsBlocked(family, variant, steps, position, rotation,
-                    ~0, host != null ? host.transform : null, mate, true)) return false;
-            return !VoxelEngine.Fluids.PipeSnap.OverlapsPipe(family, variant, steps, position,
-                rotation, mate, true);
+            // Cached against the pose: a held ghost re-asks this every frame, and the answer
+            // cannot change until the pose, the shape or the pipe count does.
+            return VoxelEngine.Fluids.PipeSnap.ClearanceCached(family, variant, steps, position, rotation,
+                ~0, host != null ? host.transform : null, true);
         }
 
         private bool TryFindNearestNamedPort(Transform root, string[] names, Vector3 hitPoint, out Transform port)

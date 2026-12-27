@@ -1122,7 +1122,7 @@ namespace VoxelEngine.Maritime
         /// with arc-length uniform resampling — guarantees constant circular cross-section
         /// with ZERO twist, compression, or pinching on sharp or vertical bends.
         /// </summary>
-        private static Mesh MakeSweptCubic(Vector3 p0, Vector3 p1, Vector3 p2, Vector3 p3,
+        internal static Mesh MakeSweptCubic(Vector3 p0, Vector3 p1, Vector3 p2, Vector3 p3,
             float radius, int steps = 18, int sides = 14, bool capEnds = true)
         {
             // Oversample curve to build cumulative arc-length table for even spacing
