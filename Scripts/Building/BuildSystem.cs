@@ -220,6 +220,14 @@ namespace VoxelEngine.Building
         /// is blocked with a message instead of silently falling through to a free
         /// detail-lattice pipe (which would bypass the per-engine cap).</summary>
         private static bool s_portCapBlocked;
+        // Set by the ghost when a socket seat would leave the run's body INSIDE the block it is
+        // being plugged into (a wheel rotation can point a pipe into a tank). The click reads it,
+        // so a red ghost is also a refused click.
+        private static bool s_socketBodyInside;
+        // Set by the ghost when the run's body would stand inside the block it is aimed at, on a
+        // seat that is not a socket: a machine or tank is a hollow volume, so having nothing for
+        // the swept solid probe to hit inside it is not the same as having room in there.
+        private static bool s_pipeBodyInsideHost;
         private static string s_portCapReason;
         private static string s_portCapPipeFamily;
         private static int s_previewPortService;
@@ -496,6 +504,12 @@ namespace VoxelEngine.Building
         private PlacementRefusal _lastRefusalHinted = PlacementRefusal.None;
         private float _nextRefusalHint;
         private const float RefusalHintCooldown = 6f;
+        // A forced refusal (a discrete click that failed) still may not repeat the SAME card
+        // more than once per 1.5 s: six clicks on a blocked joint used to stack six identical
+        // cards, which read as six different problems.
+        private PlacementRefusal _lastForcedRefusal = PlacementRefusal.None;
+        private float _nextForcedRefusal;
+        private const float RefusalRepeatCooldown = 1.5f;
 
         private static string RefusalTitle(PlacementRefusal reason) => reason switch
         {
@@ -527,6 +541,9 @@ namespace VoxelEngine.Building
         private void ShowPlacementRefusal(BlockItem block, PlacementRefusal reason, bool force)
         {
             if (reason == PlacementRefusal.None) return;
+            if (reason == _lastForcedRefusal && Time.unscaledTime < _nextForcedRefusal) return;
+            _lastForcedRefusal = reason;
+            _nextForcedRefusal = Time.unscaledTime + RefusalRepeatCooldown;
             if (!force)
             {
                 if (reason == _lastRefusalHinted && Time.unscaledTime < _nextRefusalHint) return;
@@ -824,7 +841,12 @@ namespace VoxelEngine.Building
                 s_portCapBlocked = false;
                 s_portCapReason = null;
                 s_portCapPipeFamily = null;
-                Vector3Int precisionPos, hostStructuralPos, faceAxis;
+                s_socketBodyInside = false;
+                s_pipeBodyInsideHost = false;
+                // Initialised: the port-cap branch below legitimately leaves the lattice cells
+                // alone, and a declared-but-unassigned out target reached from that branch is a
+                // CS0165 at every later read.
+                Vector3Int precisionPos = default, hostStructuralPos = default, faceAxis = default;
                 Vector3 ghostPortWorldPos = default; Vector3 ghostPortOutWorld = default;
                 bool showGhostPort = false;
                 Color ghostPortColor = Color.white;
@@ -837,6 +859,13 @@ namespace VoxelEngine.Building
                 bool snappedToPipeEnd = TryResolveGridPipeEndPose(block, targetGrid, hit,
                     out VoxelEngine.Fluids.PipeSnap.PipePose pipePose, out Vector3Int pipeCell,
                     out Vector3Int pipeHostCell, out Vector3 pipeAnchorLocal);
+                if (!snappedToPipeEnd)
+                    // A pipe is 0.25 m across and a hull collider is not: aiming at a flange
+                    // usually hits the plating BEHIND it. Ask the registry for the nearest open
+                    // flange to the aim point anyway, so a missed ray can never fall through to
+                    // the 0.5 m lattice and seat the pipe inside its neighbour.
+                    snappedToPipeEnd = TryResolveGridPipeEndPoseFromAim(block, targetGrid, hit,
+                        out pipePose, out pipeCell, out pipeHostCell, out pipeAnchorLocal);
 
                 Vector3Int socketCell = default;
                 Vector3Int socketHostCell = default;
@@ -890,8 +919,16 @@ namespace VoxelEngine.Building
                     validPrecision = pipePose.Valid && PipeCellFree(targetGrid, pipeCell);
                 else if (snappedToPort) validPrecision = true;
                 else if (IsAimedAtPipe(hit, out _)) validPrecision = false;
-                else validPrecision = UnifiedGridTopology.TryGetDetailPlacement(
-                    targetGrid, hit, out precisionPos, out hostStructuralPos, out faceAxis);
+                else
+                {
+                    validPrecision = UnifiedGridTopology.TryGetDetailPlacement(
+                        targetGrid, hit, out precisionPos, out hostStructuralPos, out faceAxis);
+                    // ...and then the same swept clearance the seated pose gets. A lattice cell
+                    // that reads free because it is an EMPTY cell can still be one a pipe already
+                    // occupies. That gap is what let a grid ghost glow green while sitting half a
+                    // metre inside a placed run - cell occupancy is not clearance.
+                    if (validPrecision) validPrecision = PipeLatticePoseClear(block, targetGrid, precisionPos);
+                }
                 ShowPrecisionLattice(targetGrid, hostStructuralPos, faceAxis);
 
                 var pipeVisual = _ghost.GetComponentInChildren<VoxelEngine.Networks.PipeVisualBuilder>(true);
@@ -910,17 +947,64 @@ namespace VoxelEngine.Building
                     ? pipePose.Rotation
                     : targetGrid.transform.rotation
                         * Quaternion.Euler(_rotSteps.x * 90f, _rotSteps.y * 90f, _rotSteps.z * 90f);
+
+                // A socket seat answers one question - is the mouth free - and the sweep behind it
+                // excludes the socket's own block. So the wheel could roll a pipe until its body
+                // sat inside the tank and the ghost stayed green. The body has to leave the socket
+                // face, on the rotation the click will actually use.
+                if (snappedToPort && !snappedToPipeEnd)
+                {
+                    var socketFamily = PipeFamilyOf(block);
+                    if (socketFamily.HasValue)
+                    {
+                        // The socket's own outward when the snap published one, else the face the
+                        // ray hit: either way the run's body has to leave that plane, on the
+                        // rotation the click will use. Without this, rolling the wheel points the
+                        // barrel into the block and the ghost stays green.
+                        bool havePortOut = ghostPortOutWorld.sqrMagnitude > 1e-6f;
+                        Vector3 planePoint = havePortOut ? ghostPortWorldPos : hit.point;
+                        Vector3 planeOut = havePortOut ? ghostPortOutWorld : hit.normal;
+                        if (!VoxelEngine.Fluids.PipeSnap.BodyClearsSocketPlane(socketFamily.Value,
+                                VoxelEngine.Fluids.LiquidPipeSelection.Variant,
+                                Mathf.Clamp(VoxelEngine.Fluids.LiquidPipeSelection.StraightLength,
+                                    VoxelEngine.Fluids.LiquidPipeDefinition.MinStraightSteps,
+                                    VoxelEngine.Fluids.LiquidPipeDefinition.MaxStraightSteps),
+                                worldPosition, worldRotation, planePoint, planeOut))
+                        {
+                            s_socketBodyInside = true;
+                            validPrecision = false;
+                        }
+                    }
+                }
+
+                // 21.6.3 — A MACHINE IS A VOLUME, NOT A SHELL. A hull tank is hollow: the swept
+                // solid probe walks the run's own capsule volume and finds nothing at all in a
+                // tank's belly, so a pipe laid inside one read green and the click dropped it in
+                // there. The block's own bounds are the answer, and they are the one thing that
+                // does not care how the hull is cut up. (The socket seat is judged by the plane
+                // test above instead: its mouth plate legitimately sits ON the surface.)
+                if (validPrecision && !snappedToPipeEnd && !snappedToPort
+                    && PipeBodyInsideHost(hit, block, worldPosition, worldRotation))
+                {
+                    s_pipeBodyInsideHost = true;
+                    validPrecision = false;
+                }
+
                 _ghost.transform.SetPositionAndRotation(worldPosition, worldRotation);
                 ConfigurePipeGhostConnection(block, targetGrid, worldPosition, GridSize.Small.CellSize());
                 ApplyGhostMaterialIfChanged(validPrecision ? _ghostMaterialValid : _ghostMaterialInvalid);
                 if (!validPrecision && !s_portCapBlocked)
                     ShowPlacementRefusal(block,
-                        snappedToPipeEnd ? PlacementRefusal.PipeOverlap : PlacementRefusal.NotOnMachineFace,
+                        s_pipeBodyInsideHost
+                            ? PlacementRefusal.PipeBlocked
+                            : snappedToPipeEnd || _latticePipeOverlap
+                                ? PlacementRefusal.PipeOverlap
+                                : PlacementRefusal.NotOnMachineFace,
                         force: false);
 #if UNITY_EDITOR
-                VoxelEngine.Fluids.PipeSnap.PipeSnapDiagnostics.Report(snappedToPipeEnd, in pipePose,
-                    hit.collider != null ? hit.collider.GetComponentInParent<VoxelEngine.Fluids.WaterPipe>() : null,
-                    VoxelEngine.Fluids.LiquidPipeSelection.Variant,
+                IsAimedAtPipe(hit, out Component ghostAimedPipe);
+                VoxelEngine.Fluids.PipeSnap.PipeSnapDiagnostics.Report(true, snappedToPipeEnd, in pipePose,
+                    ghostAimedPipe, VoxelEngine.Fluids.LiquidPipeSelection.Variant,
                     VoxelEngine.Fluids.LiquidPipeSelection.StraightLength, worldPosition, worldRotation);
 #endif
 
@@ -3160,6 +3244,13 @@ namespace VoxelEngine.Building
             {
                 bool snappedToPort = TryGetMaritimePortSnap(grid, item, hit, aimRay, commit: true,
                     out precisionPos, out hostStructuralPos, out _, out Vector3 anchorLocal, out string portFeedback);
+                if (snappedToPort && s_socketBodyInside)
+                {
+                    VoxelEngine.UI.BuildFeedbackHud.Show("Placement Blocked",
+                        "That run would sit inside the block: rotate it to leave the socket",
+                        item.icon, item.iconTint);
+                    return false;
+                }
                 // The engine already has its fill of this service — refuse the placement
                 // outright (with a message) instead of dropping a free pipe that would
                 // sneak past the per-engine cap.
@@ -3173,6 +3264,30 @@ namespace VoxelEngine.Building
                 if (!snappedToPort
                     && !UnifiedGridTopology.TryGetDetailPlacement(grid, hit,
                         out precisionPos, out hostStructuralPos, out _)) return false;
+                // Same hard rule as the ghost: an empty cell is not a clear cell. Without this
+                // the ghost could refuse while the click still dropped the pipe inside the run.
+                if (!snappedToPort && !PipeLatticePoseClear(item, grid, precisionPos))
+                {
+                    VoxelEngine.UI.BuildFeedbackHud.Show("Placement Blocked",
+                        "This run would cross another pipe there", item.icon, item.iconTint);
+                    return false;
+                }
+                // The ghost's verdict, asked again by the click. A red ghost that still drops
+                // is the one failure mode this whole file exists to prevent.
+                if (!snappedToPort)
+                {
+                    float hostCell = GridSize.Small.CellSize();
+                    Vector3 cellWorld = grid.transform.TransformPoint((Vector3)precisionPos * hostCell);
+                    Quaternion cellRotation = grid.transform.rotation
+                        * Quaternion.Euler(_rotSteps.x * 90f, _rotSteps.y * 90f, _rotSteps.z * 90f);
+                    if (PipeBodyInsideHost(hit, item, cellWorld, cellRotation))
+                    {
+                        VoxelEngine.UI.BuildFeedbackHud.Show("Placement Blocked",
+                            "That run would sit inside the machine: aim at a free face",
+                            item.icon, item.iconTint);
+                        return false;
+                    }
+                }
                 if (snappedToPort) seatAnchorLocal = anchorLocal;
 
                 // A freshly installed variable service port announces itself; a rejected
@@ -3352,6 +3467,79 @@ namespace VoxelEngine.Building
         /// grid. False (and nothing changes) when the aim is not a pipe aim at all - the
         /// machine-socket snap and the Detail lattice then run exactly as they always did.
         /// </summary>
+        /// <summary>
+        /// The same seat, resolved from the AIM POINT against the registry instead of from what
+        /// the ray happened to hit. Aiming at a flange on a hull hits the plating behind it nine
+        /// times out of ten, and the old code treated "the ray did not hit a pipe" as "there is no
+        /// pipe here" and fell through to the 0.5 m lattice.
+        /// </summary>
+        private bool TryResolveGridPipeEndPoseFromAim(BlockItem item, GridEntity grid, RaycastHit hit,
+            out VoxelEngine.Fluids.PipeSnap.PipePose pose, out Vector3Int precisionPos,
+            out Vector3Int hostStructuralPos, out Vector3 anchorLocal)
+        {
+            pose = default;
+            precisionPos = default;
+            hostStructuralPos = default;
+            anchorLocal = default;
+            var family = PipeFamilyOf(item);
+            if (!family.HasValue || grid == null) return false;
+
+            int rollSteps = _rotSteps.x + _rotSteps.y + _rotSteps.z;
+            var variant = VoxelEngine.Fluids.LiquidPipeSelection.Variant;
+            int steps = Mathf.Clamp(VoxelEngine.Fluids.LiquidPipeSelection.StraightLength,
+                VoxelEngine.Fluids.LiquidPipeDefinition.MinStraightSteps,
+                VoxelEngine.Fluids.LiquidPipeDefinition.MaxStraightSteps);
+
+            // aimed: null - the registry scan is the whole point of this entry point.
+            if (!VoxelEngine.Fluids.PipeSnap.TryResolvePipePose(family.Value, variant, steps, hit.point,
+                    null, rollSteps, ~0, transform.root, out pose)) return false;
+            if (pose.Mode != VoxelEngine.Fluids.PipeSnap.PipeSnapMode.PipeEnd) return false;
+
+            var mateComponent = pose.Mate as Component;
+            GridBlock mateBlock = mateComponent != null
+                ? mateComponent.GetComponentInParent<GridBlock>()
+                : null;
+            if (mateBlock == null || mateBlock.Grid != grid) return false;
+
+            float cell = GridSize.Small.CellSize();
+            anchorLocal = grid.transform.InverseTransformPoint(pose.Position);
+            precisionPos = new Vector3Int(
+                Mathf.RoundToInt(anchorLocal.x / cell),
+                Mathf.RoundToInt(anchorLocal.y / cell),
+                Mathf.RoundToInt(anchorLocal.z / cell));
+            hostStructuralPos = mateBlock.IsPrecisionAttachment
+                ? mateBlock.PrecisionHostGridPos
+                : mateBlock.GridPos;
+            return true;
+        }
+
+        private bool _latticePipeOverlap;
+
+        /// <summary>
+        /// The swept clearance of a lattice pose, for the grid ghost that did NOT seat on a flange.
+        /// Ground and hull now answer "would this body cross a pipe?" with the same call; the only
+        /// difference is which system asked.
+        /// </summary>
+        private bool PipeLatticePoseClear(BlockItem item, GridEntity grid, Vector3Int precisionPos)
+        {
+            _latticePipeOverlap = false;
+            var family = PipeFamilyOf(item);
+            if (!family.HasValue || grid == null) return true;
+
+            int rollSteps = _rotSteps.x + _rotSteps.y + _rotSteps.z;
+            var variant = VoxelEngine.Fluids.LiquidPipeSelection.Variant;
+            int steps = Mathf.Clamp(VoxelEngine.Fluids.LiquidPipeSelection.StraightLength,
+                VoxelEngine.Fluids.LiquidPipeDefinition.MinStraightSteps,
+                VoxelEngine.Fluids.LiquidPipeDefinition.MaxStraightSteps);
+            Vector3 worldPosition = grid.transform.TransformPoint((Vector3)precisionPos * GridSize.Small.CellSize());
+            Quaternion worldRotation = grid.transform.rotation
+                * Quaternion.Euler(_rotSteps.x * 90f, _rotSteps.y * 90f, _rotSteps.z * 90f);
+            bool clear = VoxelEngine.Fluids.PipeSnap.ClearanceCached(family.Value, variant, steps,
+                worldPosition, worldRotation, ~0, transform.root, false, null);
+            _latticePipeOverlap = !clear;
+            return clear;
+        }
+
         private bool TryResolveGridPipeEndPose(BlockItem item, GridEntity grid, RaycastHit hit,
             out VoxelEngine.Fluids.PipeSnap.PipePose pose, out Vector3Int precisionPos,
             out Vector3Int hostStructuralPos, out Vector3 anchorLocal)
@@ -3403,6 +3591,135 @@ namespace VoxelEngine.Building
             if (grid == null) return false;
             var layer = grid.PrecisionAttachments;
             return layer == null || layer.CanPlace(precisionPos);
+        }
+
+        // ---------- "a machine is a volume, not a shell" ----------
+
+        /// <summary>What a placed block offers the volume rule: its extent, and whether it takes pipe.</summary>
+        private struct HostVolume
+        {
+            public Bounds Bounds;
+            /// <summary>True when the hierarchy publishes a fluid port: a tank or a machine.</summary>
+            public bool Machine;
+        }
+
+        private static readonly System.Collections.Generic.Dictionary<Transform, HostVolume> s_hostBounds =
+            new System.Collections.Generic.Dictionary<Transform, HostVolume>(32);
+        private static readonly System.Collections.Generic.List<Vector3> s_bodyProbe =
+            new System.Collections.Generic.List<Vector3>(8);
+
+        /// <summary>
+        /// The volume a placed block occupies: its solid colliders unioned, or its renderers when
+        /// the colliders are triggers. Cached per block, because a ghost asks this every frame and
+        /// a placed hull does not move. A machine bulkhead made of thirty thin plates is still one
+        /// volume, and that volume is what a pipe may not stand inside.
+        /// </summary>
+        private static bool HostBounds(Transform root, out HostVolume volume)
+        {
+            volume = default;
+            if (root == null) return false;
+            if (s_hostBounds.TryGetValue(root, out HostVolume cached))
+            {
+                if (root != null && cached.Bounds.size.sqrMagnitude > 1e-6f) { volume = cached; return true; }
+                s_hostBounds.Remove(root);
+            }
+            Bounds bounds = default;
+            if (s_hostBounds.Count > 512) s_hostBounds.Clear();
+
+            bool any = false;
+            var colliders = root.GetComponentsInChildren<Collider>(true);
+            for (int i = 0; i < colliders.Length; i++)
+            {
+                if (colliders[i] == null || colliders[i].isTrigger || !colliders[i].enabled) continue;
+                if (!any) { bounds = colliders[i].bounds; any = true; }
+                else bounds.Encapsulate(colliders[i].bounds);
+            }
+            if (!any)
+            {
+                var renderers = root.GetComponentsInChildren<Renderer>(true);
+                for (int i = 0; i < renderers.Length; i++)
+                {
+                    if (renderers[i] == null || !renderers[i].enabled) continue;
+                    if (!any) { bounds = renderers[i].bounds; any = true; }
+                    else bounds.Encapsulate(renderers[i].bounds);
+                }
+            }
+            if (!any || bounds.size.sqrMagnitude <= 1e-6f) return false;
+            volume = new HostVolume
+            {
+                Bounds = bounds,
+                // A machine or a tank is the thing this rule is about. Hull plating is a block
+                // too, and the Detail lattice deliberately puts pipes in cells that share its
+                // volume, so a block that publishes no fluid port is left to the solid probe.
+                Machine = root.GetComponentInChildren<VoxelEngine.Maritime.MaritimePortFacing>(true) != null
+                    || root.GetComponentInChildren<VoxelEngine.Maritime.MaritimeVariablePorts>(true) != null
+                    || root.GetComponentInChildren<VoxelEngine.GridSystem.GridTankVariablePorts>(true) != null,
+            };
+            s_hostBounds[root] = volume;
+            return true;
+        }
+
+        /// <summary>
+        /// True when any part of the held run would stand inside the volume of the block it is
+        /// being placed against. This is the guard a swept collider probe cannot be: a tank is
+        /// hollow, so the inside of one contains nothing for that probe to hit, and a pipe laid
+        /// in a hull tank's belly therefore passed every collider test there is. The hull's own
+        /// bounds have no such gap. Grinding the box in by two centimetres keeps trim, brackets
+        /// and paint from being mistaken for the vessel itself.
+        /// </summary>
+        private static bool PipeBodyInsideHost(RaycastHit hit, BlockItem block, Vector3 worldPos,
+            Quaternion worldRot)
+        {
+            var family = PipeFamilyOf(block);
+            if (!family.HasValue || hit.collider == null) return false;
+
+            var hitGridBlock = hit.collider.GetComponentInParent<VoxelEngine.GridSystem.GridBlock>();
+            var hitPlacedBlock = hitGridBlock == null ? hit.collider.GetComponentInParent<PlacedBlock>() : null;
+            Transform host = hitGridBlock != null ? hitGridBlock.transform
+                : hitPlacedBlock != null ? hitPlacedBlock.transform
+                : null;
+            // Terrain, a bare hull plate or a prop has no machine volume to stand inside: the
+            // swept solid probe already owns that question.
+            return PipeBodyInsideHost(family.Value, host, worldPos, worldRot);
+        }
+
+        /// <summary>
+        /// The same host-volume test, by family and block root, so `GridSystem/GridBuilder` can
+        /// ask it too: a hull ghost and a world ghost are judged by one rule.
+        /// </summary>
+        public static bool PipeBodyInsideHost(VoxelEngine.Maritime.PipeFamily family, Transform host,
+            Vector3 worldPos, Quaternion worldRot)
+        {
+            if (host == null) return false;
+            if (!HostBounds(host, out HostVolume volume) || !volume.Machine) return false;
+            Bounds bounds = volume.Bounds;
+            bounds.Expand(-0.02f);
+            if (bounds.size.x <= 0f || bounds.size.y <= 0f || bounds.size.z <= 0f) return false;
+
+            var variant = VoxelEngine.Fluids.LiquidPipeSelection.Variant;
+            int steps = Mathf.Clamp(VoxelEngine.Fluids.LiquidPipeSelection.StraightLength,
+                VoxelEngine.Fluids.LiquidPipeDefinition.MinStraightSteps,
+                VoxelEngine.Fluids.LiquidPipeDefinition.MaxStraightSteps);
+            var caps = VoxelEngine.Fluids.LiquidPipeMeshBuilder.CapsuleSet(family, variant, steps);
+            if (caps == null) return false;
+
+            // Five samples per capsule: the two ends, the middle and two quarter points. A
+            // segment can cross a convex box with both ends outside it, so the ends alone are
+            // not an answer.
+            for (int i = 0; i < caps.Length; i++)
+            {
+                Vector3 a = worldPos + worldRot * caps[i].A;
+                Vector3 b = worldPos + worldRot * caps[i].B;
+                s_bodyProbe.Clear();
+                s_bodyProbe.Add(a);
+                s_bodyProbe.Add(Vector3.Lerp(a, b, 0.25f));
+                s_bodyProbe.Add(Vector3.Lerp(a, b, 0.5f));
+                s_bodyProbe.Add(Vector3.Lerp(a, b, 0.75f));
+                s_bodyProbe.Add(b);
+                for (int k = 0; k < s_bodyProbe.Count; k++)
+                    if (bounds.Contains(s_bodyProbe[k])) return true;
+            }
+            return false;
         }
 
         /// <summary>The fluid pipe under the crosshair, if the ray hit one.</summary>
@@ -3485,6 +3802,7 @@ namespace VoxelEngine.Building
             precisionPos = best.PrecisionGridPos + faceAxis;
             hostStructuralPos = best.PrecisionHostGridPos;
 
+            bool seatResolved = false;
             int chainRoll = _rotSteps.x + _rotSteps.y + _rotSteps.z;
             var chainVariant = VoxelEngine.Fluids.LiquidPipeSelection.Variant;
             int chainSteps = Mathf.Clamp(VoxelEngine.Fluids.LiquidPipeSelection.StraightLength,
@@ -3513,6 +3831,7 @@ namespace VoxelEngine.Building
                         Mathf.RoundToInt(chainLocal.z / chainCell));
                     seatWorld = chainPose.Position;
                     seatRotation = chainPose.Rotation;
+                    seatResolved = true;
                     if (!chainPose.Valid)
                     {
                         canPlace = false;
@@ -3523,6 +3842,10 @@ namespace VoxelEngine.Building
 
             var layer = grid.PrecisionAttachments;
             bool free = layer == null || layer.CanPlace(precisionPos);
+            // The chain ghost falls back to a lattice cell when the aimed run has no open flange
+            // in reach. That cell is an OCCUPANCY answer, not a clearance one, so ask PipeSnap
+            // before the ghost promises a green ghost it cannot honour on click.
+            if (free && !seatResolved) free = PipeLatticePoseClear(item, grid, precisionPos);
             if (free)
             {
                 // Chained cells must not dive into a structural block (mirrors the
@@ -3564,6 +3887,15 @@ namespace VoxelEngine.Building
 
             ComputePlacementPoseCore(hit, block, out pos, out rot);
             RefineStaticPose(hit, block, ref pos, ref rot);
+
+            // 21.6.3 — a pipe aimed at a machine is judged against the machine's VOLUME, not
+            // against its surfaces (see PipeBodyInsideHost). Remembered against this exact pose,
+            // because the clearance call that follows has no raycast and a pattern cell dragged
+            // somewhere else must not inherit this aim's verdict.
+            _pipeBodyInsideHost = PipeFamilyOf(block).HasValue
+                && PipeBodyInsideHost(hit, block, pos, rot);
+            _pipeBodyInsidePose = pos;
+            _pipeBodyInsideRotation = rot;
         }
 
         /// <summary>
@@ -3604,8 +3936,10 @@ namespace VoxelEngine.Building
             // pipe it mated onto, and its entry plate is allowed to sit on the seat.
             _pipeSnapMate = snapped ? pose.Mate : null;
             _pipeSnapSeated = snapped;
+            s_socketBodyInside = false;   // a ground run has no socket face to hide behind
+            s_pipeBodyInsideHost = false;
 #if UNITY_EDITOR
-            VoxelEngine.Fluids.PipeSnap.PipeSnapDiagnostics.Report(snapped, in pose, aimed,
+            VoxelEngine.Fluids.PipeSnap.PipeSnapDiagnostics.Report(false, snapped, in pose, aimed,
                 variant, steps, pos, rot);
 #endif
             return snapped;
@@ -3613,6 +3947,12 @@ namespace VoxelEngine.Building
 
         private Object _pipeSnapMate;
         private bool _pipeSnapSeated;
+        // The aim's "would this run stand inside the machine it is aimed at" answer, with the
+        // pose it was measured on. A pipe whose barrel is in a hollow tank's belly has nothing
+        // for the solid probe to find, so the answer cannot be recomputed from the pose alone.
+        private bool _pipeBodyInsideHost;
+        private Vector3 _pipeBodyInsidePose;
+        private Quaternion _pipeBodyInsideRotation;
 
         /// <summary>
         /// The service a held block belongs to, read from the prefab's own pipe component.
@@ -5694,6 +6034,16 @@ namespace VoxelEngine.Building
             var pipeFamily = PipeFamilyOf(block);
             if (pipeFamily.HasValue)
             {
+                // The aim already answered this one: a hull tank is hollow, so no collider is
+                // there to refuse a barrel laid in its belly. Only the pose that was aimed at
+                // carries the answer - a pattern cell elsewhere keeps its own clearance.
+                if (_pipeBodyInsideHost
+                    && (pos - _pipeBodyInsidePose).sqrMagnitude < 1e-4f
+                    && Quaternion.Angle(rot, _pipeBodyInsideRotation) < 1f)
+                {
+                    refusal = PlacementRefusal.PipeBlocked;
+                    return false;
+                }
                 int pipeSteps = Mathf.Clamp(VoxelEngine.Fluids.LiquidPipeSelection.StraightLength,
                     VoxelEngine.Fluids.LiquidPipeDefinition.MinStraightSteps,
                     VoxelEngine.Fluids.LiquidPipeDefinition.MaxStraightSteps);

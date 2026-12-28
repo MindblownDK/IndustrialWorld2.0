@@ -52,6 +52,21 @@ namespace VoxelEngine.Fluids
         private const float OverlapSkin = 0.004f;
 
         /// <summary>
+        /// How far a run's body may reach past a flange plane and still be a SEAL rather than a
+        /// telescope, in metres. A flange plate is approximated as a sphere, so a barrel that
+        /// merely ends on the seam is inside that sphere by construction: what separates a
+        /// sealed joint from a pipe shoved through one is whether the neighbour continues
+        /// BEHIND the plate plane, and that is what this measures.
+        /// </summary>
+        public const float FlushContactTolerance = 0.03f;
+
+        /// <summary>How close the two seams of a mated pair have to be, in metres.</summary>
+        public const float SeatEndpointDistance = 0.05f;
+
+        /// <summary>How squarely two port normals have to face each other: dot below -0.90.</summary>
+        public const float SeatFacing = 0.90f;
+
+        /// <summary>
         /// Axial window a joint is allowed to hide, in metres. Two collinear barrels that
         /// share more than this much length are telescoped into each other, which is the
         /// failure a green ghost halfway down a placed pipe used to be.
@@ -582,6 +597,13 @@ namespace VoxelEngine.Fluids
             /// <summary>Full swept clearance verdict for this exact pose.</summary>
             public bool Valid;
             public string BlockReason;
+            /// <summary>Distance from our entry seam to the mated port: 0 on a flush seat.</summary>
+            public float EndpointDistance;
+            /// <summary>dot(our entry outward normal, the mated port's outward normal): -1 is flush.</summary>
+            public float NormalDot;
+            /// <summary>Interior axial overlap of the two bodies, in metres: 0 is a clean joint.</summary>
+            public float AxialOverlap;
+            public int RegistryCount;
         }
 
         private struct Candidate
@@ -667,7 +689,28 @@ namespace VoxelEngine.Fluids
             pose.Snapped = true;
             pose.Valid = ClearanceCached(family, variant, steps, pose.Position, pose.Rotation,
                 layerMask, selfRoot, true, best.Owner);
-            pose.BlockReason = pose.Valid ? null : "PIPE OVERLAP";
+            // Name the test that refused, not a guess: a solid hit and a pipe clash are two very
+            // different bugs and the log has to say which one produced the red.
+            pose.BlockReason = pose.Valid
+                ? null
+                : OverlapsPipe(family, variant, steps, pose.Position, pose.Rotation, best.Owner, true)
+                    ? "PIPE OVERLAP"
+                    : "SOLID";
+            pose.RegistryCount = WaterPipe.All.Count + GasPipe.All.Count;
+            // The three numbers that describe a joint: how far the seams are apart, which way
+            // their normals point at each other, and how much of the two bodies share an axis.
+            // A clean chained joint reads 0.00 / -1.00 / 0.00; the half-cell bug read
+            // 0.00 / -1.00 / 0.50, which is the number that would have ended the guessing.
+            Vector3 entryNormal = rotation * (ports != null && ports.Length > 0
+                ? ports[0].Normal
+                : Vector3.back);
+            entryNormal.Normalize();
+            pose.EndpointDistance = Vector3.Distance(pose.Anchor, best.Anchor);
+            pose.NormalDot = Vector3.Dot(entryNormal, best.Normal.sqrMagnitude > 1e-5f
+                ? best.Normal.normalized
+                : best.Normal);
+            pose.AxialOverlap = AxialOverlapOf(variant, steps, pose.Position, pose.Rotation,
+                best.Owner, pose.Anchor);
             return true;
         }
 
@@ -721,6 +764,46 @@ namespace VoxelEngine.Fluids
             }
         }
 
+        /// <summary>
+        /// Interior axial overlap between a candidate and the run it mated onto, in metres:
+        /// the length the two bodies share along the candidate's own axis. Zero is a clean
+        /// joint; anything past the seam tolerance is one pipe telescoped into the other.
+        /// </summary>
+        private static float AxialOverlapOf(LiquidPipeVariant variant, int steps, Vector3 position,
+            Quaternion rotation, Object mate, Vector3 myAnchor)
+        {
+            var ports = PortsOf(variant, steps);
+            if (ports == null || ports.Length < 2) return 0f;
+            Vector3 entry = myAnchor;
+            Vector3 exit = position + rotation * ports[ports.Length - 1].Position;
+            float length = Vector3.Distance(entry, exit);
+            if (length < 1e-4f) return 0f;
+            Vector3 axis = (exit - entry) / length;
+
+            if (mate is WaterPipe water)
+            {
+                WorldEndpoints(water.variant, water.straightLength, water.transform.position,
+                    water.transform.rotation, out Vector3 a, out Vector3 b);
+                return SharedSpan(entry, axis, length, a, b);
+            }
+            if (mate is GasPipe gas)
+            {
+                WorldEndpoints(gas.variant, gas.straightLength, gas.transform.position,
+                    gas.transform.rotation, out Vector3 a, out Vector3 b);
+                return SharedSpan(entry, axis, length, a, b);
+            }
+            return 0f;
+        }
+
+        private static float SharedSpan(Vector3 entry, Vector3 axis, float length, Vector3 a, Vector3 b)
+        {
+            float a0 = Vector3.Dot(a - entry, axis);
+            float b0 = Vector3.Dot(b - entry, axis);
+            float lo = Mathf.Max(0f, Mathf.Min(a0, b0));
+            float hi = Mathf.Min(length, Mathf.Max(a0, b0));
+            return Mathf.Max(0f, hi - lo);
+        }
+
         /// <summary>World positions of a variant's first and last port, from one pose.</summary>
         public static void WorldEndpoints(LiquidPipeVariant variant, int steps, Vector3 position,
             Quaternion rotation, out Vector3 entry, out Vector3 exit)
@@ -744,28 +827,46 @@ namespace VoxelEngine.Fluids
         {
             public const bool LogPipeSnapDebug = true;
 
+            /// <summary>
+            /// Runtime mirror of <see cref="LogPipeSnapDebug"/>. The guard reads this, not the
+            /// const: a const `true` makes the early return provably dead and Unity reports the
+            /// guard itself as CS0162 unreachable code, which is noise in a console that has to
+            /// stay readable. A static readonly is not folded by the compiler and the JIT still
+            /// turns the check into a single branch.
+            /// </summary>
+            private static readonly bool s_log = LogPipeSnapDebug;
+
             private static bool s_has;
             private static int s_mode = -1;
             private static int s_steps = -1;
             private static int s_variant = -1;
             private static int s_valid;
             private static int s_pipes = -1;
+            private static int s_grid;
             private static Vector3 s_position;
             private static Vector3 s_anchor;
             private static string s_reason;
 
-            public static void Report(bool resolved, in PipePose pose, Object aimedPipe,
+            /// <summary>
+            /// One line per target/mode/validity change, for the ground ghost AND the grid ghost.
+            /// The anchor and the aim are quantised to 5 cm so a jittering ray cannot turn this
+            /// into a per-frame log; everything else is a genuine state change.
+            /// </summary>
+            public static void Report(bool grid, bool resolved, in PipePose pose, Object aimedPipe,
                 LiquidPipeVariant variant, int steps, Vector3 position, Quaternion rotation)
             {
-                if (!LogPipeSnapDebug) return;
+                if (!s_log) return;
 
                 int pipes = WaterPipe.All.Count + GasPipe.All.Count;
                 int mode = resolved ? (int)pose.Mode : -1;
                 int validFlag = resolved && pose.Valid ? 1 : 0;
+                int gridFlag = grid ? 1 : 0;
+                Vector3 aimCell = Quantise(position);
+                Vector3 anchorCell = Quantise(pose.Anchor);
                 if (s_has && mode == s_mode && validFlag == s_valid && pipes == s_pipes
-                    && steps == s_steps && variant == s_variant
-                    && (position - s_position).sqrMagnitude < 1e-6f
-                    && (pose.Anchor - s_anchor).sqrMagnitude < 1e-6f)
+                    && steps == s_steps && (int)variant == s_variant && gridFlag == s_grid
+                    && (aimCell - s_position).sqrMagnitude < 1e-6f
+                    && (anchorCell - s_anchor).sqrMagnitude < 1e-6f)
                     return;
 
                 s_has = true;
@@ -774,8 +875,9 @@ namespace VoxelEngine.Fluids
                 s_variant = (int)variant;
                 s_valid = validFlag;
                 s_pipes = pipes;
-                s_position = position;
-                s_anchor = pose.Anchor;
+                s_grid = gridFlag;
+                s_position = aimCell;
+                s_anchor = anchorCell;
                 s_reason = pose.BlockReason;
 
                 WorldEndpoints(variant, steps, position, rotation, out Vector3 entry, out Vector3 exit);
@@ -786,7 +888,7 @@ namespace VoxelEngine.Fluids
                     WorldEndpoints(mateWater.variant, mateWater.straightLength,
                         mateWater.transform.position, mateWater.transform.rotation,
                         out Vector3 mEntry, out Vector3 mExit);
-                    neighbour = "WaterPipe ends " + mEntry.ToString("F3") + " / " + mExit.ToString("F3");
+                    neighbour = mEntry.ToString("F3") + " / " + mExit.ToString("F3");
                     axial = AxialOverlap(entry, exit, mEntry, mExit);
                 }
                 else if (pose.Mate is GasPipe mateGas)
@@ -794,29 +896,37 @@ namespace VoxelEngine.Fluids
                     WorldEndpoints(mateGas.variant, mateGas.straightLength,
                         mateGas.transform.position, mateGas.transform.rotation,
                         out Vector3 gEntry, out Vector3 gExit);
-                    neighbour = "GasPipe ends " + gEntry.ToString("F3") + " / " + gExit.ToString("F3");
+                    neighbour = gEntry.ToString("F3") + " / " + gExit.ToString("F3");
                     axial = AxialOverlap(entry, exit, gEntry, gExit);
                 }
 
-                Debug.Log("[PipeSnap] mode=" + ModeName(pose.Mode, resolved)
+                Debug.Log("[PipeSnap] mode=" + (grid ? "Grid" : "Ground")
+                    + " snap=" + ModeName(pose.Mode, resolved, grid)
+                    + " epDist=" + (resolved ? pose.EndpointDistance.ToString("F3") : "n/a")
+                    + " dot=" + (resolved ? pose.NormalDot.ToString("F2") : "n/a")
+                    + " axialOverlap=" + (resolved ? pose.AxialOverlap.ToString("F3") : axial.ToString("F3"))
+                    + " mated=" + (resolved && pose.Mate != null ? "True" : "False")
+                    + " regCount=" + pipes
+                    + " valid=" + (validFlag == 1 ? "True" : "False")
+                    + " reason=" + (string.IsNullOrEmpty(s_reason) ? "none" : s_reason)
+                    + (s_reason == "PIPE OVERLAP" ? " blocker=" + LastRefusal.ToString() : "")
                     + " shape=" + variant + "x" + steps
-                    + " valid=" + (validFlag == 1 ? "YES" : "NO")
-                    + (string.IsNullOrEmpty(s_reason) ? "" : " (" + s_reason + ")")
                     + " aimed=" + (aimedPipe != null ? aimedPipe.name : "none")
-                    + " pos=" + position.ToString("F3")
-                    + " ends " + entry.ToString("F3") + " / " + exit.ToString("F3")
-                    + " anchor=" + pose.Anchor.ToString("F3")
+                    + " ghostEnds " + entry.ToString("F3") + " / " + exit.ToString("F3")
                     + " n=" + pose.AnchorNormal.ToString("F2")
-                    + " mate=" + neighbour
-                    + " axialOverlap=" + axial.ToString("F3") + "m"
-                    + " pipesScanned=" + pipes);
+                    + " mateEnds " + neighbour);
             }
 
-            private static string ModeName(PipeSnapMode mode, bool resolved)
-                => !resolved ? "GridCell/Free"
+            private static string ModeName(PipeSnapMode mode, bool resolved, bool grid)
+                => !resolved ? (grid ? "Cell" : "Free")
                     : mode == PipeSnapMode.PipeEnd ? "PipeEnd"
                     : mode == PipeSnapMode.Socket ? "Socket"
                     : "Free";
+
+            private static Vector3 Quantise(Vector3 v) => new Vector3(
+                Mathf.Round(v.x * 20f) / 20f,
+                Mathf.Round(v.y * 20f) / 20f,
+                Mathf.Round(v.z * 20f) / 20f);
 
             /// <summary>How much two barrels share along their common axis: positive = telescoped.</summary>
             private static float AxialOverlap(Vector3 aEntry, Vector3 aExit, Vector3 bEntry, Vector3 bExit)
@@ -896,6 +1006,14 @@ namespace VoxelEngine.Fluids
                     // from it, but its ENTRY flange legitimately sits on it - and a box that
                     // belongs to the pipe being joined must never read as a hull wall.
                     if (mateBlock != null && collider.transform.IsChildOf(mateBlock.transform)) continue;
+                    // A PLACED PIPE IS NEVER A WALL TO ANOTHER PIPE. Its collider is a coarse
+                    // placement box, metres out of scale with the barrel, so a run that legally
+                    // seats on an open flange could still have its elbow arm brush a neighbouring
+                    // pipe's box and read as blocked - which is why a straight chained and an
+                    // elbow at the same seam did not. Pipe against pipe is the capsule rule's
+                    // business (OverlapsPipe, and only that), so its colliders are skipped here.
+                    if (collider.GetComponentInParent<WaterPipe>() != null) continue;
+                    if (collider.GetComponentInParent<GasPipe>() != null) continue;
                     if (VoxelEngine.Building.BuildSystem.IsGhostHierarchy(collider.transform)) continue;
                     // The builder's own body is never a wall.
                     if (selfRoot != null && collider.transform.IsChildOf(selfRoot)) continue;
@@ -907,6 +1025,48 @@ namespace VoxelEngine.Fluids
         }
 
         /// <summary>
+        /// The last pipe-against-pipe refusal, spelled out: WHICH run was in the way, WHICH two
+        /// capsules of the two bodies touched, how far apart they ran, and whether the pair
+        /// shared a seam at all. "PIPE OVERLAP" on its own sent one round of this work hunting
+        /// the wrong end of the rule, so the Console now names the offender instead.
+        /// </summary>
+        public struct OverlapRefusal
+        {
+            /// <summary>The run that refused us (for a jump to it in the inspector).</summary>
+            public Object Other;
+            public string OtherName;
+            public Vector3 OtherPosition;
+            public int MineIndex;
+            public int TheirIndex;
+            /// <summary>Port index of each capsule, or -1 for a barrel/arm segment.</summary>
+            public int MinePort;
+            public int TheirPort;
+            public float Gap;
+            public Vector3 MinePoint;
+            public Vector3 TheirPoint;
+            /// <summary>Our port and one of theirs sat on one seam facing each other.</summary>
+            public bool SeamFound;
+            /// <summary>A seam existed, but a body reaches past the plane: a telescope.</summary>
+            public bool BodyCrossed;
+
+            public bool Found => OtherName != null;
+
+            public override string ToString()
+            {
+                if (!Found) return "none";
+                return OtherName + "@" + OtherPosition.ToString("F2")
+                    + " gap=" + Gap.ToString("F3")
+                    + " mine#" + MineIndex + (MinePort >= 0 ? "(port" + MinePort + ")" : "")
+                    + " their#" + TheirIndex + (TheirPort >= 0 ? "(port" + TheirPort + ")" : "")
+                    + " at=" + MinePoint.ToString("F3")
+                    + " seam=" + (SeamFound ? (BodyCrossed ? "crossed" : "joined") : "none");
+            }
+        }
+
+        /// <summary>Filled by every <see cref="OverlapsPipe"/> call that returns true.</summary>
+        public static OverlapRefusal LastRefusal;
+
+        /// <summary>
         /// Pipe against pipe: capsule against capsule, at the real barrel, spool and housing
         /// radii. Two runs may touch at one flush joint - opposing open ports on the same
         /// plane - and nowhere else. This is the rule that replaced "pipes never block
@@ -915,8 +1075,10 @@ namespace VoxelEngine.Fluids
         public static bool OverlapsPipe(PipeFamily family, LiquidPipeVariant variant, int straightLength,
             Vector3 position, Quaternion rotation, Object mate, bool entrySeated)
         {
+            LastRefusal = default;
             var mine = LiquidPipeMeshBuilder.CapsuleSet(family, variant, straightLength);
             if (mine == null || mine.Length == 0) return false;
+            Matrix4x4 toMine = Matrix4x4.TRS(position, rotation, Vector3.one);
 
             for (int pass = 0; pass < 2; pass++)
             {
@@ -947,6 +1109,18 @@ namespace VoxelEngine.Fluids
 
                     Matrix4x4 toOther = Matrix4x4.TRS(other.transform.position, other.transform.rotation, Vector3.one);
 
+                    // 21.6.3 - THE JOINT IS A PROPERTY OF THE PAIR, NOT OF A CONTACT.
+                    // Ask it once per neighbouring run, before any capsule pair is compared.
+                    // Every fitting's body lies wholly on the inboard side of its own entry
+                    // face, and a bolted neighbour lies wholly on the outboard side of the
+                    // same plane, so two runs that share one clean seam are separated by that
+                    // plane everywhere except at the seam itself. Their bodies may therefore
+                    // touch anywhere they like and the contact is still nothing but the joint.
+                    bool seamFound, bodyCrossed;
+                    bool joined = SeamJoin(variant, straightLength, position, rotation, mine,
+                        otherVariant, otherSteps, other.transform.position, other.transform.rotation,
+                        theirs, toMine, toOther, out seamFound, out bodyCrossed);
+
                     for (int a = 0; a < mine.Length; a++)
                     {
                         LiquidPipeMeshBuilder.Capsule left = mine[a];
@@ -967,17 +1141,36 @@ namespace VoxelEngine.Fluids
                             float gap = SegmentDistance(la, lb, ra, rb);
                             if (gap >= left.Radius + right.Radius - OverlapSkin) continue;
 
-                            // The bodies touch. Exactly one contact is legal, and it is
-                            // geometric rather than an exemption for a particular pipe:
-                            //   - a butt joint: two collinear barrels on opposite sides of one
-                            //     plane, sharing no more than FlushSeamTolerance of length;
-                            //   - a seam: two flange plates on that same plane whose outward
-                            //     normals oppose each other (dot <= -0.95).
-                            // Everything else - a barrel inside a barrel, a half-cell slide, a
-                            // side stab, a T-penetration - is an overlap.
+                            // The bodies touch. A contact is legal on exactly two grounds, and
+                            // both are geometric:
+                            //   - two barrels on ONE LINE: a butt joint, sharing no more than
+                            //     FlushSeamTolerance of length. Collinear bodies have no lateral
+                            //     separation to judge, so the axial test is the whole answer;
+                            //   - the two runs are BOLTED at one clean seam (SeamJoin): a port of
+                            //     each on one plane, facing each other, with each body on its own
+                            //     side of that plane. Then the plane itself is what keeps them
+                            //     apart, and this contact - plate on plate, plate on barrel, a
+                            //     bend hugging the neighbour it turns away from - is the joint.
+                            // The second ground used to be decided per contact ("this touching
+                            // pair must sit within 8 cm of the seam"), which is only ever true of
+                            // shapes that never leave their own axis. See SeamJoin.
                             if (IsButtJoint(left, la, lb, right, ra, rb)) continue;
-                            if (IsFlangeSeam(left, la, rotation, variant, straightLength,
-                                    right, ra, owner)) continue;
+                            if (joined) continue;
+                            LastRefusal = new OverlapRefusal
+                            {
+                                Other = other,
+                                OtherName = other.gameObject.name,
+                                OtherPosition = other.transform.position,
+                                MineIndex = a,
+                                TheirIndex = b,
+                                MinePort = left.Port,
+                                TheirPort = right.Port,
+                                Gap = gap,
+                                MinePoint = (la + lb) * 0.5f,
+                                TheirPoint = (ra + rb) * 0.5f,
+                                SeamFound = seamFound,
+                                BodyCrossed = bodyCrossed,
+                            };
                             return true;
                         }
                     }
@@ -1022,45 +1215,126 @@ namespace VoxelEngine.Fluids
         }
 
         /// <summary>
-        /// Two flange plates meeting on one plane with their faces turned toward each other.
-        /// This is the joint every connected run is made of, and the only plate contact that
-        /// is allowed at all: the normals must oppose (dot at or below -0.95) and the plates
-        /// must be the same joint, within MateTolerance.
+        /// True when two runs are BOLTED to each other at ONE CLEAN SEAM - and both bodies stay
+        /// on their own side of that seam plane.
+        ///
+        /// This is a property of the PAIR, so it is asked once per neighbouring run instead of
+        /// once per touching capsule. That distinction is the whole 21.6.2 -&gt; 21.6.3 fix:
+        ///
+        ///   - Every fitting's body lies wholly on the INBOARD side of its own entry face. A
+        ///     seated neighbour lies wholly on the OUTBOARD side of the same plane. Two bodies
+        ///     split by one plane cannot interpenetrate: they can only meet ON it, and a point
+        ///     of that plane that both bodies reach is, by definition, the flange face.
+        ///   - Therefore: find one port of ours and one port of theirs on one seam (within
+        ///     <see cref="SeatEndpointDistance"/>), facing each other (dot below
+        ///     -<see cref="SeatFacing"/>), with each body inside its own half of the plane
+        ///     (<see cref="FlushContactTolerance"/> grace). If that holds, EVERY contact between
+        ///     the two runs is legal, wherever along the bodies it happens.
+        ///
+        /// The old rule demanded that the *touching capsule pair* sit within eight centimetres
+        /// of the seam. That is true of a straight, whose barrel runs collinear with the
+        /// neighbour and so only ever touches it at the flange, and it is FALSE of a bend: a
+        /// ninety degree elbow hugs the neighbour's barrel for the first
+        /// two or three hundred millimetres while it turns away, so the pair that touches is
+        /// nowhere near the seam and the seat was thrown away. Same seam, same numbers
+        /// (epDist 0.000, dot -1.00, axialOverlap 0.000), opposite verdict - and the riser and
+        /// the elbow, the only two shapes that bend immediately out of their own axis, were the
+        /// only two shapes refused. A tee and a cross pass because their through-barrel is
+        /// collinear and reads as a butt joint before the bend ever matters.
+        ///
+        /// Telescoped runs, side stabs and T-penetrations are still refused: a run shoved half a
+        /// metre into its neighbour has a body on BOTH sides of the plane, and a run that never
+        /// published a port on the seam has no seam to share.
         /// </summary>
-        private static bool IsFlangeSeam(LiquidPipeMeshBuilder.Capsule left, Vector3 la, Quaternion rotation,
-            LiquidPipeVariant variant, int straightLength,
-            LiquidPipeMeshBuilder.Capsule right, Vector3 ra, Object otherOwner)
+        /// <param name="seamFound">A port pair on one seam facing each other was found.</param>
+        /// <param name="bodyCrossed">A seam was found but a body reaches past the plane.</param>
+        private static bool SeamJoin(LiquidPipeVariant variant, int steps, Vector3 position,
+            Quaternion rotation, LiquidPipeMeshBuilder.Capsule[] mine,
+            LiquidPipeVariant otherVariant, int otherSteps, Vector3 otherPos, Quaternion otherRot,
+            LiquidPipeMeshBuilder.Capsule[] theirs, Matrix4x4 toMine, Matrix4x4 toOther,
+            out bool seamFound, out bool bodyCrossed)
         {
-            if (left.Port < 0 || right.Port < 0) return false;
-            Vector3 delta = ra - la;
-            if (delta.sqrMagnitude > MateTolerance * MateTolerance) return false;
+            seamFound = false;
+            bodyCrossed = false;
 
-            Vector3 myNormal = PortNormalOf(variant, straightLength, left.Port, rotation);
-            Vector3 otherNormal = PortNormalOf(otherOwner, right.Port);
-            if (myNormal.sqrMagnitude < 0.5f || otherNormal.sqrMagnitude < 0.5f) return false;
-            return Vector3.Dot(myNormal, otherNormal) <= OpposingNormalDot;
+            var myPorts = PortsOf(variant, steps);
+            var theirPorts = PortsOf(otherVariant, otherSteps);
+            if (myPorts == null || theirPorts == null || myPorts.Length == 0 || theirPorts.Length == 0)
+                return false;
+
+            for (int i = 0; i < myPorts.Length; i++)
+            {
+                Vector3 seam = position + rotation * myPorts[i].Position;
+                Vector3 outward = rotation * myPorts[i].Normal;
+                if (outward.sqrMagnitude < 1e-5f) continue;
+                outward.Normalize();
+
+                for (int j = 0; j < theirPorts.Length; j++)
+                {
+                    Vector3 theirPort = otherPos + otherRot * theirPorts[j].Position;
+                    if ((theirPort - seam).sqrMagnitude > SeatEndpointDistance * SeatEndpointDistance)
+                        continue;
+                    Vector3 theirNormal = otherRot * theirPorts[j].Normal;
+                    if (theirNormal.sqrMagnitude < 1e-5f) continue;
+                    if (Vector3.Dot(outward, theirNormal.normalized) > -SeatFacing) continue;
+
+                    // Two ports on one seam, facing each other: a joint exists here. Whether it
+                    // is a clean seat or a telescope is decided by the two bodies.
+                    seamFound = true;
+                    if (!BodyOnOneSide(mine, toMine, seam, outward, false)) { bodyCrossed = true; continue; }
+                    if (!BodyOnOneSide(theirs, toOther, seam, outward, true)) { bodyCrossed = true; continue; }
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// True when every point of a body is on the side of a plane it should be on: OUTBOARD
+        /// is the neighbour's side of the seam, INBOARD is our own. The grace is
+        /// <see cref="FlushContactTolerance"/>, because a flange plate is approximated as a
+        /// sphere and a barrel that ends on the seam is inside that sphere by construction -
+        /// what separates a seat from a telescope is tens of centimetres, not millimetres.
+        /// </summary>
+        private static bool BodyOnOneSide(LiquidPipeMeshBuilder.Capsule[] caps, Matrix4x4 toWorld,
+            Vector3 seam, Vector3 outward, bool outboard)
+        {
+            if (caps == null || caps.Length == 0) return false;
+            float sign = outboard ? 1f : -1f;
+            for (int i = 0; i < caps.Length; i++)
+            {
+                Vector3 a = toWorld.MultiplyPoint3x4(caps[i].A);
+                Vector3 b = toWorld.MultiplyPoint3x4(caps[i].B);
+                if (sign * Vector3.Dot(a - seam, outward) < -FlushContactTolerance) return false;
+                if (sign * Vector3.Dot(b - seam, outward) < -FlushContactTolerance) return false;
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// True when the whole held run stands outboard of a socket face - the guard against a
+        /// pipe whose barrel ends up inside the tank it is supposedly plugged into. A ghost that
+        /// was rotated by the wheel used to be allowed to point its body into the block, because
+        /// the socket sweep excluded the block's own colliders from its own probe.
+        /// </summary>
+        public static bool BodyClearsSocketPlane(PipeFamily family, LiquidPipeVariant variant, int steps,
+            Vector3 position, Quaternion rotation, Vector3 planePoint, Vector3 outward)
+        {
+            if (outward.sqrMagnitude < 1e-5f) return true;
+            outward = outward.normalized;
+            var sides = LiquidPipeMeshBuilder.CapsuleSet(family, variant, steps);
+            if (sides == null || sides.Length == 0) return true;
+            for (int i = 0; i < sides.Length; i++)
+            {
+                Vector3 a = position + rotation * sides[i].A;
+                Vector3 b = position + rotation * sides[i].B;
+                if (Vector3.Dot(a - planePoint, outward) < -FlushContactTolerance) return false;
+                if (Vector3.Dot(b - planePoint, outward) < -FlushContactTolerance) return false;
+            }
+            return true;
         }
 
         /// <summary>Outward normal of one port of a candidate pose, in world space.</summary>
-        private static Vector3 PortNormalOf(LiquidPipeVariant variant, int straightLength, int port,
-            Quaternion rotation)
-        {
-            var ports = PortsOf(variant, Mathf.Clamp(straightLength,
-                LiquidPipeDefinition.MinStraightSteps, LiquidPipeDefinition.MaxStraightSteps));
-            if (ports == null || port < 0 || port >= ports.Length) return Vector3.zero;
-            return (rotation * ports[port].Normal).normalized;
-        }
-
-        /// <summary>Outward normal of one port of a placed pipe, in world space.</summary>
-        private static Vector3 PortNormalOf(Object owner, int port)
-        {
-            if (owner is WaterPipe water && TryGetPortPose(water, port, out _, out Vector3 waterNormal, out _))
-                return waterNormal;
-            if (owner is GasPipe gas && TryGetPortPose(gas, port, out _, out Vector3 gasNormal, out _))
-                return gasNormal;
-            return Vector3.zero;
-        }
-
         // ── Cached verdict for a ghost that is re-judged every frame ─────────
         // A ghost pose is stable between aim changes, so the whole swept test is answered
         // once per pose. The key carries the topology generation and both pipe registry

@@ -105,12 +105,38 @@ namespace VoxelEngine.Fluids
                 && !All.Contains(this))
             {
                 All.Add(this);
-                // The hull this pipe plugs into, cached once and told to the reachability owner
+                // The hull this pipe plugs into, cached once and told the reachability owner
                 // so a plumbing walk never has to scan a child hierarchy to find a pipe.
                 GridLiquidNetwork.Instance?.SetDirty();
                 _gridBlock = ResolveGridBlock();
                 if (_gridBlock != null) GridLiquidNetwork.NotePipe(_gridBlock, this);
             }
+        }
+
+        /// <summary>
+        /// A grid pipe is instantiated and reparented inside one frame, which is also the frame
+        /// in which the placement ghost exists. The ghost flag is global, so a real pipe enabled
+        /// inside that window used to skip registration for good - it was placed, meshed and
+        /// visible, but absent from <see cref="All"/>, so no snap, network walk or cargo reader
+        /// could ever see it. Start runs after the window has closed and makes good on it.
+        /// </summary>
+        private void Start() => EnsureRegistered();
+
+        /// <summary>Idempotent: puts a live pipe into every registry it belongs to.</summary>
+        public void EnsureRegistered()
+        {
+            if (VoxelEngine.Building.BuildSystem.IsCreatingGhost) return;
+            if (VoxelEngine.Building.BuildSystem.IsGhostHierarchy(transform)) return;
+            if (!All.Contains(this))
+            {
+                All.Add(this);
+                GridLiquidNetwork.Instance?.SetDirty();
+                PipeSnap.NotifyTopologyChanged();
+            }
+            if (_gridBlock == null) _gridBlock = ResolveGridBlock();
+            if (_gridBlock != null) GridLiquidNetwork.NotePipe(_gridBlock, this);
+            FluidNetworkManager.EnsureInstance();
+            FluidNetworkManager.Instance?.Register(this);
         }
 
         protected override void OnDisable()

@@ -116,6 +116,20 @@ namespace VoxelEngine.UI
             if (_container == null) return;
             Color accent = tint ?? T.AccentGreen;
 
+            // Same words, same card: a blocked click that reported once per frame used to fill
+            // the whole feed with six identical refusal cards. Refresh the one already on screen
+            // instead of stacking another, so the feed stays a list of distinct messages.
+            string feedKey = (title ?? "") + "\u0001" + (detail ?? "");
+            for (int i = 0; i < _entries.Count; i++)
+            {
+                var existing = _entries[i];
+                if (existing.element == null) continue;
+                if (!(existing.element.userData is string shown) || shown != feedKey) continue;
+                existing.spawnTime = Time.unscaledTime;
+                _entries[i] = existing;
+                return;
+            }
+
             // Toast card.
             var card = new VisualElement();
             card.style.flexDirection   = FlexDirection.Row;
@@ -129,7 +143,7 @@ namespace VoxelEngine.UI
             T.Radius(card, 5);
             T.Border(card, 1, new Color(T.BorderDim.r, T.BorderDim.g, T.BorderDim.b, 0.70f));
             card.pickingMode = PickingMode.Ignore;
-            card.userData = title ?? "";
+            card.userData = feedKey;
 
             // Accent left stripe.
             var stripe = new VisualElement();

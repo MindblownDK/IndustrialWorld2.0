@@ -118,6 +118,30 @@ namespace VoxelEngine.Gas
             GasNetwork.Instance?.Register(this);
         }
 
+        /// <summary>
+        /// A grid pipe is instantiated and reparented inside the same frame the placement ghost
+        /// exists, and the ghost flag is global: a real pipe enabled in that window used to skip
+        /// registration for good and stay invisible to every snap and network walk. Start runs
+        /// after the window closes, so it is where the registration is made good.
+        /// </summary>
+        private void Start() => EnsureRegistered();
+
+        /// <summary>Idempotent: puts a live pipe into every registry it belongs to.</summary>
+        public void EnsureRegistered()
+        {
+            if (VoxelEngine.Building.BuildSystem.IsCreatingGhost) return;
+            if (VoxelEngine.Building.BuildSystem.IsGhostHierarchy(transform)) return;
+            if (!All.Contains(this))
+            {
+                All.Add(this);
+                GridGasNetwork.Instance?.SetDirty();
+                VoxelEngine.Fluids.PipeSnap.NotifyTopologyChanged();
+            }
+            if (_gridBlock == null) _gridBlock = ResolveGridBlock();
+            GasNetwork.EnsureInstance();
+            GasNetwork.Instance?.Register(this);
+        }
+
         private void OnDisable()
         {
             All.Remove(this);

@@ -1,8 +1,8 @@
 # 🏭 IndustrialCrusaders — Factory-Forward Development Roadmap
 
 **Branch:** `Dev`  
-**Current Version:** `21.6.1`
-**Roadmap Version:** `21.6.1`
+**Current Version:** `21.6.3`
+**Roadmap Version:** `21.6.3`
 **Date:** 27-12-2026
 **Status:** Working dev version.
 **Release Notes:** [`Changelog.md`](Changelog.md)
@@ -30,6 +30,20 @@
 
 ## 0. Recently Done
 
+### 21.6.3 - A Joint Is A Property Of The Pair: Bends Seat, Tanks Stay Closed
+
+**Status:** Shipped (code + docs). **Type:** PATCH (save-compatible).
+
+- **Done — the 90 elbow and the 90 riser seat.** The contact rule asked its second question per touching *capsule pair* ("is this pair within 8 cm of the seam"), which is true of a straight and false of a bend, so the only two shapes that leave their own axis immediately were the only two refused at joints that measured `epDist 0,000 / dot -1,00 / axialOverlap 0,000`. It is now asked per neighbouring *run* (`PipeSnap.SeamJoin`): one port of each on one seam, facing each other, each body on its own side of the plane. `MatedSeal`, the per-contact reach test and `SeatContactReach` are gone; `IsButtJoint` remains for collinear flush barrels. Proven over 18 mate ports x 8 shapes x 2 directions = 144 seats, 0 refused, with the four negatives (0.5 m telescoped, 0.20 m side stab, T-penetration, flange brushing a barrel side) still refused (`tools/pipe_pair_check.py`).
+- **Done — a refused joint names its blocker.** `PipeSnap.LastRefusal` records the neighbouring run, both capsule indices with their port numbers, the gap, the contact point and whether a seam existed (`joined` / `crossed` / `none`); the `[PipeSnap]` line prints it on a `PIPE OVERLAP`.
+- **Done — a pipe can no longer be dropped inside a hollow tank.** `BuildSystem.PipeBodyInsideHost` judges a held run against the *bounds* of the block it is aimed at (colliders unioned, renderers when those are triggers, ground in 0.02 m), on the ghost, on the click of both seats, and on the ground path against the aimed pose. A hollow hull has nothing inside for the swept solid probe to hit, which is why this used to read green.
+- **Still open — play confirmation.** That an elbow and a riser now seat on any open flange of any shape on flat ground and on a tilted hull; that a straight and a shaped run still refuse a genuine clash with a `blocker=` line naming the offending run; that no part of a run can be placed inside a tank's volume on a hull or on the ground; and that the wheel still cannot bury a socket-seated pipe in the block it is plugged into.
+
+### 21.6.2 - The Seam Has A Third Case: Flush Mates Legal, Cells Judged By Clearance
+- `Fluids/PipeSnap.OverlapsPipe` accepts a mated seal at ANY angle - `MatedSeal`: two ports on one seam (0.05 m) facing each other (dot below -0.90), the touching pair at that seam, and nothing more than 0.03 m behind the seam plane - so a straight chains onto a straight AND onto an elbow, tee or cross (`epDist 0.000`, `dot -1.00`, `axialOverlap 0.000`, all 18 mate ports), while a 0.5 m telescoped joint, a side stab and a T-penetration stay refused
+- a seat is resolved from the aim point, not from what the ray hit: `BuildSystem.TryResolveGridPipeEndPoseFromAim` and `GridBuilder.TryResolvePlacedPipeSeat` fall back to a registry scan, and every lattice fallback asks `PipeSnap.ClearanceCached` before it may draw green or commit, so an empty Detail cell is no longer a clear one
+- a placed pipe is never a wall to another pipe (its coarse placement box no longer blocks an elbow arm that seats legally - `IsBlocked` skips fluid-pipe colliders, leaving the capsule rule as the only judge), `BodyClearsSocketPlane` keeps every socket seat's whole body outboard of the socket face (a wheel rotation could bury a run inside the tank), and a refused seat now names its test (`PIPE OVERLAP` / `SOLID`), `WaterPipe` / `GasPipe` re-register from `Start` when the ghost window swallowed their `OnEnable`, the refusal card collapses to one per 1.5 s, and the editor-only `[PipeSnap]` line fires from the grid ghost, the ground ghost and `GridBuilder` with `mode=Ground|Grid epDist= dot= axialOverlap= mated= regCount= valid= reason=`
+
 ### 21.6.1 - The Flange Is The Anchor: One Pipe Pose For Ghost And Click
 - `Fluids/PipeSnap.TryResolvePipePose` is the one seat solve - entry flange on the nearest OPEN flange of a placed run (or a free authored socket), barrel along that flange's normal, `position = anchor - rotation * localEntry.Position` - and it returns the clearance verdict for that exact pose, which the ghost and the click both read
 - the Detail cell is an occupancy claim only: the cell the solved entry origin falls in, with the transform stamped from the pose including rotation, so `PrecisionGridPos + one cell` (a 1 m segment's mid-barrel) can no longer seat a pipe inside the run it continued; mated endpoints and occupied sockets are not seats
@@ -50,11 +64,6 @@
 - Empty in the tick: no overlap query, no component lookup, no lambda, no iterator and no per-call list, because a pipe resolves its `GridBlock` on wake and registers itself in the block-to-pipe cache (`NotePipe` / `ForgetPipe`)
 - `Fluids/PipeFlowDriver` carries an editor-only guardrail that reports a tick only if it both exceeds 4 ms and issues more than 50 physics queries, at most once per two seconds
 
-### 21.4.1 - Instruments on a Diet, Pipes That Actually Block, Runs That Reach the Engine
-- One snapshot of a run per slow tick in `Fluids/PipeTelemetry`, shared by the cargo scan and every gauge on that run, with the ticker's slow pass edge-triggered; ghost gauges mount no pointers and never register, and a settled pointer writes no transform
-- `LiquidPipeMeshBuilder` publishes the capsule volume of every fitting and `Fluids/PipeSnap` measures against it, so pipe-vs-pipe and pipe-vs-solid are real clearance tests (only a flush flange-to-flange joint passes) on the world and grid paths, and a socket normal must leave its own block
-- `Fluids/PipeSnap.PipesMated` is the one "these two pipes are one run" rule and `FlangeMeetsBlockFace` adds a real exterior-face seat, which is the continuity `GridLiquidNetwork` was missing - a plumbed tank reaches the engine again with no wireless fallback
-
 ### Locked Decisions
 - **Networking stack:** Fish-Net (free, MIT, actively maintained, better performance headroom than Mirror, cleaner API than NGO for this scale).
 - **Topology:** client-server ONLY. First target is a **listen server** (one player hosts, 2-8 players total). **Dedicated headless servers** come after the listen-server milestone works. **True P2P is permanently out of scope.**
@@ -69,7 +78,7 @@
 ### Open Scope (named with the version that deferred it)
 
 - ~~**Universal shape-based liquid pipe system - stages 1-4.**~~ *(21.6.0 - stage 4 landed as `Maritime/ManifoldBundles`: automatic in-range bundles from a genuinely linked pipe end into a `GridCustomEngine` fuel rail, heat-exchanger coolant boss and intake plenum, a bolted plate and gasket ring at both ends, lanes shared between lines converging on one block, and per-line teardown when a pipe is severed; the same round fixed the collinear clearance hole that let a run sit inside another run. Topology stays split by design and is NOT duplicated: `GridLiquidNetwork` owns pipe reachability on a `GridEntity`, `FluidNetworkManager` owns world-placed runs, `GasNetwork` and `GridGasNetwork` own gas, and `WaterPipe` / `GasPipe` are the two blocks those authorities accept.)*
-- **Runtime acceptance of the 21.6.0/21.6.1 pipe seat and clearance rule (deferred to 21.7.0).** Code, cache and diagnostics landed; play confirmation is still open - that a collinear ghost on a tank face turns red and refuses with `BLOCKED - PIPE OVERLAP`, that a second segment aimed anywhere at a placed run seats flush on that run's OPEN flange (never half a cell inside it) and that its rear flange no longer overlaps a joint, that a run mated at both ends refuses a third segment, that a flush open-flange joint still places green, that a mated socket reports `This socket already carries a pipe`, that a fuel line draws an amber-ochre bundle into the engine's rail while a coolant line draws teal into its heat-exchanger boss, that two lines on one block take separate lanes without clipping, and that pulling one pipe removes only its own hose.
+- **Runtime acceptance of the 21.6.0/21.6.1/21.6.2 pipe seat and clearance rule (deferred to 21.7.0).** Code, cache and diagnostics landed; play confirmation is still open - that a collinear ghost on a tank face turns red and refuses with `BLOCKED - PIPE OVERLAP`, that a second segment aimed anywhere at a placed run seats flush on that run's OPEN flange (never half a cell inside it) and that its rear flange no longer overlaps a joint, that a ground run chains flange to flange in both directions and that a blocked attempt leaves ONE card instead of six, that a tilted hull seats the same joint through the same rule, that a run mated at both ends refuses a third segment, that `[PipeSnap]` prints on both `mode=Ground` and `mode=Grid` with `regCount` counting the placed runs, that a mated socket reports `This socket already carries a pipe`, that a fuel line draws an amber-ochre bundle into the engine's rail while a coolant line draws teal into its heat-exchanger boss, that two lines on one block take separate lanes without clipping, and that pulling one pipe removes only its own hose.
 - **Fuel progression and engine size scaling (queued for 21.7.0).** HFO heating (a residual fuel that needs a heater before it flows and a real penalty when it is cold), the rest of the fuel ladder's progression role, and engine size scaling from Small to Massive so a bigger block is not just a bigger multiplier.
 - **Giant grey drum on the shaft (reported in 20.0.2).** Traced to the rear `BellhousingCollar` lathe (0.258 radius against a 0.228 flywheel) and reduced in 20.0.3 - kept open for playtest confirmation that the drum is gone in-game.
 - **Shaft hub alignment and spin (reported in 20.0.2).** The `OutputBridge` drop collar and the self-spinning spline mesh landed in 20.0.3 - kept open until a placed shaft is confirmed turning at 1444 RPM.
