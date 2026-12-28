@@ -372,6 +372,13 @@ namespace VoxelEngine.Fluids
         /// A machine's port markers are static for its lifetime, so caching them keeps the
         /// ghost path free of a full child scan on every frame.
         /// </summary>
+        /// <summary>
+        /// Drops the per-root socket cache. Called whenever a machine installs, clears or
+        /// re-materialises its ports: the cache holds live transforms, so a rebuilt port left
+        /// the machine's entry pointing at destroyed objects and every later aim found nothing.
+        /// </summary>
+        public static void InvalidateSocketCache() => s_socketCache.Clear();
+
         private static Transform[] SocketsOf(Transform root)
         {
             if (root == null) return null;
@@ -380,7 +387,10 @@ namespace VoxelEngine.Fluids
             var found = new List<Transform>(8);
             foreach (Transform child in root.GetComponentsInChildren<Transform>(true))
             {
-                if (child == null || child == root) continue;
+                // The root itself counts. A port marker authored as its own object is the
+                // root the socket probe hands back, and skipping it made that port invisible
+                // even once it had a collider; a machine root simply fails the prefix test.
+                if (child == null) continue;
                 string name = child.name;
                 if (!HasPrefix(name, MaritimePorts.LiquidPrefixes)
                     && !HasPrefix(name, MaritimePorts.GasPrefixes)) continue;
@@ -426,18 +436,26 @@ namespace VoxelEngine.Fluids
                 Transform root = collider.transform;
                 Transform[] sockets = SocketsOf(root);
                 if (sockets == null) continue;
+                // 21.7.1 — a socket is bolted to where the block's own body ends, not to
+                // wherever its locator was authored. A tank marker set 0.52 m off its axis
+                // sits 0.705 m inside a 2.45 m tank; seating a pipe on the locator buried the
+                // flange in the hull it was meant to bolt onto, and every joint downstream
+                // inherited that error.
+                var socketBlock = root.GetComponentInParent<VoxelEngine.GridSystem.GridBlock>();
 
                 for (int k = 0; k < sockets.Length; k++)
                 {
                     Transform socket = sockets[k];
                     if (socket == null || !HasPrefix(socket.name, prefixes)) continue;
-                    float d = (socket.position - aim).sqrMagnitude;
+                    Vector3 fallback = socket.position - root.position;
+                    Vector3 outwardGuess = MaritimePorts.PortOutwardWorld(socket,
+                        fallback.sqrMagnitude > 1e-6f ? fallback.normalized : Vector3.up);
+                    Vector3 mouth = MaritimePorts.SocketMouth(socketBlock, socket, outwardGuess);
+                    float d = (mouth - aim).sqrMagnitude;
                     if (d > keep) continue;
                     keep = d;
-                    position = socket.position;
-                    Vector3 fallback = socket.position - root.position;
-                    normal = MaritimePorts.PortOutwardWorld(socket,
-                        fallback.sqrMagnitude > 1e-6f ? fallback.normalized : Vector3.up);
+                    position = mouth;
+                    normal = outwardGuess;
                     found = true;
                 }
             }

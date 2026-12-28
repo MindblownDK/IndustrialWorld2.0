@@ -112,15 +112,20 @@ namespace VoxelEngine.Maritime
             if (_block.Grid == null) return;
 
             CollectPorts();
-            if (_ports.Count == 0) return;
 
             int liquidLines = 0;
             for (int i = 0; i < WaterPipe.All.Count && liquidLines < MaxEndsPerFamily; i++)
             {
                 WaterPipe pipe = WaterPipe.All[i];
                 if (pipe == null || !pipe.isActiveAndEnabled) continue;
+                // A named socket wins when the machine publishes one for this service. When it
+                // publishes none - an engine whose fuel fitting is still a locator on a body it
+                // does not own - the line is dressed onto the hull face the pipe really ends on,
+                // but only for a pipe the plumbing already reaches this block with.
                 if (!TryChoosePort(PipeFamily.Liquid, pipe, out Vector3 portPos, out Vector3 portOut,
-                        out Vector3 flangePos, out Vector3 flangeOut)) continue;
+                        out Vector3 flangePos, out Vector3 flangeOut)
+                    && !TryChooseWallFitting(pipe, out portPos, out portOut, out flangePos, out flangeOut))
+                    continue;
                 Build(pipe, PipeFamily.Liquid, pipe.carriedFluid, null,
                     portPos, portOut, flangePos, flangeOut);
                 liquidLines++;
@@ -254,16 +259,18 @@ namespace VoxelEngine.Maritime
                 Vector3 fallback = (port.position - transform.position).normalized;
                 Vector3 outward = MaritimePorts.PortOutwardWorld(port, fallback);
                 if (outward.sqrMagnitude < 1e-6f) continue;
+                // 21.7.1 — the mouth, so the plate lands on the wall the snap seated onto.
+                Vector3 mouth = MaritimePorts.SocketMouth(_block, port, outward);
 
                 for (int p = 0; p < PipeSnap.MaxPorts; p++)
                 {
                     if (!PipeSnap.TryGetPortPose(pipe, p, out Vector3 pos, out Vector3 normal, out _)) continue;
-                    if (!ManifoldBundles.Aims(pos, normal, port.position, outward, out float score)) continue;
+                    if (!ManifoldBundles.Aims(pos, normal, mouth, outward, out float score)) continue;
                     if (PipeSnap.IsPortMated(pos, pipe)) continue;
                     if (score >= best) continue;
                     best = score;
                     found = true;
-                    portPos = port.position;
+                    portPos = mouth;
                     portOut = outward;
                     flangePos = pos;
                     flangeOut = normal;
@@ -291,20 +298,68 @@ namespace VoxelEngine.Maritime
                 Vector3 fallback = (port.position - transform.position).normalized;
                 Vector3 outward = MaritimePorts.PortOutwardWorld(port, fallback);
                 if (outward.sqrMagnitude < 1e-6f) continue;
+                // 21.7.1 — the mouth, so the plate lands on the wall the snap seated onto.
+                Vector3 mouth = MaritimePorts.SocketMouth(_block, port, outward);
 
                 for (int p = 0; p < PipeSnap.MaxPorts; p++)
                 {
                     if (!PipeSnap.TryGetPortPose(pipe, p, out Vector3 pos, out Vector3 normal, out _)) continue;
-                    if (!ManifoldBundles.Aims(pos, normal, port.position, outward, out float score)) continue;
+                    if (!ManifoldBundles.Aims(pos, normal, mouth, outward, out float score)) continue;
                     if (PipeSnap.IsPortMated(pos, pipe)) continue;
                     if (score >= best) continue;
                     best = score;
                     found = true;
-                    portPos = port.position;
+                    portPos = mouth;
                     portOut = outward;
                     flangePos = pos;
                     flangeOut = normal;
                 }
+            }
+            return found;
+        }
+
+        /// <summary>
+        /// The joint for a service the block publishes no socket for: the wall face the pipe's
+        /// own open flange really ends on. Gated on the plumbing network's own answer, so a pipe
+        /// that merely lies near a hull never sprouts hardware it is not connected through.
+        /// </summary>
+        private bool TryChooseWallFitting(WaterPipe pipe,
+            out Vector3 portPos, out Vector3 portOut, out Vector3 flangePos, out Vector3 flangeOut)
+        {
+            portPos = Vector3.zero;
+            portOut = Vector3.zero;
+            flangePos = Vector3.zero;
+            flangeOut = Vector3.zero;
+            if (pipe == null || _block == null) return false;
+            var grid = _block.Grid;
+            if (grid == null) return false;
+
+            GridBlock pipeBlock = pipe.GetGridBlock();
+            if (pipeBlock == null || pipeBlock == _block) return false;
+            if (!GridLiquidNetwork.BlocksAreLiquidLinked(_block, pipeBlock, grid.gridSize.CellSize()))
+                return false;
+
+            float best = float.MaxValue;
+            bool found = false;
+            for (int p = 0; p < PipeSnap.MaxPorts; p++)
+            {
+                if (!PipeSnap.TryGetPortPose(pipe, p, out Vector3 pos, out Vector3 normal, out _)) continue;
+                if (PipeSnap.IsPortMated(pos, pipe)) continue;
+                Vector3 outward = -normal;                       // away from the block it faces
+                if (outward.sqrMagnitude < 1e-6f) continue;
+
+                float reach = MaritimePorts.WallReach(_block, pos, outward);
+                if (reach > 0.02f) continue;                     // flange inside the hull
+                float gap = -reach;
+                if (gap > ManifoldBundles.BridgeLimit) continue;  // too far to be this block's face
+                if (gap >= best) continue;
+
+                best = gap;
+                found = true;
+                portPos = pos + outward * reach;                  // the point on the wall
+                portOut = outward;
+                flangePos = pos;
+                flangeOut = normal;
             }
             return found;
         }
@@ -442,41 +497,16 @@ namespace VoxelEngine.Maritime
         private float WallStandOff(Vector3 portPos, Vector3 outward)
         {
             if (_block == null) return ManifoldBundles.WallClearance;
-            var grid = _block.Grid;
-            if (grid == null) return ManifoldBundles.WallClearance;
 
-            float cellSize = grid.gridSize.CellSize();
-            Vector3 axis = DominantAxis(outward);
-            float bestLateral = float.MaxValue;
-            float bestAlong = 0f;
-
-            foreach (var cell in grid.OccupiedCells)
-            {
-                if (cell.Value != _block) continue;
-                Vector3 face = grid.GridToWorld(cell.Key) + axis * (cellSize * 0.5f);
-                Vector3 delta = face - portPos;
-                float along = Vector3.Dot(delta, axis);
-                float lateral = (delta - axis * along).sqrMagnitude;
-                if (lateral >= bestLateral) continue;
-                bestLateral = lateral;
-                bestAlong = along;
-            }
-
-            if (bestLateral == float.MaxValue) return ManifoldBundles.WallClearance;
-            return bestAlong > 0f ? bestAlong + ManifoldBundles.WallClearance : ManifoldBundles.WallClearance;
+            // 21.7.1 — measured from the block's own rendered body, never from its grid cell
+            // face. A 2.45 m tank in a 2.5 m cell has 25 mm of cell past its wall; a 1 m machine
+            // in that same cell has 0.75 m, which is how a bundle plate used to float in space
+            // beside the hull it was bolted to.
+            float reach = MaritimePorts.WallReach(_block, portPos, outward);
+            return Mathf.Max(reach, 0f) + ManifoldBundles.WallClearance;
         }
 
-        private static Vector3 DominantAxis(Vector3 direction)
-        {
-            if (direction.sqrMagnitude < 1e-6f) return Vector3.up;
-            Vector3 n = direction.normalized;
-            float ax = Mathf.Abs(n.x);
-            float ay = Mathf.Abs(n.y);
-            float az = Mathf.Abs(n.z);
-            if (ax >= ay && ax >= az) return new Vector3(n.x < 0f ? -1f : 1f, 0f, 0f);
-            if (ay >= az) return new Vector3(0f, n.y < 0f ? -1f : 1f, 0f);
-            return new Vector3(0f, 0f, n.z < 0f ? -1f : 1f);
-        }
+
 
         private static void CubicPointTangent(Vector3 p0, Vector3 p1, Vector3 p2, Vector3 p3,
             float t, out Vector3 point, out Vector3 tangent)
@@ -683,6 +713,13 @@ namespace VoxelEngine.Maritime
     {
         /// <summary>Every plate stands at least this far proud of the block's exterior wall.</summary>
         internal const float WallClearance = 0.004f;
+
+        /// <summary>
+        /// How much further than the joint itself a socket locator may be found. A locator on a
+        /// large hull can sit well inside the body it names, so the search must be wider than the
+        /// joint; only the mouth measurement decides whether the joint is real.
+        /// </summary>
+        private const float LocatorScanAllowance = 1.40f;
         /// <summary>The furthest hand-span this owner will dress between flange and socket.</summary>
         internal const float BridgeLimit = 0.90f;
         /// <summary>Lateral slack allowed between a flange and the socket axis it aims at.</summary>
@@ -775,6 +812,27 @@ namespace VoxelEngine.Maritime
             if (host == null) return;
             host.MarkDirty();
             host.FlushIfDirty();
+        }
+
+        /// <summary>
+        /// Every host re-states its lines against the world as it stands now. Used once after a
+        /// restore, where hulls, fittings and pipes each arrive in their own order: a host built
+        /// while its engine's fuel fitting had not been re-materialised yet has no line to draw,
+        /// and nothing would ever ask it again.
+        /// </summary>
+        public static void RebuildAll()
+        {
+            s_rebuild.Clear();
+            foreach (var pair in s_hosts)
+                if (pair.Value != null) s_rebuild.Add(pair.Key);
+            for (int i = 0; i < s_rebuild.Count; i++)
+            {
+                var host = HostFor(s_rebuild[i]);
+                if (host == null) continue;
+                host.MarkDirty();
+                host.FlushIfDirty();
+            }
+            s_rebuild.Clear();
         }
 
         /// <inheritdoc cref="NotifyPipeChanged(WaterPipe)"/>
@@ -956,12 +1014,15 @@ namespace VoxelEngine.Maritime
             for (int p = 0; p < PipeSnap.MaxPorts; p++)
             {
                 if (!PipeSnap.TryGetPortPose(pipe, p, out Vector3 pos, out Vector3 normal, out _)) continue;
+                // The locator scan is generous because a locator can sit deep inside a large
+                // body; the geometry test below is what decides, and it measures the mouth.
                 Transform port = MaritimePorts.FindNearest(block.transform,
-                    MaritimePorts.LiquidPrefixes, pos, BridgeLimit);
+                    MaritimePorts.LiquidPrefixes, pos, BridgeLimit + LocatorScanAllowance);
                 if (port == null) continue;
                 Vector3 fallback = (port.position - block.transform.position).normalized;
                 Vector3 outward = MaritimePorts.PortOutwardWorld(port, fallback);
-                if (!Aims(pos, normal, port.position, outward, out float candidate)) continue;
+                Vector3 mouth = MaritimePorts.SocketMouth(block, port, outward);
+                if (!Aims(pos, normal, mouth, outward, out float candidate)) continue;
                 if (PipeSnap.IsPortMated(pos, pipe)) continue;
                 if (candidate < score) score = candidate;
             }
@@ -974,12 +1035,15 @@ namespace VoxelEngine.Maritime
             for (int p = 0; p < PipeSnap.MaxPorts; p++)
             {
                 if (!PipeSnap.TryGetPortPose(pipe, p, out Vector3 pos, out Vector3 normal, out _)) continue;
+                // The locator scan is generous because a locator can sit deep inside a large
+                // body; the geometry test below is what decides, and it measures the mouth.
                 Transform port = MaritimePorts.FindNearest(block.transform,
-                    MaritimePorts.GasPrefixes, pos, BridgeLimit);
+                    MaritimePorts.GasPrefixes, pos, BridgeLimit + LocatorScanAllowance);
                 if (port == null) continue;
                 Vector3 fallback = (port.position - block.transform.position).normalized;
                 Vector3 outward = MaritimePorts.PortOutwardWorld(port, fallback);
-                if (!Aims(pos, normal, port.position, outward, out float candidate)) continue;
+                Vector3 mouth = MaritimePorts.SocketMouth(block, port, outward);
+                if (!Aims(pos, normal, mouth, outward, out float candidate)) continue;
                 if (PipeSnap.IsPortMated(pos, pipe)) continue;
                 if (candidate < score) score = candidate;
             }

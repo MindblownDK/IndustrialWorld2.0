@@ -6,6 +6,7 @@
 // GasPipe), network topology (GridLiquidNetwork) and machine consumption
 // (engine oxygen feed) — never hard-code a prefix outside this file.
 
+using System.Collections.Generic;
 using UnityEngine;
 using VoxelEngine.GridSystem;
 
@@ -138,6 +139,114 @@ namespace VoxelEngine.Maritime
                     return port.forward.normalized;
             }
             return fallbackDir.sqrMagnitude > 0.0001f ? fallbackDir.normalized : Vector3.up;
+        }
+
+        // ── Where a socket actually is (21.7.1) ────────────────────────────────
+        // A named socket is a locator, and a locator authored for one body size is not
+        // the mouth of another: the liquid tank's markers sit 0.52 m off its axis while
+        // its rendered body is 2.45 m across, so the marker is 0.705 m INSIDE the wall.
+        // A pipe seated on that locator is buried in the hull it is meant to bolt to, and
+        // every consumer below it - the snap seat, the hardware that dresses the joint and
+        // the reachability test that decides the pipe reaches the tank - inherited the
+        // error. One measurement answers all of them.
+
+        /// <summary>A locator deeper than this inside its own body is not a mouth.</summary>
+        private const float MaxSocketDepth = 0.20f;
+
+        private static readonly Dictionary<GridBlock, Vector3> s_exteriorHalf =
+            new Dictionary<GridBlock, Vector3>(32);
+
+        /// <summary>Play Mode without domain reload must not keep a measured body alive.</summary>
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetMeasurement()
+        {
+            s_exteriorHalf.Clear();
+        }
+
+        /// <summary>
+        /// Half-extents of everything the block actually draws, in the block's own space,
+        /// port locators excluded - they are markers, not hull. Cached per block: a block's
+        /// geometry does not move once it is placed, and this is asked on a placement, a
+        /// restore or a redraw, never on a frame.
+        /// </summary>
+        private static Vector3 ExteriorHalf(GridBlock block)
+        {
+            if (block == null) return Vector3.zero;
+            if (s_exteriorHalf.TryGetValue(block, out Vector3 known)) return known;
+
+            Vector3 half = Vector3.zero;
+            Transform root = block.transform;
+            MeshFilter[] filters = root.GetComponentsInChildren<MeshFilter>(true);
+            for (int i = 0; i < filters.Length; i++)
+            {
+                MeshFilter filter = filters[i];
+                if (filter == null || filter.sharedMesh == null) continue;
+                if (filter.transform != root && IsPortLocator(filter.transform.name)) continue;
+
+                Bounds mesh = filter.sharedMesh.bounds;
+                Vector3 centre = mesh.center;
+                Vector3 extents = mesh.extents;
+                for (int c = 0; c < 8; c++)
+                {
+                    Vector3 corner = centre + new Vector3(
+                        (c & 1) == 0 ? -extents.x : extents.x,
+                        (c & 2) == 0 ? -extents.y : extents.y,
+                        (c & 4) == 0 ? -extents.z : extents.z);
+                    Vector3 local = root.InverseTransformPoint(filter.transform.TransformPoint(corner));
+                    half.x = Mathf.Max(half.x, Mathf.Abs(local.x));
+                    half.y = Mathf.Max(half.y, Mathf.Abs(local.y));
+                    half.z = Mathf.Max(half.z, Mathf.Abs(local.z));
+                }
+            }
+
+            // A destroyed block leaves its key behind; the table is a cache, so it is simply
+            // emptied rather than trimmed one dead entry at a time.
+            if (s_exteriorHalf.Count > 512) s_exteriorHalf.Clear();
+            s_exteriorHalf[block] = half;
+            return half;
+        }
+
+        private static bool IsPortLocator(string name)
+            => !string.IsNullOrEmpty(name) && name.StartsWith("Port_", System.StringComparison.Ordinal);
+
+        /// <summary>
+        /// How far past a locator the block's own exterior wall lies, along a world direction.
+        /// Zero or negative when the locator already stands proud of the body. Measured from
+        /// the block's rendered geometry, never from a grid cell face: a 2.45 m tank in a
+        /// 2.5 m cell has 25 mm of cell between its wall and the lattice, and a 1 m machine in
+        /// that same cell has 0.75 m of it.
+        /// </summary>
+        public static float WallReach(GridBlock block, Transform port, Vector3 worldOutward)
+            => port == null ? 0f : WallReach(block, port.position, worldOutward);
+
+        /// <inheritdoc cref="WallReach(GridBlock,Transform,Vector3)"/>
+        public static float WallReach(GridBlock block, Vector3 worldPoint, Vector3 worldOutward)
+        {
+            if (block == null) return 0f;
+            Vector3 direction = worldOutward.sqrMagnitude > 1e-6f ? worldOutward.normalized : Vector3.up;
+            Vector3 half = ExteriorHalf(block);
+            if (half.sqrMagnitude < 1e-8f) return 0f;
+
+            Vector3 localAxis = block.transform.InverseTransformDirection(direction).normalized;
+            float support = Mathf.Abs(localAxis.x) * half.x
+                          + Mathf.Abs(localAxis.y) * half.y
+                          + Mathf.Abs(localAxis.z) * half.z;
+            Vector3 localPoint = block.transform.InverseTransformPoint(worldPoint);
+            return support - Vector3.Dot(localPoint, localAxis);
+        }
+
+        /// <summary>
+        /// The point a pipe is really bolted to. The locator itself when it stands at or near
+        /// the body's own surface, and the point where that surface meets the socket axis when
+        /// it does not - so nothing can be seated inside the hull it is plumbed into.
+        /// </summary>
+        public static Vector3 SocketMouth(GridBlock block, Transform port, Vector3 worldOutward)
+        {
+            if (port == null) return Vector3.zero;
+            float reach = WallReach(block, port, worldOutward);
+            if (reach <= MaxSocketDepth) return port.position;
+            Vector3 direction = worldOutward.sqrMagnitude > 1e-6f ? worldOutward.normalized : Vector3.up;
+            return port.position + direction * reach;
         }
     }
 }

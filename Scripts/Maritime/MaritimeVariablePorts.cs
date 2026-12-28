@@ -313,6 +313,7 @@ namespace VoxelEngine.Maritime
             _records.Add(record);
             var port = BuildPortObject(record);
             if (port != null) _runtimePorts.Add(port);
+            VoxelEngine.Fluids.PipeSnap.InvalidateSocketCache();
             return port;
         }
 
@@ -332,6 +333,9 @@ namespace VoxelEngine.Maritime
                 var port = BuildPortObject(r);
                 if (port != null) _runtimePorts.Add(port);
             }
+            // The snap caches each machine's socket list by root transform; the objects it
+            // cached were just destroyed and rebuilt, so the machine would aim at nothing.
+            VoxelEngine.Fluids.PipeSnap.InvalidateSocketCache();
         }
 
         /// <summary>Snapshot of the current records for the save system.</summary>

@@ -787,14 +787,19 @@ namespace VoxelEngine.Maritime
             }
 
             public void AddRing(Transform parent, Material mat, Vector3 pos, Vector3 axis,
-                float outerR, float innerR, float width, int segs = 18, float ao = 0.90f)
+                float outerR, float innerR, float width, int segs = 18, float ao = 0.90f,
+                float innerAo = -1f)
             {
                 var q = Quaternion.FromToRotation(Vector3.forward, axis.normalized);
                 var b = Get(parent, mat);
                 float hw = width * 0.5f;
                 int baseIdx = b.V.Count;
                 Color c = new Color(ao, ao, ao, 1f);
-                Color cIn = new Color(ao * 0.68f, ao * 0.68f, ao * 0.68f, 1f);
+                // The inner wall is naturally dark; a caller bolting a ring onto a pale hose or
+                // a glass barrel can pin it, because a band whose inside is 0.68 ao reads as a
+                // black ring lying across the barrel rather than as metal around it.
+                float ia = innerAo >= 0f ? innerAo : ao * 0.68f;
+                Color cIn = new Color(ia, ia, ia, 1f);
 
                 for (int i = 0; i < segs; i++)
                 {
@@ -822,12 +827,44 @@ namespace VoxelEngine.Maritime
 
             public void AddHoseClamp(Transform parent, Vector3 pos, Vector3 axis, float pipeRadius, float width = 0.014f)
             {
-                // Stainless steel band + worm-gear screw housing + tiny hex adjuster screw
-                AddRing(parent, _stainlessMat, pos, axis, pipeRadius + 0.0055f, pipeRadius + 0.001f, width, 18, 0.96f);
-                var q = Quaternion.FromToRotation(Vector3.forward, axis.normalized);
-                Vector3 housingOff = q * new Vector3(0f, pipeRadius + 0.010f, 0f);
-                AddBox(parent, _stainlessMat, pos + housingOff, q, new Vector3(0.016f, 0.011f, width * 1.15f), 0.95f);
-                AddHexBolt(parent, _brassMat, pos + housingOff + q * new Vector3(0.008f, 0f, 0f), q * Vector3.right, 0.005f, 0.008f, 0.95f);
+                // 21.7.1 - a worm-drive clamp has one right way up: the screw housing rides the
+                // outside of the hose, and on a hose that is already vertical "outside" is the
+                // direction the hose was bent towards, not whatever the axis frame's own +Y
+                // happened to be. Riding +Y rotated every clamp on a +Y run (cooling) or a +X
+                // run (cabinet) by ninety degrees: housing sunk in the hose, adjuster sideways.
+                Vector3 a = axis.sqrMagnitude > 1e-6f ? axis.normalized : Vector3.forward;
+                Vector3 up = Mathf.Abs(Vector3.Dot(a, Vector3.up)) > 0.90f ? Vector3.forward : Vector3.up;
+                Vector3 radial = Vector3.ProjectOnPlane(up, a);
+                if (radial.sqrMagnitude < 1e-6f) radial = Vector3.ProjectOnPlane(Vector3.right, a);
+                radial.Normalize();
+                Vector3 tangent = Vector3.Cross(radial, a).normalized;
+
+                // Stainless band, its inside pinned light enough that it cannot read as a dark
+                // ring across the hose; housing flush on the band; worm screw stainless like the
+                // band and sunk into the housing, never a bright brass stub standing off it.
+                AddRing(parent, _stainlessMat, pos, a,
+                    pipeRadius + 0.0050f, pipeRadius + 0.0006f, width, 18, 0.96f, 0.88f);
+                Vector3 housing = pos + radial * (pipeRadius + 0.0080f);
+                Quaternion q = Quaternion.LookRotation(a, radial);
+                AddBox(parent, _stainlessMat, housing, q,
+                    new Vector3(0.015f, 0.010f, width * 1.10f), 0.95f);
+                AddHexBolt(parent, _stainlessMat, housing + radial * 0.0042f, tangent,
+                    0.0038f, 0.0080f, 0.92f);
+            }
+
+            /// <summary>
+            /// A hose clamp threaded onto a swept run's own centreline. Callers used to pass a
+            /// hand-guessed point and axis, which is how the oil transfer clamps ended up 48 mm
+            /// off the tube they were supposed to pinch; sampling the run makes that impossible.
+            /// </summary>
+            public void AddClampOnCubic(Transform parent, Vector3 p0, Vector3 p1, Vector3 p2,
+                Vector3 p3, float pipeRadius, float t, float width = 0.014f)
+            {
+                float u = Mathf.Clamp01(t);
+                Vector3 point = EvalCubic(p0, p1, p2, p3, u);
+                Vector3 tangent = EvalCubicTan(p0, p1, p2, p3, u);
+                if (tangent.sqrMagnitude < 1e-8f) return;
+                AddHoseClamp(parent, point, tangent.normalized, pipeRadius, width);
             }
 
             public void Flush(EngineWorksRig rig, int layer) => FlushTo(rig.OwnedMeshes, layer, null);
@@ -1563,8 +1600,12 @@ namespace VoxelEngine.Maritime
             MeshPart(rig, "CoolingBypass", rig.CoolingGroup,
                 MakeSweptCubic(fp0, fp0 + new Vector3(0.20f, 0.08f, 0.08f), fp3 + new Vector3(0.22f, 0.08f, -0.08f), fp3, 0.028f, 20, 14, true),
                 Vector3.zero, Quaternion.identity, _copperMat, layer, rig.CoolingRenderers);
-            batch.AddHoseClamp(rig.CoolingGroup, fp0 + new Vector3(0.06f, 0.02f, 0.02f), Vector3.forward, 0.028f);
-            batch.AddHoseClamp(rig.CoolingGroup, fp3 + new Vector3(0.06f, 0.02f, -0.02f), Vector3.forward, 0.028f);
+            batch.AddClampOnCubic(rig.CoolingGroup, fp0,
+                fp0 + new Vector3(0.20f, 0.08f, 0.08f),
+                fp3 + new Vector3(0.22f, 0.08f, -0.08f), fp3, 0.028f, 0.12f);
+            batch.AddClampOnCubic(rig.CoolingGroup, fp0,
+                fp0 + new Vector3(0.20f, 0.08f, 0.08f),
+                fp3 + new Vector3(0.22f, 0.08f, -0.08f), fp3, 0.028f, 0.88f);
         }
 
         // ── High-Detail Compact Piston Engine Layouts ────────────────────────
@@ -1636,15 +1677,21 @@ namespace VoxelEngine.Maritime
             {
                 float bz = Mathf.Lerp(-sumpL * 0.44f, sumpL * 0.44f, i / (float)(sumpBoltsZ - 1));
                 batch.AddHexBolt(rig.OilSumpGroup, _stainlessMat,
-                    new Vector3(sx * (sumpW * 0.50f + 0.006f), sumpY + 0.038f, bz), -Vector3.up, 0.0065f, 0.008f);
+                    new Vector3(sx * (sumpW * 0.50f + 0.006f), sumpY + 0.050f, bz), Vector3.up, 0.0065f, 0.008f);
             }
             // Deep cast cooling fins along bottom of sump
             for (int r = -2; r <= 2; r++)
                 batch.AddBox(rig.OilSumpGroup, _darkIronMat,
                     new Vector3(r * sumpW * 0.17f, sumpY - 0.050f, 0f), Quaternion.identity,
                     new Vector3(0.011f, 0.016f, sumpL * 0.82f), 0.72f);
+            // 21.7.1 - the drain plug belongs under the pan on its own boss, pointing down.
+            // It sat INSIDE the pan pointing forward, so the only part that cleared the hull
+            // was the last few millimetres of hex head poking out of the sump's front face:
+            // a bright brass stub with nothing behind it, between two cooling fins.
+            batch.AddDisc(rig.OilSumpGroup, _castAlumDarkMat,
+                new Vector3(sumpW * 0.085f, sumpY - 0.044f, 0f), Vector3.up, 0.017f, 0.012f, 12, 0.84f);
             batch.AddHexBolt(rig.OilSumpGroup, _brassMat,
-                new Vector3(0f, sumpY - 0.014f, sumpL * 0.48f), Vector3.forward, 0.015f, 0.012f);
+                new Vector3(sumpW * 0.085f, sumpY - 0.050f, 0f), Vector3.down, 0.011f, 0.010f);
 
             // Secondary lower oil/coolant transfer pipe clamped along +X crankcase flank (clear of belt!)
             float oilZ0 = -length * 0.34f, oilZ1 = length * 0.32f;
@@ -1657,8 +1704,16 @@ namespace VoxelEngine.Maritime
                     new Vector3(oilX - 0.04f, CrankY - 0.055f, oilZ1),
                     0.014f, 16, 12, true),
                 Vector3.zero, Quaternion.identity, _copperMat, layer);
-            batch.AddHoseClamp(rig.Root.transform, new Vector3(oilX + 0.008f, CrankY - 0.055f, oilZ0 + 0.09f), Vector3.forward, 0.014f, 0.012f);
-            batch.AddHoseClamp(rig.Root.transform, new Vector3(oilX + 0.008f, CrankY - 0.055f, oilZ1 - 0.09f), Vector3.forward, 0.014f, 0.012f);
+            batch.AddClampOnCubic(rig.Root.transform,
+                new Vector3(oilX - 0.04f, CrankY - 0.055f, oilZ0),
+                new Vector3(oilX + 0.02f, CrankY - 0.055f, oilZ0 + 0.04f),
+                new Vector3(oilX + 0.02f, CrankY - 0.055f, oilZ1 - 0.04f),
+                new Vector3(oilX - 0.04f, CrankY - 0.055f, oilZ1), 0.014f, 0.16f, 0.012f);
+            batch.AddClampOnCubic(rig.Root.transform,
+                new Vector3(oilX - 0.04f, CrankY - 0.055f, oilZ0),
+                new Vector3(oilX + 0.02f, CrankY - 0.055f, oilZ0 + 0.04f),
+                new Vector3(oilX + 0.02f, CrankY - 0.055f, oilZ1 - 0.04f),
+                new Vector3(oilX - 0.04f, CrankY - 0.055f, oilZ1), 0.014f, 0.84f, 0.012f);
 
             // Rear stepped bolted bellhousing collar flush against crankcase centerline
             float rearZ = length * 0.50f;
@@ -1972,11 +2027,13 @@ namespace VoxelEngine.Maritime
                             MakeSweptCubic(src, src + new Vector3(side * 0.08f, -0.02f, 0f), dst + Vector3.up * 0.09f, dst, 0.023f, 14, 12, true),
                             Vector3.zero, Quaternion.identity, _copperMat, layer, rig.IntakeRenderers);
                         // Silicone coupler sleeve + stainless clamps + bolted head port flange
-                        Vector3 mid = (src + dst) * 0.5f + new Vector3(side * 0.025f, 0.01f, 0f);
-                        Vector3 tan = (dst - src).normalized;
+                        Vector3 r0 = src, r1 = src + new Vector3(side * 0.08f, -0.02f, 0f);
+                        Vector3 r2 = dst + Vector3.up * 0.09f, r3 = dst;
+                        Vector3 mid = EvalCubic(r0, r1, r2, r3, 0.5f);
+                        Vector3 tan = EvalCubicTan(r0, r1, r2, r3, 0.5f).normalized;
                         batch.AddRing(rig.IntakeGroup, _siliconeMat, mid, tan, 0.027f, 0.022f, 0.042f, 14, 0.85f);
-                        batch.AddHoseClamp(rig.IntakeGroup, mid - tan * 0.015f, tan, 0.027f, 0.009f);
-                        batch.AddHoseClamp(rig.IntakeGroup, mid + tan * 0.015f, tan, 0.027f, 0.009f);
+                        batch.AddClampOnCubic(rig.IntakeGroup, r0, r1, r2, r3, 0.027f, 0.44f, 0.009f);
+                        batch.AddClampOnCubic(rig.IntakeGroup, r0, r1, r2, r3, 0.027f, 0.56f, 0.009f);
                         batch.AddBox(rig.IntakeGroup, _machSteelMat, dst, Quaternion.identity, new Vector3(0.064f, 0.016f, 0.064f), 0.90f);
                         batch.AddHexBolt(rig.IntakeGroup, _stainlessMat, dst + new Vector3(0.021f, 0.008f, 0.021f), Vector3.up, 0.005f, 0.007f);
                         batch.AddHexBolt(rig.IntakeGroup, _stainlessMat, dst + new Vector3(-0.021f, 0.008f, -0.021f), Vector3.up, 0.005f, 0.007f);
@@ -1989,10 +2046,12 @@ namespace VoxelEngine.Maritime
                     MeshPart(rig, "Runner", rig.IntakeGroup,
                         MakeSweptCubic(src, src + Vector3.down * 0.07f, dst + Vector3.up * 0.08f, dst, 0.025f, 14, 12, true),
                         Vector3.zero, Quaternion.identity, _copperMat, layer, rig.IntakeRenderers);
-                    Vector3 mid = (src + dst) * 0.5f;
-                    Vector3 tan = (dst - src).normalized;
+                    Vector3 r0 = src, r1 = src + Vector3.down * 0.07f;
+                    Vector3 r2 = dst + Vector3.up * 0.08f, r3 = dst;
+                    Vector3 mid = EvalCubic(r0, r1, r2, r3, 0.5f);
+                    Vector3 tan = EvalCubicTan(r0, r1, r2, r3, 0.5f).normalized;
                     batch.AddRing(rig.IntakeGroup, _siliconeMat, mid, tan, 0.029f, 0.024f, 0.040f, 14, 0.85f);
-                    batch.AddHoseClamp(rig.IntakeGroup, mid, tan, 0.029f, 0.010f);
+                    batch.AddClampOnCubic(rig.IntakeGroup, r0, r1, r2, r3, 0.029f, 0.5f, 0.010f);
                     batch.AddBox(rig.IntakeGroup, _machSteelMat, dst, Quaternion.identity, new Vector3(0.068f, 0.016f, 0.068f), 0.90f);
                 }
             }
@@ -2050,14 +2109,17 @@ namespace VoxelEngine.Maritime
                 MeshPart(rig, "WaterPipeIn", rig.CoolingGroup,
                     MakeSweptCubic(wi0, wi0 + Vector3.up * 0.04f, wi3 + new Vector3(0.05f, 0.04f, 0f), wi3, 0.016f, 14, 12, true),
                     Vector3.zero, Quaternion.identity, _rubberMat, layer, rig.CoolingRenderers);
-                batch.AddHoseClamp(rig.CoolingGroup, wi0 + Vector3.up * 0.016f, Vector3.up, 0.016f, 0.009f);
+                batch.AddClampOnCubic(rig.CoolingGroup, wi0, wi0 + Vector3.up * 0.04f,
+                    wi3 + new Vector3(0.05f, 0.04f, 0f), wi3, 0.016f, 0.14f, 0.009f);
 
                 Vector3 wo0 = hxPos + new Vector3(0f, -hxR * 0.7f, hxLen * 0.34f);
                 Vector3 wo3 = new(0.16f, CrankY - 0.05f, hxLen * 0.42f);
                 MeshPart(rig, "WaterPipeOut", rig.CoolingGroup,
                     MakeSweptCubic(wo0, wo0 + new Vector3(0f, -0.04f, 0.03f), wo3 + new Vector3(0.04f, -0.03f, 0f), wo3, 0.016f, 14, 12, true),
                     Vector3.zero, Quaternion.identity, _rubberMat, layer, rig.CoolingRenderers);
-                batch.AddHoseClamp(rig.CoolingGroup, wo0 + new Vector3(0f, -0.014f, 0.008f), Vector3.forward, 0.016f, 0.009f);
+                batch.AddClampOnCubic(rig.CoolingGroup, wo0,
+                    wo0 + new Vector3(0f, -0.04f, 0.03f), wo3 + new Vector3(0.04f, -0.03f, 0f), wo3,
+                    0.016f, 0.14f, 0.009f);
                 return;
             }
 
@@ -2078,16 +2140,20 @@ namespace VoxelEngine.Maritime
             MeshPart(rig, "UpperHose", rig.CoolingGroup,
                 MakeSweptCubic(uh0, uh0 + Vector3.forward * 0.10f, uh3 - Vector3.forward * 0.10f, uh3, 0.024f, 16, 12, true),
                 Vector3.zero, Quaternion.identity, _rubberMat, layer, rig.CoolingRenderers);
-            batch.AddHoseClamp(rig.CoolingGroup, uh0 + Vector3.forward * 0.025f, Vector3.forward, 0.024f);
-            batch.AddHoseClamp(rig.CoolingGroup, uh3 - Vector3.forward * 0.025f, Vector3.forward, 0.024f);
+            batch.AddClampOnCubic(rig.CoolingGroup, uh0, uh0 + Vector3.forward * 0.10f,
+                uh3 - Vector3.forward * 0.10f, uh3, 0.024f, 0.10f);
+            batch.AddClampOnCubic(rig.CoolingGroup, uh0, uh0 + Vector3.forward * 0.10f,
+                uh3 - Vector3.forward * 0.10f, uh3, 0.024f, 0.90f);
 
             Vector3 lh0 = new(-radW * 0.34f, CrankY - 0.08f, radZ + 0.04f);
             Vector3 lh3 = new(-0.20f, CrankY - 0.06f, -length * 0.36f);
             MeshPart(rig, "LowerHose", rig.CoolingGroup,
                 MakeSweptCubic(lh0, lh0 + Vector3.forward * 0.10f, lh3 - Vector3.forward * 0.10f, lh3, 0.024f, 16, 12, true),
                 Vector3.zero, Quaternion.identity, _rubberMat, layer, rig.CoolingRenderers);
-            batch.AddHoseClamp(rig.CoolingGroup, lh0 + Vector3.forward * 0.025f, Vector3.forward, 0.024f);
-            batch.AddHoseClamp(rig.CoolingGroup, lh3 - Vector3.forward * 0.025f, Vector3.forward, 0.024f);
+            batch.AddClampOnCubic(rig.CoolingGroup, lh0, lh0 + Vector3.forward * 0.10f,
+                lh3 - Vector3.forward * 0.10f, lh3, 0.024f, 0.10f);
+            batch.AddClampOnCubic(rig.CoolingGroup, lh0, lh0 + Vector3.forward * 0.10f,
+                lh3 - Vector3.forward * 0.10f, lh3, 0.024f, 0.90f);
         }
 
         // ════════════════════════════════════════════════════════════════════
@@ -2428,8 +2494,12 @@ namespace VoxelEngine.Maritime
             StationMeshPart(m, "ManifoldPipeA", rig.CabinetGroup,
                 MakeSweptCubic(cp0, cp0 + new Vector3(0.09f, -0.02f, 0.02f), cp3 + new Vector3(-0.04f, 0.14f, 0.02f), cp3, 0.013f, 16, 10, true),
                 Vector3.zero, Quaternion.identity, _copperMat, layer);
-            batch.AddHoseClamp(rig.CabinetGroup, cp0 + new Vector3(0.018f, -0.004f, 0.004f), Vector3.right, 0.013f, 0.010f);
-            batch.AddHoseClamp(rig.CabinetGroup, cp3 + new Vector3(0f, 0.026f, 0f), Vector3.up, 0.013f, 0.010f);
+            batch.AddClampOnCubic(rig.CabinetGroup, cp0,
+                cp0 + new Vector3(0.09f, -0.02f, 0.02f), cp3 + new Vector3(-0.04f, 0.14f, 0.02f), cp3,
+                0.013f, 0.10f, 0.010f);
+            batch.AddClampOnCubic(rig.CabinetGroup, cp0,
+                cp0 + new Vector3(0.09f, -0.02f, 0.02f), cp3 + new Vector3(-0.04f, 0.14f, 0.02f), cp3,
+                0.013f, 0.90f, 0.010f);
 
             Vector3 lp0 = new(-0.21f, -0.13f, -0.09f);
             Vector3 lp3 = new(-0.11f, -0.34f, -0.14f);

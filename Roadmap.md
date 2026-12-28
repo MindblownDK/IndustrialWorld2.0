@@ -1,8 +1,8 @@
 # 🏭 IndustrialCrusaders — Factory-Forward Development Roadmap
 
 **Branch:** `Dev`  
-**Current Version:** `21.7.0`
-**Roadmap Version:** `21.7.0`
+**Current Version:** `21.7.1`
+**Roadmap Version:** `21.7.1`
 **Date:** 28-12-2026
 **Status:** Working dev version.
 **Release Notes:** [`Changelog.md`](Changelog.md)
@@ -29,6 +29,15 @@
 ---
 
 ## 0. Recently Done
+
+### 21.7.1 - The Socket Had No Body: A Port You Can Aim At, a Wall Where It Looks Like, Fittings That Come Back
+
+**Status:** Shipped (code + docs). **Type:** PATCH (save-compatible).
+
+- **Done - a port is a body and a mouth.** `MaritimePortFacing` gives a port one `0.10 m` trigger `SphereCollider` (skipped by the placement overlap rule), `PipeSnap.SocketsOf` counts the root it was handed, `PipeSnap.InvalidateSocketCache` is called by both port hosts, and `MaritimePorts.SocketMouth` / `WallReach` / `ExteriorHalf` measure the hull the socket is bolted to; the snap, both network reachability tests and `GasPipe.IsPlumbedTo` all read that one answer.
+- **Done - hardware sits on the surface it names.** `ManifoldBundles.WallStandOff` measures the rendered body instead of the grid cell, `TryChooseWallFitting` dresses the face a linked pipe ends on when no socket is published, `DetailBatch.AddClampOnCubic` threads every hose clamp onto its run's own centreline, `AddHoseClamp` puts the screw housing on a stable radial instead of the frame's `+Y`, and the sump drain plug sits under the pan on a boss.
+- **Done - a reload comes back plumbed.** `WorldStatePersistence` captures and restores `MaritimeVariablePorts` records as well as tank ones, saves a pipe's carried liquid or gas behind `hasPipeCargo`, and runs one `ManifoldBundles.RebuildAll` pass at the end of `RestorePlacedBlocks`.
+- **Still open - play confirmation.** That a pipe aimed at an engine fitting snaps to it and the harness appears on the hull face, that a reloaded hull keeps the joint and the cargo, and that the tank's plates sit on its wall rather than inside it.
 
 ### 21.7.0 - Eight Grades, One Ladder: A Fuel That Has To Be Warmed, and a Bore That Pays For Itself
 
@@ -61,11 +70,6 @@
 - `Fluids/PipeSnap.OverlapsPipe` accepts a mated seal at ANY angle - `MatedSeal`: two ports on one seam (0.05 m) facing each other (dot below -0.90), the touching pair at that seam, and nothing more than 0.03 m behind the seam plane - so a straight chains onto a straight AND onto an elbow, tee or cross (`epDist 0.000`, `dot -1.00`, `axialOverlap 0.000`, all 18 mate ports), while a 0.5 m telescoped joint, a side stab and a T-penetration stay refused
 - a seat is resolved from the aim point, not from what the ray hit: `BuildSystem.TryResolveGridPipeEndPoseFromAim` and `GridBuilder.TryResolvePlacedPipeSeat` fall back to a registry scan, and every lattice fallback asks `PipeSnap.ClearanceCached` before it may draw green or commit, so an empty Detail cell is no longer a clear one
 - a placed pipe is never a wall to another pipe (its coarse placement box no longer blocks an elbow arm that seats legally - `IsBlocked` skips fluid-pipe colliders, leaving the capsule rule as the only judge), `BodyClearsSocketPlane` keeps every socket seat's whole body outboard of the socket face (a wheel rotation could bury a run inside the tank), and a refused seat now names its test (`PIPE OVERLAP` / `SOLID`), `WaterPipe` / `GasPipe` re-register from `Start` when the ghost window swallowed their `OnEnable`, the refusal card collapses to one per 1.5 s, and the editor-only `[PipeSnap]` line fires from the grid ghost, the ground ghost and `GridBuilder` with `mode=Ground|Grid epDist= dot= axialOverlap= mated= regCount= valid= reason=`
-
-### 21.6.1 - The Flange Is The Anchor: One Pipe Pose For Ghost And Click
-- `Fluids/PipeSnap.TryResolvePipePose` is the one seat solve - entry flange on the nearest OPEN flange of a placed run (or a free authored socket), barrel along that flange's normal, `position = anchor - rotation * localEntry.Position` - and it returns the clearance verdict for that exact pose, which the ghost and the click both read
-- the Detail cell is an occupancy claim only: the cell the solved entry origin falls in, with the transform stamped from the pose including rotation, so `PrecisionGridPos + one cell` (a 1 m segment's mid-barrel) can no longer seat a pipe inside the run it continued; mated endpoints and occupied sockets are not seats
-- the pipe branch of the grid ghost asks the clearance rule instead of trusting a free cell, the chain continuation and `GridBuilder`'s precision path use the same seat, and an editor-only diagnostic prints once per change of the snap answer
 
 ### Locked Decisions
 - **Networking stack:** Fish-Net (free, MIT, actively maintained, better performance headroom than Mirror, cleaner API than NGO for this scale).

@@ -643,7 +643,9 @@ namespace VoxelEngine.GridSystem
                 // pipe read as "not mated" and silently starve the machine it feeds.
                 if (fallback.sqrMagnitude > 1e-6f && Vector3.Dot(outward, fallback) < 0f)
                     outward = -outward;
-                if (VoxelEngine.Fluids.PipeSnap.IsPluggedIntoSocket(water, child.position, outward)) return true;
+                // 21.7.1 — the mouth the seat used, or the answer would differ from the snap.
+                Vector3 mouth = VoxelEngine.Maritime.MaritimePorts.SocketMouth(target, child, outward);
+                if (VoxelEngine.Fluids.PipeSnap.IsPluggedIntoSocket(water, mouth, outward)) return true;
             }
             return false;
         }

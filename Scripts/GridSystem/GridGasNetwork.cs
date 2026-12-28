@@ -749,7 +749,9 @@ namespace VoxelEngine.GridSystem
                 Vector3 fallback = child.position - rootPos;
                 Vector3 outward = VoxelEngine.Maritime.MaritimePorts.PortOutwardWorld(child,
                     fallback.sqrMagnitude > 1e-6f ? fallback.normalized : Vector3.up);
-                if (VoxelEngine.Fluids.PipeSnap.IsPluggedIntoSocket(gasPipe, child.position, outward)) return true;
+                // 21.7.1 — the mouth the seat used, or the answer would differ from the snap.
+                Vector3 mouth = VoxelEngine.Maritime.MaritimePorts.SocketMouth(target, child, outward);
+                if (VoxelEngine.Fluids.PipeSnap.IsPluggedIntoSocket(gasPipe, mouth, outward)) return true;
             }
             return false;
         }

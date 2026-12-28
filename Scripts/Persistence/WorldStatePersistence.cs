@@ -1479,6 +1479,7 @@ namespace VoxelEngine.Persistence
             }
 
             CaptureMaritimePorts(go, entry);
+            CapturePipeCargo(go, entry);
             CaptureLightingRuntime(go, entry);
             CaptureDefenseRuntime(go, entry);
 
@@ -1661,6 +1662,38 @@ namespace VoxelEngine.Persistence
         /// ports are recorded here.</summary>
         private static void CaptureMaritimePorts(GameObject go, SavedPlacedBlock entry)
         {
+            // 21.7.1 - an engine's player-installed fuel/coolant/oxygen fittings were the one
+            // part of a plumbing run that nothing recorded. `VariablePortRecord` even documents
+            // itself as being stored on the engine and re-materialised on save/load, but the
+            // capture only ever looked for a tank host, so a reload dropped the engine's own
+            // ports and every pipe plugged into one lost the socket it was seated on. That is
+            // the whole of "reload resets my pipe connections".
+            var enginePorts = go.GetComponentInChildren<VoxelEngine.Maritime.MaritimeVariablePorts>(true);
+            if (enginePorts != null && enginePorts.HasRecords)
+            {
+                var engineRecords = enginePorts.CaptureRecords();
+                if (engineRecords != null && engineRecords.Count > 0)
+                {
+                    var engineSaved = new SavedMaritimePorts();
+                    for (int i = 0; i < engineRecords.Count; i++)
+                    {
+                        var r = engineRecords[i];
+                        if (r == null) continue;
+                        engineSaved.ports.Add(new SavedVariablePort
+                        {
+                            service = r.service,
+                            localPos = r.localPos,
+                            localOutward = r.localOutward
+                        });
+                    }
+                    if (engineSaved.ports.Count > 0)
+                    {
+                        entry.maritimePorts = engineSaved;
+                        return;
+                    }
+                }
+            }
+
             // Reuse the same additive port payload for grid tank variable ports.
             var tankPorts = go.GetComponentInChildren<VoxelEngine.GridSystem.GridTankVariablePorts>(true);
             if (tankPorts == null || !tankPorts.HasRecords) return;
@@ -1679,6 +1712,34 @@ namespace VoxelEngine.Persistence
                 });
             }
             entry.maritimePorts = tankSaved;
+        }
+
+        /// <summary>
+        /// Records what a pipe run is carrying. Restored as cargo, never as flow: the ticker
+        /// re-decides movement from the source it finds, so a restored world cannot show a
+        /// run pumping with nothing behind it.
+        /// </summary>
+        private static void CapturePipeCargo(GameObject go, SavedPlacedBlock entry)
+        {
+            entry.hasPipeCargo = false;
+            entry.pipeCargo = 0;
+            entry.pipeCargoIsGas = false;
+
+            var water = go.GetComponentInChildren<VoxelEngine.Fluids.WaterPipe>(true);
+            if (water != null)
+            {
+                if (!water.carriedFluid.HasValue) return;
+                entry.hasPipeCargo = true;
+                entry.pipeCargoIsGas = false;
+                entry.pipeCargo = (int)water.carriedFluid.Value;
+                return;
+            }
+
+            var gas = go.GetComponentInChildren<VoxelEngine.Gas.GasPipe>(true);
+            if (gas == null || !gas.carriedGas.HasValue) return;
+            entry.hasPipeCargo = true;
+            entry.pipeCargoIsGas = true;
+            entry.pipeCargo = (int)gas.carriedGas.Value;
         }
 
         private static void CaptureLightingRuntime(GameObject go, SavedPlacedBlock entry)
@@ -4654,6 +4715,13 @@ namespace VoxelEngine.Persistence
                 Debug.Log($"[WorldState] Restored {restored} placed block(s) — {anchored} from a body anchor, " +
                           $"{restored - anchored} at their saved scene coordinate" +
                           (anchored == restored ? "." : " (a scene coordinate is only valid in the frame it was written in)."));
+
+                // 21.7.1 - one plumbing pass over the finished world. Each block restored its
+                // own fittings and its own pipes in its own turn, so a host that asked for its
+                // lines before the engine's fuel port had been re-materialised drew nothing and
+                // was never asked again. Restating every host here is what makes a reloaded
+                // engine show the harness it showed before the save.
+                VoxelEngine.Maritime.ManifoldBundles.RebuildAll();
             }
         }
 
@@ -5193,6 +5261,7 @@ namespace VoxelEngine.Persistence
             }
 
             RestoreMaritimePorts(go, saved.maritimePorts);
+            RestorePipeCargo(go, saved);
             RestoreLightingRuntime(go, saved.lightingConfig);
             RestoreDefenseRuntime(go, saved.defenseState);
 
@@ -5313,6 +5382,28 @@ namespace VoxelEngine.Persistence
         private static void RestoreMaritimePorts(GameObject go, SavedMaritimePorts saved)
         {
             if (saved == null || saved.ports == null || saved.ports.Count == 0) return;
+
+            // 21.7.1 - an engine carries its fittings on MaritimeVariablePorts, and those
+            // records are in engine-local space against that very component, so they are
+            // rebuilt there rather than being forced through a tank host.
+            var enginePorts = go.GetComponentInChildren<VoxelEngine.Maritime.MaritimeVariablePorts>(true);
+            if (enginePorts != null)
+            {
+                var engineRecords = new List<VoxelEngine.Maritime.VariablePortRecord>(saved.ports.Count);
+                for (int i = 0; i < saved.ports.Count; i++)
+                {
+                    var p = saved.ports[i];
+                    if (p == null) continue;
+                    engineRecords.Add(new VoxelEngine.Maritime.VariablePortRecord(
+                        (VoxelEngine.Maritime.PortService)p.service, p.localPos, p.localOutward));
+                }
+                if (engineRecords.Count > 0)
+                {
+                    enginePorts.RebuildFromRecords(engineRecords);
+                    return;
+                }
+            }
+
             var tankBlock = go.GetComponentInChildren<VoxelEngine.GridSystem.GridBlock>(true);
             if (tankBlock == null) return;
             bool isTank = tankBlock is VoxelEngine.GridSystem.GridLiquidTank
@@ -5330,6 +5421,29 @@ namespace VoxelEngine.Persistence
                     (VoxelEngine.GridSystem.GridTankPortFamily)p.service, p.localPos, p.localOutward));
             }
             tankPorts.RebuildFromRecords(tankRecords);
+        }
+
+        /// <summary>
+        /// Puts the carried liquid or gas back into a restored run. Flow stays off; the ticker
+        /// owns that. A legacy save has no flag and the run re-resolves on its first tick.
+        /// </summary>
+        private static void RestorePipeCargo(GameObject go, SavedPlacedBlock saved)
+        {
+            if (go == null || saved == null || !saved.hasPipeCargo) return;
+
+            if (!saved.pipeCargoIsGas)
+            {
+                var water = go.GetComponentInChildren<VoxelEngine.Fluids.WaterPipe>(true);
+                if (water == null) return;
+                if (!System.Enum.IsDefined(typeof(VoxelEngine.Items.LiquidType), saved.pipeCargo)) return;
+                water.SetCarriedFluid((VoxelEngine.Items.LiquidType)saved.pipeCargo, false);
+                return;
+            }
+
+            var gas = go.GetComponentInChildren<VoxelEngine.Gas.GasPipe>(true);
+            if (gas == null) return;
+            if (!System.Enum.IsDefined(typeof(VoxelEngine.Gas.GasType), saved.pipeCargo)) return;
+            gas.SetCarriedFluid((VoxelEngine.Gas.GasType)saved.pipeCargo, false);
         }
 
         private static void RestoreLightingRuntime(GameObject go, SavedLightingConfig cfg)
@@ -6704,6 +6818,14 @@ namespace VoxelEngine.Persistence
             public int pipeVariant;
             public int pipeLength = 1;
             public int pipeFamily;
+            // Additive pipe cargo (21.7.1). A pipe's carried liquid or gas is resolved by the
+            // shared ticker and was never saved, so a reload left every run dry until the
+            // ticker found a source again: glass runs went blank, gauges zeroed, and the
+            // service-tinted hardware fell back to the default colour on every joint. Legacy
+            // saves leave the flag false and the pipe simply re-resolves from its source.
+            public bool hasPipeCargo;
+            public bool pipeCargoIsGas;
+            public int pipeCargo;
             // Team banner (14.37.0). Legacy saves leave hasBannerState false
             // - which is fine, because no legacy save can contain a banner.
             public bool hasBannerState;
