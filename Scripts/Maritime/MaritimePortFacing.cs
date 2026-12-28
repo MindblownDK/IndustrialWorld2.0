@@ -32,11 +32,27 @@ namespace VoxelEngine.Maritime
 
         private void OnEnable() => EnsureSocketCollider();
 
-        /// <summary>Idempotent: a port that already has a body keeps it.</summary>
+        /// <summary>Idempotent: a port keeps one usable trigger, including after an engine rebuild.</summary>
         public void EnsureSocketCollider()
         {
-            if (GetComponent<Collider>() != null) return;
-            if (GetComponentInChildren<Collider>(true) != null) return;
+            // A disabled trigger must be re-enabled, not mistaken for a reason to skip creation.
+            // Non-trigger primitive colliders are stale visual geometry after a rebuild: disable
+            // them instead of letting them block pipe clearance. The port transform and every
+            // live socket trigger stay intact, including on a port with an attached pipe.
+            Collider[] existing = GetComponentsInChildren<Collider>(true);
+            bool hasTrigger = false;
+            for (int i = 0; i < existing.Length; i++)
+            {
+                Collider collider = existing[i];
+                if (collider == null) continue;
+                if (collider.isTrigger)
+                {
+                    collider.enabled = true;
+                    hasTrigger = true;
+                }
+                else collider.enabled = false;
+            }
+            if (hasTrigger) return;
             var socket = gameObject.AddComponent<SphereCollider>();
             socket.isTrigger = true;
             socket.radius = 0.10f;

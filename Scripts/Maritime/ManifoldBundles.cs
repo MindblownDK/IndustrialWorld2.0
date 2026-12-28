@@ -53,6 +53,7 @@ namespace VoxelEngine.Maritime
         private const string PlatesName = "Plates";
         private const string GasketsName = "Gaskets";
         private const string ClampName = "Clamp";
+        private const string BandName = "ServiceBand";
 
         // Sizing: every radius is taken off the pipe family's own barrel and flange, so a
         // hose on a main is never a wire and a gas collar is never a liquid plate.
@@ -100,12 +101,13 @@ namespace VoxelEngine.Maritime
         /// <summary>Builds only if something actually changed since the last build.</summary>
         internal void FlushIfDirty()
         {
-            if (!_dirty) return;
+            if (!_dirty || ManifoldBundles.s_restoreSuspended) return;
             Rebuild();
         }
 
         internal void Rebuild()
         {
+            if (ManifoldBundles.s_restoreSuspended) return;
             ClearLines();
             _dirty = false;
             if (_block == null || !isActiveAndEnabled) return;
@@ -117,7 +119,7 @@ namespace VoxelEngine.Maritime
             for (int i = 0; i < WaterPipe.All.Count && liquidLines < MaxEndsPerFamily; i++)
             {
                 WaterPipe pipe = WaterPipe.All[i];
-                if (pipe == null || !pipe.isActiveAndEnabled) continue;
+                if (pipe == null || !pipe.isActiveAndEnabled || !IsLinkedToBlock(pipe)) continue;
                 // A named socket wins when the machine publishes one for this service. When it
                 // publishes none - an engine whose fuel fitting is still a locator on a body it
                 // does not own - the line is dressed onto the hull face the pipe really ends on,
@@ -135,9 +137,10 @@ namespace VoxelEngine.Maritime
             for (int i = 0; i < GasPipe.All.Count && gasLines < MaxEndsPerFamily; i++)
             {
                 GasPipe pipe = GasPipe.All[i];
-                if (pipe == null || !pipe.isActiveAndEnabled) continue;
+                if (pipe == null || !pipe.isActiveAndEnabled || !IsLinkedToBlock(pipe)) continue;
                 if (!TryChoosePort(PipeFamily.Gas, pipe, out Vector3 portPos, out Vector3 portOut,
-                        out Vector3 flangePos, out Vector3 flangeOut)) continue;
+                        out Vector3 flangePos, out Vector3 flangeOut)
+                    && !TryChooseWallFitting(pipe, out portPos, out portOut, out flangePos, out flangeOut)) continue;
                 Build(pipe, PipeFamily.Gas, null, pipe.carriedGas,
                     portPos, portOut, flangePos, flangeOut);
                 gasLines++;
@@ -181,7 +184,7 @@ namespace VoxelEngine.Maritime
 
                 ManifoldBundleHost.ServiceTint(family, liquid, gas, out Color shellColor, out Color bandColor);
                 Material[] shared = LiquidPipeMeshBuilder.GetSharedMaterials(shellColor, bandColor, false, family);
-                if (shared == null || shared.Length <= LiquidPipeMeshBuilder.GasketSubmesh) continue;
+                if (shared == null || shared.Length <= LiquidPipeMeshBuilder.BandSubmesh) continue;
 
                 Renderer[] renderers = line.GetComponentsInChildren<Renderer>(true);
                 for (int r = 0; r < renderers.Length; r++)
@@ -193,6 +196,7 @@ namespace VoxelEngine.Maritime
                     else if (partName == PlatesName) renderer.sharedMaterial = shared[LiquidPipeMeshBuilder.TrimSubmesh];
                     else if (partName == GasketsName) renderer.sharedMaterial = shared[LiquidPipeMeshBuilder.GasketSubmesh];
                     else if (partName == ClampName) renderer.sharedMaterial = shared[LiquidPipeMeshBuilder.TrimSubmesh];
+                    else if (partName == BandName) renderer.sharedMaterial = shared[LiquidPipeMeshBuilder.BandSubmesh];
                 }
                 changed = true;
             }
@@ -215,6 +219,26 @@ namespace VoxelEngine.Maritime
 
         // ── Discovery ────────────────────────────────────────────────────────
 
+        private bool IsLinkedToBlock(WaterPipe pipe)
+        {
+            if (pipe == null || _block == null) return false;
+            GridBlock owner = pipe.GetGridBlock();
+            if (owner == _block) return true;
+            if (owner == null || _block.Grid == null || owner.Grid != _block.Grid) return false;
+            return GridLiquidNetwork.BlocksAreLiquidLinked(_block, owner,
+                _block.Grid.gridSize.CellSize());
+        }
+
+        private bool IsLinkedToBlock(GasPipe pipe)
+        {
+            if (pipe == null || _block == null) return false;
+            GridBlock owner = pipe.GetGridBlock();
+            if (owner == _block) return true;
+            if (owner == null || _block.Grid == null || owner.Grid != _block.Grid) return false;
+            return GridGasNetwork.BlocksAreGasLinked(_block, owner,
+                _block.Grid.gridSize.CellSize());
+        }
+
         private void CollectPorts()
         {
             _ports.Clear();
@@ -227,7 +251,9 @@ namespace VoxelEngine.Maritime
             for (int c = 0; c < all.Length; c++)
             {
                 Transform child = all[c];
-                if (child == null || child == _block.transform) continue;
+                if (child == null || child == _block.transform || !child.gameObject.activeInHierarchy) continue;
+                // A bundle is hardware for a joint, never another socket locator.
+                if (child.name == RootName || (_root != null && child.IsChildOf(_root))) continue;
                 string name = child.name;
                 if (HasPrefix(name, liquid)) { _ports.Add(child); _portFamilies.Add(PipeFamily.Liquid); }
                 else if (HasPrefix(name, gas)) { _ports.Add(child); _portFamilies.Add(PipeFamily.Gas); }
@@ -325,30 +351,53 @@ namespace VoxelEngine.Maritime
         /// </summary>
         private bool TryChooseWallFitting(WaterPipe pipe,
             out Vector3 portPos, out Vector3 portOut, out Vector3 flangePos, out Vector3 flangeOut)
+            => TryWallFitting(_block, PipeFamily.Liquid, pipe,
+                out portPos, out portOut, out flangePos, out flangeOut);
+
+        private bool TryChooseWallFitting(GasPipe pipe,
+            out Vector3 portPos, out Vector3 portOut, out Vector3 flangePos, out Vector3 flangeOut)
+            => TryWallFitting(_block, PipeFamily.Gas, pipe,
+                out portPos, out portOut, out flangePos, out flangeOut);
+
+        /// <summary>One network-gated wall test shared by discovery and drawing.</summary>
+        internal static bool TryWallFitting(GridBlock block, PipeFamily family, Object pipe,
+            out Vector3 portPos, out Vector3 portOut, out Vector3 flangePos, out Vector3 flangeOut)
         {
             portPos = Vector3.zero;
             portOut = Vector3.zero;
             flangePos = Vector3.zero;
             flangeOut = Vector3.zero;
-            if (pipe == null || _block == null) return false;
-            var grid = _block.Grid;
+            WaterPipe water = pipe as WaterPipe;
+            GasPipe gas = pipe as GasPipe;
+            if (block == null || (family == PipeFamily.Liquid ? water == null : gas == null)) return false;
+            var grid = block.Grid;
             if (grid == null) return false;
 
-            GridBlock pipeBlock = pipe.GetGridBlock();
-            if (pipeBlock == null || pipeBlock == _block) return false;
-            if (!GridLiquidNetwork.BlocksAreLiquidLinked(_block, pipeBlock, grid.gridSize.CellSize()))
-                return false;
+            GridBlock pipeBlock = family == PipeFamily.Liquid ? water.GetGridBlock() : gas.GetGridBlock();
+            if (pipeBlock == null || pipeBlock == block) return false;
+            float cs = grid.gridSize.CellSize();
+            bool linked = family == PipeFamily.Liquid
+                ? GridLiquidNetwork.BlocksAreLiquidLinked(block, pipeBlock, cs)
+                : GridGasNetwork.BlocksAreGasLinked(block, pipeBlock, cs);
+            if (!linked) return false;
 
             float best = float.MaxValue;
             bool found = false;
             for (int p = 0; p < PipeSnap.MaxPorts; p++)
             {
-                if (!PipeSnap.TryGetPortPose(pipe, p, out Vector3 pos, out Vector3 normal, out _)) continue;
+                Vector3 pos = Vector3.zero;
+                Vector3 normal = Vector3.zero;
+                bool hasPose;
+                if (family == PipeFamily.Gas)
+                    hasPose = PipeSnap.TryGetPortPose(gas, p, out pos, out normal, out _);
+                else
+                    hasPose = PipeSnap.TryGetPortPose(water, p, out pos, out normal, out _);
+                if (!hasPose) continue;
                 if (PipeSnap.IsPortMated(pos, pipe)) continue;
                 Vector3 outward = -normal;                       // away from the block it faces
                 if (outward.sqrMagnitude < 1e-6f) continue;
 
-                float reach = MaritimePorts.WallReach(_block, pos, outward);
+                float reach = MaritimePorts.WallReach(block, pos, outward);
                 if (reach > 0.02f) continue;                     // flange inside the hull
                 float gap = -reach;
                 if (gap > ManifoldBundles.BridgeLimit) continue;  // too far to be this block's face
@@ -414,10 +463,11 @@ namespace VoxelEngine.Maritime
 
             ServiceTint(family, liquid, gas, out Color shellColor, out Color bandColor);
             Material[] shared = LiquidPipeMeshBuilder.GetSharedMaterials(shellColor, bandColor, false, family);
-            if (shared == null || shared.Length <= LiquidPipeMeshBuilder.GasketSubmesh) return;
+            if (shared == null || shared.Length <= LiquidPipeMeshBuilder.BandSubmesh) return;
             Material shellMat = shared[LiquidPipeMeshBuilder.ShellSubmesh];
             Material trimMat = shared[LiquidPipeMeshBuilder.TrimSubmesh];
             Material gasketMat = shared[LiquidPipeMeshBuilder.GasketSubmesh];
+            Material bandMat = shared[LiquidPipeMeshBuilder.BandSubmesh];
 
             EnsureRoot();
             if (_root == null) return;
@@ -452,41 +502,62 @@ namespace VoxelEngine.Maritime
 
             Mesh collar = null;
             Mesh clamp = null;
+            Mesh serviceBand = null;
             if (drawCollar)
             {
                 Vector3 from = localPort + localD * collarStart;
                 Vector3 to = localPort + localD * collarEnd;
                 Vector3 offset = localFlange - to;
                 bool straightRun = offset.sqrMagnitude <= barrel * barrel * StraightLateralTolerance;
-
                 float straight = collarEnd - collarStart;
+                float span = Vector3.Distance(from, to);
+                Vector3 c1;
+                Vector3 c2;
+                Vector3 midPoint;
+                Vector3 midTangent;
                 if (straightRun)
                 {
-                    Vector3 mid = from + localD * (straight * 0.5f);
-                    collar = MakeRing(barrel * CollarOuterOfBarrel, barrel * CollarBoreOfBarrel,
-                        straight, SweepSides, mid, localD);
-                    clamp = MakeRing(barrel * ClampOuterOfBarrel, barrel * CollarOuterOfBarrel * 1.01f,
-                        ClampThickness, PlateSides, mid, localD);
+                    c1 = from + localD * (straight / 3f);
+                    c2 = to - localD * (straight / 3f);
+                    midPoint = from + localD * (straight * 0.5f);
+                    midTangent = localD;
                 }
                 else
                 {
-                    float span = Vector3.Distance(from, to);
                     float approach = Mathf.Min(ApproachLength, span * 0.40f);
-                    Vector3 c1 = from + localD * approach;
-                    Vector3 c2 = to + localPipeAxis * approach;
-                    collar = EngineWorksMeshBuilder.MakeSweptCubic(from, c1, c2, to,
-                        barrel * CollarBoreOfBarrel, SweepSteps, SweepSides, false);
-                    CubicPointTangent(from, c1, c2, to, 0.5f, out Vector3 midPoint, out Vector3 midTangent);
-                    if (midTangent.sqrMagnitude > 1e-8f)
-                        clamp = MakeRing(barrel * ClampOuterOfBarrel, barrel * 1.02f,
-                            ClampThickness, PlateSides, midPoint, midTangent.normalized);
+                    c1 = from + localD * approach;
+                    c2 = to + localPipeAxis * approach;
+                    CubicPointTangent(from, c1, c2, to, 0.5f, out midPoint, out midTangent);
                 }
+
+                // Both straight and bent auto-routes use the same constant-section sweep.
+                collar = EngineWorksMeshBuilder.MakeSweptCubic(from, c1, c2, to,
+                    barrel * CollarBoreOfBarrel, SweepSteps, SweepSides, false);
+                if (midTangent.sqrMagnitude < 1e-8f) midTangent = localD;
+                midTangent.Normalize();
+                clamp = MakeRing(barrel * ClampOuterOfBarrel, barrel * CollarOuterOfBarrel * 1.01f,
+                    ClampThickness, PlateSides, midPoint, midTangent);
+                if (span > barrel * 8f)
+                {
+                    Vector3 secondPoint = straightRun
+                        ? from + localD * (straight * 0.75f)
+                        : CubicPoint(from, c1, c2, to, 0.75f);
+                    clamp = Combine(clamp, MakeRing(barrel * ClampOuterOfBarrel,
+                        barrel * CollarOuterOfBarrel * 1.01f, ClampThickness, PlateSides,
+                        secondPoint, midTangent));
+                }
+                Vector3 bandPoint = straightRun
+                    ? from + localD * (straight * 0.35f)
+                    : CubicPoint(from, c1, c2, to, 0.35f);
+                serviceBand = MakeRing(barrel * 1.36f, barrel * CollarBoreOfBarrel,
+                    0.018f, PlateSides, bandPoint, midTangent);
             }
 
             if (collar != null) Attach(line.transform, CollarName, collar, shellMat, false);
             Attach(line.transform, PlatesName, plates, trimMat, true);
             Attach(line.transform, GasketsName, gaskets, gasketMat, true);
             if (clamp != null) Attach(line.transform, ClampName, clamp, trimMat, true);
+            if (serviceBand != null) Attach(line.transform, BandName, serviceBand, bandMat, true);
         }
 
         /// <summary>
@@ -507,6 +578,12 @@ namespace VoxelEngine.Maritime
         }
 
 
+
+        private static Vector3 CubicPoint(Vector3 p0, Vector3 p1, Vector3 p2, Vector3 p3, float t)
+        {
+            float u = 1f - t;
+            return u * u * u * p0 + 3f * u * u * t * p1 + 3f * u * t * t * p2 + t * t * t * p3;
+        }
 
         private static void CubicPointTangent(Vector3 p0, Vector3 p1, Vector3 p2, Vector3 p3,
             float t, out Vector3 point, out Vector3 tangent)
@@ -729,10 +806,19 @@ namespace VoxelEngine.Maritime
 
         private static readonly Dictionary<GridBlock, ManifoldBundleHost> s_hosts =
             new Dictionary<GridBlock, ManifoldBundleHost>(32);
+        private static int s_restoreDepth;
+        internal static bool s_restoreSuspended => s_restoreDepth > 0;
+
+        internal static void BeginRestore() => s_restoreDepth++;
+        internal static void EndRestore()
+        {
+            if (s_restoreDepth > 0) s_restoreDepth--;
+        }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void ResetStatics()
         {
+            s_restoreDepth = 0;
             s_hosts.Clear();
             s_cells.Clear();
             s_rebuild.Clear();
@@ -797,6 +883,18 @@ namespace VoxelEngine.Maritime
             s_rebuildSet.Clear();
         }
 
+        /// <summary>Restate one block after its procedural fittings or footprint changed.</summary>
+        public static void NotifyBlockChanged(GridBlock block)
+        {
+            if (block == null) return;
+            // A rebuild only invalidates a bundle that already exists; it must not create
+            // empty hosts for engines which have never been plumbed.
+            var host = Find(block);
+            if (host == null) return;
+            host.MarkDirty();
+            host.FlushIfDirty();
+        }
+
         /// <summary>
         /// One pipe was placed, re-shaped or rotated. This is the seam that used to be missing:
         /// the bundle used to be redrawn only from the retired PipeVisualBuilder that a placed
@@ -822,9 +920,32 @@ namespace VoxelEngine.Maritime
         /// </summary>
         public static void RebuildAll()
         {
+            if (s_restoreSuspended) return;
             s_rebuild.Clear();
+            s_rebuildSet.Clear();
             foreach (var pair in s_hosts)
-                if (pair.Value != null) s_rebuild.Add(pair.Key);
+            {
+                if (pair.Value == null || pair.Key == null || !s_rebuildSet.Add(pair.Key)) continue;
+                s_rebuild.Add(pair.Key);
+            }
+            // A grid pipe can restore before its engine. Those early pipes had no host to
+            // revisit, so rediscover their seated block from the live pipe registries too.
+            for (int i = 0; i < WaterPipe.All.Count; i++)
+            {
+                WaterPipe pipe = WaterPipe.All[i];
+                if (pipe == null) continue;
+                GridBlock block = SeatedBlock(pipe);
+                if (block == null || !s_rebuildSet.Add(block)) continue;
+                s_rebuild.Add(block);
+            }
+            for (int i = 0; i < GasPipe.All.Count; i++)
+            {
+                GasPipe pipe = GasPipe.All[i];
+                if (pipe == null) continue;
+                GridBlock block = SeatedBlock(pipe);
+                if (block == null || !s_rebuildSet.Add(block)) continue;
+                s_rebuild.Add(block);
+            }
             for (int i = 0; i < s_rebuild.Count; i++)
             {
                 var host = HostFor(s_rebuild[i]);
@@ -833,6 +954,7 @@ namespace VoxelEngine.Maritime
                 host.FlushIfDirty();
             }
             s_rebuild.Clear();
+            s_rebuildSet.Clear();
         }
 
         /// <inheritdoc cref="NotifyPipeChanged(WaterPipe)"/>
@@ -879,22 +1001,10 @@ namespace VoxelEngine.Maritime
         public static void NotifySevered(Object pipe)
         {
             if (pipe == null) return;
-            List<GridBlock> keys = null;
+            // ReleaseLineFor destroys only the line owned by this pipe. Rebuilding the
+            // whole host here used to dispose and recreate every neighbouring line too.
             foreach (var pair in s_hosts)
-            {
-                if (pair.Value == null) continue;
-                int before = pair.Value.LineCount;
-                pair.Value.ReleaseLineFor(pipe);
-                if (pair.Value.LineCount == before) continue;
-                keys ??= new List<GridBlock>(4);
-                keys.Add(pair.Key);
-            }
-            if (keys == null) return;
-            for (int i = 0; i < keys.Count; i++)
-            {
-                var host = Find(keys[i]);
-                host?.Rebuild();
-            }
+                if (pair.Value != null) pair.Value.ReleaseLineFor(pipe);
         }
 
         /// <summary>Disposes a block's bundle; called when the block leaves the world.</summary>
@@ -968,12 +1078,18 @@ namespace VoxelEngine.Maritime
             float bestScore = float.MaxValue;
 
             s_cells.Clear();
-            foreach (var cell in grid.OccupiedCells) s_cells.Add(cell.Value);
+            // AllBlocks includes precision attachments as well as structural blocks. Do not
+            // feed detail-lattice coordinates into OccupiedCells: that registry is the
+            // structural lattice and its keys have different units and rotation rules.
+            foreach (var block in grid.AllBlocks) s_cells.Add(block);
             for (int i = 0; i < s_cells.Count; i++)
             {
                 GridBlock block = s_cells[i];
                 if (block == null || !IsFluidBlock(block)) continue;
-                if ((block.transform.position - from).sqrMagnitude > sqrReach) continue;
+                // An engine can present a fitting on any occupied footprint cell, not just
+                // its anchor. Tanks retain the original anchor-distance candidate filter.
+                if (block is not GridCustomEngine
+                    && (block.transform.position - from).sqrMagnitude > sqrReach) continue;
                 if (!AimedAt(block, pipe, out float score)) continue;
                 if (score >= bestScore) continue;
                 bestScore = score;
@@ -993,12 +1109,18 @@ namespace VoxelEngine.Maritime
             float bestScore = float.MaxValue;
 
             s_cells.Clear();
-            foreach (var cell in grid.OccupiedCells) s_cells.Add(cell.Value);
+            // Use the same unified block enumeration as the liquid path so a precision-
+            // attached gas fitting is discoverable without aliasing detail cells into the
+            // structural occupancy registry.
+            foreach (var block in grid.AllBlocks) s_cells.Add(block);
             for (int i = 0; i < s_cells.Count; i++)
             {
                 GridBlock block = s_cells[i];
                 if (block == null || !IsFluidBlock(block)) continue;
-                if ((block.transform.position - from).sqrMagnitude > sqrReach) continue;
+                // An engine can present a fitting on any occupied footprint cell, not just
+                // its anchor. Tanks retain the original anchor-distance candidate filter.
+                if (block is not GridCustomEngine
+                    && (block.transform.position - from).sqrMagnitude > sqrReach) continue;
                 if (!AimedAt(block, pipe, out float score)) continue;
                 if (score >= bestScore) continue;
                 bestScore = score;
@@ -1008,9 +1130,28 @@ namespace VoxelEngine.Maritime
             return best;
         }
 
+        private static bool IsLinkedToBlock(GridBlock block, WaterPipe pipe)
+        {
+            if (block == null || pipe == null) return false;
+            GridBlock owner = pipe.GetGridBlock();
+            if (owner == block) return true;
+            if (owner == null || block.Grid == null || owner.Grid != block.Grid) return false;
+            return GridLiquidNetwork.BlocksAreLiquidLinked(block, owner, block.Grid.gridSize.CellSize());
+        }
+
+        private static bool IsLinkedToBlock(GridBlock block, GasPipe pipe)
+        {
+            if (block == null || pipe == null) return false;
+            GridBlock owner = pipe.GetGridBlock();
+            if (owner == block) return true;
+            if (owner == null || block.Grid == null || owner.Grid != block.Grid) return false;
+            return GridGasNetwork.BlocksAreGasLinked(block, owner, block.Grid.gridSize.CellSize());
+        }
+
         private static bool AimedAt(GridBlock block, WaterPipe pipe, out float score)
         {
             score = float.MaxValue;
+            if (!IsLinkedToBlock(block, pipe)) return false;
             for (int p = 0; p < PipeSnap.MaxPorts; p++)
             {
                 if (!PipeSnap.TryGetPortPose(pipe, p, out Vector3 pos, out Vector3 normal, out _)) continue;
@@ -1026,12 +1167,19 @@ namespace VoxelEngine.Maritime
                 if (PipeSnap.IsPortMated(pos, pipe)) continue;
                 if (candidate < score) score = candidate;
             }
+            // A custom engine may be plumbed through a bare exterior face when it has no
+            // named socket on that face. Discovery must reach TryChooseWallFitting instead
+            // of requiring a named port before the host is even created.
+            if (score >= float.MaxValue && block is GridCustomEngine
+                && ManifoldBundleHost.TryWallFitting(block, PipeFamily.Liquid, pipe,
+                    out _, out _, out _, out _)) score = 0f;
             return score < float.MaxValue;
         }
 
         private static bool AimedAt(GridBlock block, GasPipe pipe, out float score)
         {
             score = float.MaxValue;
+            if (!IsLinkedToBlock(block, pipe)) return false;
             for (int p = 0; p < PipeSnap.MaxPorts; p++)
             {
                 if (!PipeSnap.TryGetPortPose(pipe, p, out Vector3 pos, out Vector3 normal, out _)) continue;
@@ -1047,6 +1195,9 @@ namespace VoxelEngine.Maritime
                 if (PipeSnap.IsPortMated(pos, pipe)) continue;
                 if (candidate < score) score = candidate;
             }
+            if (score >= float.MaxValue && block is GridCustomEngine
+                && ManifoldBundleHost.TryWallFitting(block, PipeFamily.Gas, pipe,
+                    out _, out _, out _, out _)) score = 0f;
             return score < float.MaxValue;
         }
 

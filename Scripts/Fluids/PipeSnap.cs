@@ -390,7 +390,7 @@ namespace VoxelEngine.Fluids
                 // The root itself counts. A port marker authored as its own object is the
                 // root the socket probe hands back, and skipping it made that port invisible
                 // even once it had a collider; a machine root simply fails the prefix test.
-                if (child == null) continue;
+                if (child == null || !child.gameObject.activeInHierarchy) continue;
                 string name = child.name;
                 if (!HasPrefix(name, MaritimePorts.LiquidPrefixes)
                     && !HasPrefix(name, MaritimePorts.GasPrefixes)) continue;
@@ -434,6 +434,12 @@ namespace VoxelEngine.Fluids
                 if (collider == null) continue;
 
                 Transform root = collider.transform;
+                // Compound machine colliders (notably GridCustomEngine.__CustomEngineColliders)
+                // are siblings of the port hierarchy. Search from the owning GridBlock, not
+                // from the collider holder, or every engine socket is invisible to the probe.
+                // Off-grid machines keep the old collider-root behaviour.
+                var socketBlock = root.GetComponentInParent<VoxelEngine.GridSystem.GridBlock>();
+                if (socketBlock != null) root = socketBlock.transform;
                 Transform[] sockets = SocketsOf(root);
                 if (sockets == null) continue;
                 // 21.7.1 — a socket is bolted to where the block's own body ends, not to
@@ -441,7 +447,6 @@ namespace VoxelEngine.Fluids
                 // sits 0.705 m inside a 2.45 m tank; seating a pipe on the locator buried the
                 // flange in the hull it was meant to bolt onto, and every joint downstream
                 // inherited that error.
-                var socketBlock = root.GetComponentInParent<VoxelEngine.GridSystem.GridBlock>();
 
                 for (int k = 0; k < sockets.Length; k++)
                 {

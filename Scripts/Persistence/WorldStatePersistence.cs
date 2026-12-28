@@ -921,16 +921,29 @@ namespace VoxelEngine.Persistence
         public VoxelEngine.GridSystem.GridEntity ApplyGridRecord(string json)
         {
             if (string.IsNullOrEmpty(json)) return null;
+            VoxelEngine.GridSystem.GridEntity restored = null;
+            VoxelEngine.Maritime.ManifoldBundles.BeginRestore();
+            VoxelEngine.Maritime.GridCustomEngine.BeginRestore();
             try
             {
                 var record = JsonUtility.FromJson<SavedGrid>(json);
-                return record == null ? null : RestoreOneGrid(record, out _, fromNetwork: true);
+                restored = record == null ? null : RestoreOneGrid(record, out _, fromNetwork: true);
             }
             catch (System.Exception ex)
             {
                 Debug.LogWarning("[WorldState] ApplyGridRecord: " + ex.Message);
-                return null;
             }
+            finally
+            {
+                VoxelEngine.Maritime.ManifoldBundles.EndRestore();
+                VoxelEngine.Maritime.GridCustomEngine.EndRestore();
+            }
+
+            // Like RestoreWorldObjects, this barrier runs only after both scopes are closed.
+            // A nested caller's outer restore therefore keeps all rebuilds suspended.
+            VoxelEngine.Maritime.GridCustomEngine.RefreshRestoredPlumbing();
+            VoxelEngine.Maritime.ManifoldBundles.RebuildAll();
+            return restored;
         }
 
         private static Inventory FindPlayerInventory()
@@ -1480,6 +1493,36 @@ namespace VoxelEngine.Persistence
 
             CaptureMaritimePorts(go, entry);
             CapturePipeCargo(go, entry);
+
+            // 21.7.2 - a pipe's shape (variant, length, family) rides THIS seam, not only the
+            // world-placed capture in SavePlacedBlocks. A grid block saves its payload through
+            // CaptureFactoryRuntime (SavedGridBlock.runtime, filled at CaptureGridBlockState),
+            // so a hull pipe that never wrote its shape here reloaded as the prefab's straight
+            // 1 m default: its flange endpoints moved off the tank/engine socket, and every
+            // pipe-to-port and pipe-to-pipe connection the geometry derives was lost on reload
+            // (the engine then read "no pipes yet"). Writing the shape here covers world blocks
+            // and hull blocks with one owner; RestoreFactoryRuntime already reads hasPipeShape
+            // and applies it through WaterPipe/GasPipe.ApplyShape on both paths.
+            var shapeWaterPipe = go.GetComponentInChildren<VoxelEngine.Fluids.WaterPipe>(true);
+            if (shapeWaterPipe != null)
+            {
+                entry.hasPipeShape = true;
+                entry.pipeVariant = (int)shapeWaterPipe.variant;
+                entry.pipeLength = shapeWaterPipe.straightLength;
+                entry.pipeFamily = (int)shapeWaterPipe.family;
+            }
+            else
+            {
+                var shapeGasPipe = go.GetComponentInChildren<VoxelEngine.Gas.GasPipe>(true);
+                if (shapeGasPipe != null)
+                {
+                    entry.hasPipeShape = true;
+                    entry.pipeVariant = (int)shapeGasPipe.variant;
+                    entry.pipeLength = shapeGasPipe.straightLength;
+                    entry.pipeFamily = (int)shapeGasPipe.family;
+                }
+            }
+
             CaptureLightingRuntime(go, entry);
             CaptureDefenseRuntime(go, entry);
 
@@ -3681,6 +3724,23 @@ namespace VoxelEngine.Persistence
 
                 var go = Instantiate(prefab);
                 var block = go.GetComponent<GridBlock>() ?? go.AddComponent<GridBlock>();
+                // Grid footprints are registered below, before runtime state is applied.
+                // Install the saved engine tier now so the correct collider and port
+                // geometry exist at registration time; ApplyGridBlockState remains the
+                // only place that performs the full engine rebuild.
+                if (block is VoxelEngine.Maritime.GridCustomEngine restoredCustomEngine
+                    && saved.hasCustomEngineState && !string.IsNullOrEmpty(saved.ceSpecJson))
+                {
+                    try
+                    {
+                        var savedSpec = JsonUtility.FromJson<VoxelEngine.Maritime.EngineWorksSpec>(saved.ceSpecJson);
+                        restoredCustomEngine.PrepareFootprintRestore(savedSpec, saved.ceInstanceId);
+                    }
+                    catch (System.Exception e)
+                    {
+                        Debug.LogWarning($"[WorldState] Engine tier restore deferred for '{saved.itemId}': {e.Message}");
+                    }
+                }
                 block.SourceItem = sourceItem;
                 block.blockName = !string.IsNullOrEmpty(saved.customName) ? saved.customName : sourceItem.displayName;
                 if (sourceItem is GridBlockItem authoredGridItem)
@@ -3934,15 +3994,32 @@ namespace VoxelEngine.Persistence
                 BuildItemCache();
                 int placedBefore  = _unrestoredPlaced.Count;
                 int tieredBefore  = _unrestoredTiered.Count;
-                if (placedBefore > 0)
-                    RestorePlacedBlocks(new SaveData { placedBlocks = new List<SavedPlacedBlock>(_unrestoredPlaced) });
-                if (tieredBefore > 0)
-                    RestorePlacedTiered(new SaveData { placedTiered = new List<SavedPlacedTiered>(_unrestoredTiered) });
+                VoxelEngine.Maritime.ManifoldBundles.BeginRestore();
+                VoxelEngine.Maritime.GridCustomEngine.BeginRestore();
+                try
+                {
+                    if (placedBefore > 0)
+                        RestorePlacedBlocks(new SaveData { placedBlocks = new List<SavedPlacedBlock>(_unrestoredPlaced) });
+                    if (tieredBefore > 0)
+                        RestorePlacedTiered(new SaveData { placedTiered = new List<SavedPlacedTiered>(_unrestoredTiered) });
+                }
+                finally
+                {
+                    VoxelEngine.Maritime.ManifoldBundles.EndRestore();
+                    VoxelEngine.Maritime.GridCustomEngine.EndRestore();
+                }
 
                 int recovered = (placedBefore - _unrestoredPlaced.Count) + (tieredBefore - _unrestoredTiered.Count);
                 if (recovered > 0)
+                {
                     Debug.Log($"[WorldState] Retry restored {recovered} saved record(s) once their assets were loaded " +
                               $"({_unrestoredPlaced.Count + _unrestoredTiered.Count} still pending).");
+                    // 21.7.2 - RestorePlacedBlocks no longer rebuilds bundles itself (the single
+                    // post-restore pass lives at the end of RestoreWorldObjects), so a record this
+                    // retry just recovered gets its manifold lines restated here, once.
+                    VoxelEngine.Maritime.GridCustomEngine.RefreshRestoredPlumbing();
+                    VoxelEngine.Maritime.ManifoldBundles.RebuildAll();
+                }
             }
             int left = _unrestoredPlaced.Count + _unrestoredTiered.Count;
             if (left > 0)
@@ -4340,6 +4417,10 @@ namespace VoxelEngine.Persistence
         private void RestoreWorldObjects(SaveData save, string path = null)
         {
             if (save == null) return;
+            VoxelEngine.Maritime.ManifoldBundles.BeginRestore();
+            VoxelEngine.Maritime.GridCustomEngine.BeginRestore();
+            try
+            {
             _lastRestoredSave = save;
             int anchoredGrids = 0;
             int failures = 0;
@@ -4378,6 +4459,27 @@ namespace VoxelEngine.Persistence
                       (string.IsNullOrEmpty(path) ? "" : $" from {path}") +
                       (failures > 0 ? $" - {failures} restore step(s) FAILED, see the errors above. Nothing was " +
                                       "deleted: those records stay in the file." : "."));
+
+            }
+            finally
+            {
+                // Always close both scopes, including when a restore step throws outside
+                // Step's per-record protection. Refresh is deliberately after the finally:
+                // it must never run while another restore scope is still suspended.
+                VoxelEngine.Maritime.ManifoldBundles.EndRestore();
+                VoxelEngine.Maritime.GridCustomEngine.EndRestore();
+            }
+
+            // 21.7.2 - ONE post-restore plumbing pass, strictly after every step above has
+            // spawned and restored its blocks, tanks, engines, fittings and pipes (movable
+            // grids included - they restore after placed blocks). Each block restored in its
+            // own turn, so a host that asked for its lines before its engine's fuel port had
+            // been re-materialised drew nothing and was never asked again. Restating every host
+            // here is what makes a reloaded engine show the harness and a reloaded tank show
+            // its wall plates exactly as they looked before the save. Engine caches are
+            // refreshed first: OnEnable/OnPlaced ran before saved ports and pipe shapes arrived.
+            VoxelEngine.Maritime.GridCustomEngine.RefreshRestoredPlumbing();
+            VoxelEngine.Maritime.ManifoldBundles.RebuildAll();
 
             // 17.17.1-dev: anything the first pass could not resolve gets a second chance
             // once the rest of the scene (player, registries, item assets) has finished
@@ -4716,12 +4818,12 @@ namespace VoxelEngine.Persistence
                           $"{restored - anchored} at their saved scene coordinate" +
                           (anchored == restored ? "." : " (a scene coordinate is only valid in the frame it was written in)."));
 
-                // 21.7.1 - one plumbing pass over the finished world. Each block restored its
-                // own fittings and its own pipes in its own turn, so a host that asked for its
-                // lines before the engine's fuel port had been re-materialised drew nothing and
-                // was never asked again. Restating every host here is what makes a reloaded
-                // engine show the harness it showed before the save.
-                VoxelEngine.Maritime.ManifoldBundles.RebuildAll();
+                // 21.7.2 - the manifold rebuild now runs once, after the WHOLE restore in
+                // RestoreWorldObjects, because movable grids restore in a LATER step than
+                // placed blocks. A hull host (tank/engine bundle) built during the grid pass
+                // never got restated by a pass that already ran here, which is why a reloaded
+                // ship lost its harness and wall plates. See the single RebuildAll at the end
+                // of RestoreWorldObjects; the retry path re-states after it restores records.
             }
         }
 
@@ -5387,6 +5489,9 @@ namespace VoxelEngine.Persistence
             // records are in engine-local space against that very component, so they are
             // rebuilt there rather than being forced through a tank host.
             var enginePorts = go.GetComponentInChildren<VoxelEngine.Maritime.MaritimeVariablePorts>(true);
+            if (enginePorts == null)
+                enginePorts = go.GetComponentInChildren<VoxelEngine.Maritime.GridCustomEngine>(true)?.gameObject
+                    .AddComponent<VoxelEngine.Maritime.MaritimeVariablePorts>();
             if (enginePorts != null)
             {
                 var engineRecords = new List<VoxelEngine.Maritime.VariablePortRecord>(saved.ports.Count);

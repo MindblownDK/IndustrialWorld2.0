@@ -1739,6 +1739,22 @@ namespace VoxelEngine.GridSystem
             if (IsPipeItem(item, out var family))
             {
                 var hitBlock = hit.collider != null ? hit.collider.GetComponentInParent<GridBlock>() : null;
+                // A ray directly on a placed run is an extension request, not a request to
+                // create another socket on its host. Resolve PipePose first; its own Valid,
+                // EndpointDistance and AxialOverlap fields remain the commit gate.
+                bool hitPlacedRun = hitBlock != null && (family == PipeFamily.Gas
+                    ? hitBlock.GetComponentInChildren<VoxelEngine.Gas.GasPipe>(true) != null
+                    : family == PipeFamily.Liquid
+                        ? hitBlock.GetComponentInChildren<VoxelEngine.Fluids.WaterPipe>(true) != null
+                        : false);
+                if (hitPlacedRun && TryResolvePlacedPipeSeat(item, family, grid, hit,
+                    out VoxelEngine.Fluids.PipeSnap.PipePose earlyPose,
+                    out Vector3Int earlyCell, out Vector3Int earlyHost, out Vector3Int earlyFace,
+                    out Vector3 earlyAnchor))
+                {
+                    HandlePlacedPipeSeat(item, family, grid, earlyPose, earlyCell, earlyHost, earlyFace, earlyAnchor);
+                    return;
+                }
                 if (TryGetGridTankVariablePortSnap(grid, hitBlock, family, hit, false,
                         out string tankFeedback,
                         out Vector3Int tankPrecisionPos, out Vector3Int tankHostStructuralPos, out Vector3Int tankFaceAxis,
@@ -1801,9 +1817,23 @@ namespace VoxelEngine.GridSystem
                             return;
                         }
                         var block = CreatePrecisionBlock(item);
+                        if (block == null) return;
+                        GridTankVariablePorts tankPorts = hitBlock.GetComponent<GridTankVariablePorts>();
+                        bool createdTankRegistry = tankPorts == null;
+                        if (createdTankRegistry) tankPorts = hitBlock.gameObject.AddComponent<GridTankVariablePorts>();
+                        int oldPortCount = tankPorts.CountPorts(cFamily);
+                        Transform newTankPort = tankPorts.AddPort(cFamily, cPortLocal, cPortOut);
+                        if (newTankPort == null)
+                        {
+                            if (createdTankRegistry) Destroy(tankPorts);
+                            Destroy(block.gameObject);
+                            return;
+                        }
                         Quaternion localRot = Quaternion.Inverse(grid.transform.rotation) * rotation;
                         if (!layer.AddBlock(cPrec, cHost, block, localRot))
                         {
+                            if (tankPorts.CountPorts(cFamily) > oldPortCount) tankPorts.RemovePort(newTankPort);
+                            if (createdTankRegistry && !tankPorts.HasRecords) Destroy(tankPorts);
                             Destroy(block.gameObject);
                             return;
                         }
@@ -1827,6 +1857,14 @@ namespace VoxelEngine.GridSystem
                 if (IsMatchingTankBlockForPipe(hitBlock, family)
                     && !AimedAtFreeGasTap(hitBlock, family, hit))
                 {
+                    if (TryResolvePlacedPipeSeat(item, family, grid, hit,
+                        out VoxelEngine.Fluids.PipeSnap.PipePose tankPose,
+                        out Vector3Int tankCell, out Vector3Int tankHost, out Vector3Int tankFace,
+                        out Vector3 tankAnchor))
+                    {
+                        HandlePlacedPipeSeat(item, family, grid, tankPose, tankCell, tankHost, tankFace, tankAnchor);
+                        return;
+                    }
                     HideGhost();
                     HideGhostPortRing();
                     if (GameSettings.WasPressed(InputAction.Build))
@@ -1834,9 +1872,9 @@ namespace VoxelEngine.GridSystem
                     return;
                 }
 
-                if (hitBlock is GridCustomEngine)
+                if (hitBlock is GridCustomEngine engine)
                 {
-                    HideGhostPortRing();
+                    HandleEngineVariablePortAttachment(item, family, grid, hit, engine);
                     return;
                 }
 
@@ -1996,6 +2034,138 @@ namespace VoxelEngine.GridSystem
                 item.iconTint);
         }
 
+        /// <summary>Ghost and commit for a custom engine's planned service fitting.</summary>
+        private void HandleEngineVariablePortAttachment(GridBlockItem item, PipeFamily family,
+            GridEntity grid, RaycastHit hit, GridCustomEngine engine)
+        {
+            if (TryGetGridVariablePortSnap(grid, engine, family, hit, false,
+                out string feedback, out Vector3Int precisionPos, out Vector3Int hostStructuralPos,
+                out Vector3Int faceAxis, out Vector3 anchorLocal, out Vector3 portLocalPos,
+                out Vector3 portOutLocal, out _, out int portService))
+            {
+                ShowPrecisionLattice(grid, hostStructuralPos, faceAxis);
+                Vector3 worldPos = grid.transform.TransformPoint(anchorLocal);
+                Quaternion rotation = grid.transform.rotation * Quaternion.Euler(_rotSteps.x * 90f, _rotSteps.y * 90f, _rotSteps.z * 90f);
+                // The planned anchor and PipeSnap both use SocketMouth, not the raw locator.
+                Vector3 socketPoint = worldPos;
+                Vector3 socketOutward = engine.transform.TransformDirection(portOutLocal).normalized;
+                int steps = Mathf.Clamp(VoxelEngine.Fluids.LiquidPipeSelection.StraightLength,
+                    VoxelEngine.Fluids.LiquidPipeDefinition.MinStraightSteps,
+                    VoxelEngine.Fluids.LiquidPipeDefinition.MaxStraightSteps);
+                bool bodyOutboard = VoxelEngine.Fluids.PipeSnap.BodyClearsSocketPlane(family,
+                    VoxelEngine.Fluids.LiquidPipeSelection.Variant, steps,
+                    worldPos, rotation, socketPoint, socketOutward);
+                bool pipeFits = PipeFitsAt(family, worldPos, rotation, engine) && bodyOutboard;
+                ShowGhost(item, worldPos, rotation, valid: pipeFits);
+                ShowGhostPortRingForBlockColor(engine, portLocalPos, portOutLocal,
+                    pipeFits ? MaritimeVariablePorts.ColorFor((PortService)portService) : Color.red);
+                if (!GameSettings.WasPressed(InputAction.Build)) return;
+                if (!pipeFits)
+                {
+                    s_portCapBlocked = true;
+                    s_portCapReason = bodyOutboard
+                        ? "That socket already carries a pipe, or the run would telescope into one."
+                        : "That run would sit inside the engine: rotate it to leave the socket";
+                    s_portCapPipeFamily = family == PipeFamily.Gas ? "Gas" : "Liquid";
+                    VoxelEngine.UI.BuildFeedbackHud.Show("Placement Blocked", "BLOCKED - PIPE OVERLAP", item.icon, Color.red);
+                    return;
+                }
+
+                bool commitSnapped = TryGetGridVariablePortSnap(grid, engine, family, hit, true,
+                    out string commitFeedback, out Vector3Int cPrec, out Vector3Int cHost, out Vector3Int cFace,
+                    out Vector3 cAnchor, out Vector3 cPortLocal, out Vector3 cPortOut,
+                    out bool cPortIsNew, out int cPortService);
+                if (!commitSnapped) return;
+                var layer = grid.GetComponent<GridPrecisionAttachmentLayer>();
+                if (layer == null) layer = grid.gameObject.AddComponent<GridPrecisionAttachmentLayer>();
+                if (!layer.CanPlace(cPrec))
+                {
+                    VoxelEngine.UI.BuildFeedbackHud.Show("Placement Blocked", "Detail cell occupied", item.icon, Color.red);
+                    return;
+                }
+                var block = CreatePrecisionBlock(item);
+                if (block == null) return;
+
+                MaritimeVariablePorts vports = null;
+                Transform newPort = null;
+                bool createdRegistry = false;
+                int oldPortCount = 0;
+                if (cPortIsNew)
+                {
+                    vports = engine.GetComponent<MaritimeVariablePorts>();
+                    createdRegistry = vports == null;
+                    if (createdRegistry) vports = engine.gameObject.AddComponent<MaritimeVariablePorts>();
+                    oldPortCount = vports.Count((PortService)cPortService);
+                    newPort = vports.AddPort((PortService)cPortService, cPortLocal, cPortOut);
+                    if (newPort == null)
+                    {
+                        if (createdRegistry) Destroy(vports);
+                        Destroy(block.gameObject);
+                        return;
+                    }
+                }
+                Quaternion localRot = Quaternion.Inverse(grid.transform.rotation) * rotation;
+                if (!layer.AddBlock(cPrec, cHost, block, localRot))
+                {
+                    // Remove only the port this transaction added. If it created the
+                    // registry too, an empty registry is rollback debris and goes with it.
+                    if (vports != null && vports.Count((PortService)cPortService) > oldPortCount)
+                        vports.RemovePort(newPort);
+                    if (createdRegistry && vports != null && !vports.HasRecords) Destroy(vports);
+                    Destroy(block.gameObject);
+                    return;
+                }
+                block.transform.localPosition = cAnchor;
+                var pv = block.GetComponentInChildren<VoxelEngine.Networks.PipeVisualBuilder>(true);
+                if (pv != null) { pv.gridSize = GridSize.Small.CellSize(); pv.ForceRebuild(); }
+                Vector3 topologyPosition = block.transform.position;
+                GridLiquidNetwork.Instance?.SetDirty();
+                GridGasNetwork.Instance?.SetDirty();
+                VoxelEngine.Networks.PipeVisualBuilder.NotifyTopologyChanged(
+                    topologyPosition, GridSize.Small.CellSize() * 5.15f + 0.25f);
+                inventory.container.Remove(item, 1);
+#if UNITY_EDITOR
+                engine.LogEnginePipeEvent("placement:" + block.GetEntityId());
+#endif
+                VoxelEngine.UI.BuildFeedbackHud.Show("Pipe Attached",
+                    commitFeedback ?? $"{item.displayName} · {MaritimeVariablePorts.LabelFor((PortService)cPortService)}",
+                    item.icon, item.iconTint);
+                return;
+            }
+
+            if (s_portCapBlocked)
+            {
+                // An occupied socket must not hide the open end of the run already attached
+                // to it. Try the real PipePose extension before showing the cap refusal.
+                if (TryResolvePlacedPipeSeat(item, family, grid, hit,
+                    out VoxelEngine.Fluids.PipeSnap.PipePose capPose,
+                    out Vector3Int capCell, out Vector3Int capHost, out Vector3Int capFace,
+                    out Vector3 capAnchor))
+                {
+                    HandlePlacedPipeSeat(item, family, grid, capPose, capCell, capHost, capFace, capAnchor);
+                    return;
+                }
+                HideGhost();
+                HideGhostPortRing();
+                if (GameSettings.WasPressed(InputAction.Build))
+                    VoxelEngine.UI.BuildFeedbackHud.Show("Port Occupied", s_portCapReason ?? feedback, item.icon, Color.red);
+                return;
+            }
+
+            // A run already seated on this engine remains extendable through the normal
+            // PipePose path even when no new variable service can be installed.
+            if (TryResolvePlacedPipeSeat(item, family, grid, hit,
+                out VoxelEngine.Fluids.PipeSnap.PipePose seatPose,
+                out Vector3Int seatCell, out Vector3Int seatHost, out Vector3Int seatFace,
+                out Vector3 seatAnchorLocal))
+            {
+                HandlePlacedPipeSeat(item, family, grid, seatPose, seatCell, seatHost, seatFace, seatAnchorLocal);
+                return;
+            }
+            HideGhost();
+            HideGhostPortRing();
+        }
+
         private GridBlock CreatePrecisionBlock(GridBlockItem item)
         {
             GridBlock block;
@@ -2126,20 +2296,15 @@ namespace VoxelEngine.GridSystem
                 Mathf.FloorToInt(plan.seatGridLocal.x / small + 0.5f),
                 Mathf.FloorToInt(plan.seatGridLocal.y / small + 0.5f),
                 Mathf.FloorToInt(plan.seatGridLocal.z / small + 0.5f));
-            anchorLocal = (Vector3)precisionPos * small;
+            anchorLocal = plan.anchorGridLocal;
             hostStructuralPos = engine.GridPos;
             faceAxis = plan.faceAxis;
 
             var layer = grid.GetComponent<GridPrecisionAttachmentLayer>();
             if (layer != null && !layer.CanPlace(precisionPos)) return false;
 
-            if (commit && !plan.reusesExisting)
-            {
-                var vports = engine.GetComponent<MaritimeVariablePorts>();
-                if (vports == null) vports = engine.gameObject.AddComponent<MaritimeVariablePorts>();
-                vports.AddPort(plan.service, plan.portLocal, plan.outLocal);
-            }
-
+            // Commit is a pure plan here. The caller creates the port only after the pipe
+            // object exists, so a failed lattice placement cannot orphan a variable port.
             feedback = plan.reusesExisting
                 ? $"Connected to {MaritimeVariablePorts.LabelFor(plan.service)}"
                 : $"{MaritimeVariablePorts.LabelFor(plan.service)} installed";
@@ -2247,6 +2412,8 @@ namespace VoxelEngine.GridSystem
 
             Vector3 seatWorld = grid.transform.TransformPoint(anchorLocal);
             Vector3 portWorld = seatWorld - outWorld * (small * 0.55f + 0.02f);
+            Vector3 mouthWorld = VoxelEngine.Maritime.MaritimePorts.SocketMouth(targetBlock, portWorld, outWorld);
+            anchorLocal = grid.transform.InverseTransformPoint(mouthWorld);
             portLocalPos = targetBlock.transform.InverseTransformPoint(portWorld);
             portOutLocal = targetBlock.transform.InverseTransformDirection(outWorld).normalized;
             if (portOutLocal.sqrMagnitude < 0.0001f) portOutLocal = Vector3.up;
@@ -2254,7 +2421,7 @@ namespace VoxelEngine.GridSystem
             // 21.6.0 — a port that already has a pipe flange seated on it offers nothing. It
             // is a joint, not a socket: only the placed pipe's own far open flange stays
             // available to extend the run from.
-            if (VoxelEngine.Fluids.PipeSnap.IsPortMated(portWorld, null))
+            if (VoxelEngine.Fluids.PipeSnap.IsPortMated(mouthWorld, null))
             {
                 feedback = "This socket already carries a pipe";
                 s_portCapBlocked = true;
@@ -2263,13 +2430,8 @@ namespace VoxelEngine.GridSystem
                 return false;
             }
 
-            if (commit)
-            {
-                var ports = targetBlock.GetComponent<GridTankVariablePorts>();
-                if (ports == null) ports = targetBlock.gameObject.AddComponent<GridTankVariablePorts>();
-                ports.AddPort(tankFamily, portLocalPos, portOutLocal);
-            }
-
+            // As with engine ports, the commit caller owns creation and rollback. Previewing
+            // or a failed AddBlock never leaves a tank variable-port record behind.
             feedback = GridTankVariablePorts.LabelFor(tankFamily) + " installed";
             return true;
         }
@@ -2993,7 +3155,8 @@ namespace VoxelEngine.GridSystem
             // 21.4.1: a socket normal must point AWAY from the block that owns it. An authored
             // facing that came out inverted used to lay the whole run back through the tank
             // wall; the direction is taken from the host's own geometry before it is used.
-            if (Vector3.Dot(outWorld, port.position - hitBlock.transform.position) < 0f)
+            if (hitBlock is not GridCustomEngine
+                && Vector3.Dot(outWorld, port.position - hitBlock.transform.position) < 0f)
                 outWorld = -outWorld;
 
             Vector3 gridLocalPort = grid.transform.InverseTransformPoint(port.position);

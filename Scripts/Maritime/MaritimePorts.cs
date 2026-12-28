@@ -163,6 +163,12 @@ namespace VoxelEngine.Maritime
             s_exteriorHalf.Clear();
         }
 
+        /// <summary>Drops one block's measured body after its procedural rig is rebuilt.</summary>
+        public static void InvalidateBlock(GridBlock block)
+        {
+            if (block != null) s_exteriorHalf.Remove(block);
+        }
+
         /// <summary>
         /// Half-extents of everything the block actually draws, in the block's own space,
         /// port locators excluded - they are markers, not hull. Cached per block: a block's
@@ -176,12 +182,21 @@ namespace VoxelEngine.Maritime
 
             Vector3 half = Vector3.zero;
             Transform root = block.transform;
-            MeshFilter[] filters = root.GetComponentsInChildren<MeshFilter>(true);
+            Transform measurementRoot = root;
+            if (block is GridCustomEngine engine && engine.VisualRoot != null)
+                measurementRoot = engine.VisualRoot;
+            MeshFilter[] filters = measurementRoot.GetComponentsInChildren<MeshFilter>(true);
             for (int i = 0; i < filters.Length; i++)
             {
                 MeshFilter filter = filters[i];
                 if (filter == null || filter.sharedMesh == null) continue;
-                if (filter.transform != root && IsPortLocator(filter.transform.name)) continue;
+                // Port collars, eyes, nipples and manifold hardware are fittings, not hull.
+                // Excluding the whole hierarchy (not only a mesh named Port_*) also keeps
+                // dynamic tank/engine collars from pushing SocketMouth out into the pipe.
+                if (IsPortOrBundleHierarchy(filter.transform, root)) continue;
+                if (!filter.gameObject.activeInHierarchy) continue;
+                var renderer = filter.GetComponent<MeshRenderer>();
+                if (renderer != null && !renderer.enabled) continue;
 
                 Bounds mesh = filter.sharedMesh.bounds;
                 Vector3 centre = mesh.center;
@@ -208,6 +223,17 @@ namespace VoxelEngine.Maritime
 
         private static bool IsPortLocator(string name)
             => !string.IsNullOrEmpty(name) && name.StartsWith("Port_", System.StringComparison.Ordinal);
+
+        private static bool IsPortOrBundleHierarchy(Transform node, Transform root)
+        {
+            for (Transform current = node; current != null; current = current.parent)
+            {
+                if (current == root) return false;
+                if (current.GetComponent<MaritimePortFacing>() != null || IsPortLocator(current.name)
+                    || current.name == "__ManifoldBundles") return true;
+            }
+            return false;
+        }
 
         /// <summary>
         /// How far past a locator the block's own exterior wall lies, along a world direction.
@@ -241,12 +267,15 @@ namespace VoxelEngine.Maritime
         /// it does not - so nothing can be seated inside the hull it is plumbed into.
         /// </summary>
         public static Vector3 SocketMouth(GridBlock block, Transform port, Vector3 worldOutward)
+            => port == null ? Vector3.zero : SocketMouth(block, port.position, worldOutward);
+
+        /// <summary>Same mouth measurement for a planned port that does not have a transform yet.</summary>
+        public static Vector3 SocketMouth(GridBlock block, Vector3 portPosition, Vector3 worldOutward)
         {
-            if (port == null) return Vector3.zero;
-            float reach = WallReach(block, port, worldOutward);
-            if (reach <= MaxSocketDepth) return port.position;
+            float reach = WallReach(block, portPosition, worldOutward);
+            if (reach <= MaxSocketDepth) return portPosition;
             Vector3 direction = worldOutward.sqrMagnitude > 1e-6f ? worldOutward.normalized : Vector3.up;
-            return port.position + direction * reach;
+            return portPosition + direction * reach;
         }
     }
 }

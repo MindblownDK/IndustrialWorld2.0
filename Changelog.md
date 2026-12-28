@@ -1,9 +1,52 @@
 # IndustrialCrusaders — Changelog
 
 **Branch:** `Dev`  
-**Current Version:** `21.7.1`
+**Current Version:** `21.7.3`
 
 All release notes are maintained here so `Roadmap.md` remains focused on planned work and execution status.
+
+### [21.7.3] Restore Scopes Close Cleanly: Pipe Bodies Stay Live and Failed Placements Roll Back
+
+**Type:** PATCH (save-compatible). This round hardens the restore and placement boundaries without changing a seat tolerance, an overlap rule, a saved record shape or a pipe fitting. Restore suspension is now nested and exception-safe, manifold discovery can see precision-attached fluid blocks without mixing lattice coordinates, engine port rollback removes only its own transaction debris, and a disabled pipe restores only its physical body collider. No serialized field was added or removed in this round.
+
+#### Fixed
+
+- **A restore could leave one subsystem suspended.** `WorldStatePersistence.RestoreWorldObjects` and `ApplyGridRecord` now close both `ManifoldBundles` and `GridCustomEngine` restore scopes in `finally`; the retry path uses the same paired cleanup. `GridCustomEngine.RefreshRestoredPlumbing` no longer releases the engine scope as a side effect, and both restore guards are depth-counted so an inner restore cannot release an outer one. The post-restore engine refresh and `ManifoldBundles.RebuildAll` pass run after the scopes are closed, with an outer restore still keeping rebuilds suspended.
+- **A precision-attached fluid block was invisible to manifold seating.** `ManifoldBundles` now enumerates `GridEntity.AllBlocks` for water and gas `SeatedBlock` discovery. That includes structural and precision attachments while leaving `GridEntity.OccupiedCells` as the structural-lattice registry; detail-cell keys are not aliased into it, and no snap or overlap rule was relaxed.
+- **A failed engine precision commit could leave an empty port registry.** `GridBuilder` now records the service count before `AddPort`, removes a port only when this transaction increased that count, and destroys a registry only when this attempt created it and no records remain. This mirrors the tank transaction's ownership guard instead of deleting an older fitting.
+- **A pipe could lose its physical body collider across disable/enable.** `WaterPipe` and `GasPipe` now cache or create the root body `BoxCollider` through `EnsureBodyCollider`; `SyncCollider` re-enables only that body collider. Colliders belonging to visual primitives or retired pipe-arm geometry remain disabled rather than being restored with the pipe.
+
+#### Changed
+
+- `GridEngineWorks.GetFootprintCenterOffset` now documents its frame explicitly: it returns the unrotated, block-local footprint centre. Existing visual, mechanical-port and plumbing-culling call sites convert that local offset with the block transform, while `GridEntity` registration rotates `AppendFootprintOffsets` separately; no second centre formula was introduced.
+
+#### Verification
+
+- Roslyn syntax pass: **29 C# files, 0 syntax errors**. This is not a Unity compilation or Play Mode result.
+- **Compiler follow-up:** the reported Unity errors were corrected by replacing the obsolete `GetInstanceID` diagnostic call with `GetEntityId`, making the shared wall-fitting helper accessible to static manifold discovery, and adding the missing tank-port collider cleanup helper. A fresh Unity compile is still required.
+- **Still open:** Unity compilation and Play Mode confirmation of nested restore/retry behaviour, precision-pipe manifold discovery, pipe disable/enable collider restoration, rotated engine footprints, and failed-placement rollback. Those checks remain with Thomas; this export does not claim them.
+
+---
+
+### [21.7.2] A Hull Pipe Remembers Its Shape: Reload Keeps Every Connection
+
+**Type:** PATCH (save-compatible). A pipe mounted on a grid (hull) saved its shape only on the world-placed path, so after a reload it came back as the prefab's straight 1 m default, its flanges moved off the tank/engine socket, and every pipe-to-port connection the geometry derives was dropped - the engine then read "no pipes yet". The shape now rides the same runtime seam the hull blocks already save through, and the single manifold rebuild pass runs after the whole restore (movable grids included) instead of only after the world-placed blocks. Additive, flag-guarded fields only; a save from before this round reloads exactly as it did.
+
+#### Fixed
+
+- **A hull pipe reloaded as the wrong fitting.** `WorldStatePersistence.CaptureFactoryRuntime` - the seam every grid block saves its payload through (`SavedGridBlock.runtime`, filled at `CaptureGridBlockState`) - captured a block's variable ports and its carried cargo but never its pipe shape. Variant, straight length and family were only written by `SavePlacedBlocks` for world-placed blocks. So a pipe bolted to a hull restored as a straight 1 m trunk: `RestoreFactoryRuntime`'s `hasPipeShape` branch never fired for it, its open flanges moved off the socket, and `GridLiquidNetwork.CollectConnectedTanks` found no plumbed tank. The shape is now captured on the shared runtime seam, so world and hull pipes both round-trip their fitting, length and family through `WaterPipe`/`GasPipe.ApplyShape` on restore.
+- **A reloaded ship never got its manifold hardware restated.** The 21.7.1 `ManifoldBundles.RebuildAll` pass ran at the end of `RestorePlacedBlocks`, but movable grids restore in a LATER step (`RestoreGrids`). A hull host (tank/engine bundle) built during the grid pass was never asked again, so the harness and wall plates were missing after a reload. The rebuild is now ONE pass at the end of `RestoreWorldObjects`, strictly after every block, tank, engine, fitting and pipe has spawned and restored its shape and rotation; the retry path re-states after it recovers a record.
+
+#### Changed
+
+- `WorldStatePersistence` writes `hasPipeShape` / `pipeVariant` / `pipeLength` / `pipeFamily` from `CaptureFactoryRuntime` as well as from `SavePlacedBlocks`. Both paths write identical values for a world block, so nothing about an existing save changes; a hull block now carries its shape for the first time.
+
+#### Notes
+
+- No seat tolerance moved, no pairing rule was loosened and no overlap rule was relaxed. The 21.6.3 seat contract, the 21.6.4 bundle span, the 21.7.1 socket mouth measurement and the 21.4.2 silence in `PipeFlowDriver.Runner.Update()` are all untouched. No new `Update()`, no per-frame physics query, no LINQ, no string interpolation on a hot path.
+- The four shape fields are the same additive, flag-guarded fields 21.7.1 already wrote for world blocks; they simply now also ride the hull-block runtime seam. A save that predates them reloads with `hasPipeShape` false and keeps the prefab default, exactly as before.
+
+---
 
 ### [21.7.1] The Socket Had No Body: A Port You Can Actually Aim At, a Wall That Is Where It Looks Like, and Fittings That Come Back
 

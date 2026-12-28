@@ -102,20 +102,10 @@ namespace VoxelEngine.Gas
                 PurgeLegacyVisuals();
                 RebuildVisuals();
             }
-            // A placement ghost is a preview, not a pipe: it is never a snap target and never
-            // a cargo reader.
-            if (!VoxelEngine.Building.BuildSystem.IsCreatingGhost
-                && !VoxelEngine.Building.BuildSystem.IsGhostHierarchy(transform)
-                && !All.Contains(this))
-            {
-                All.Add(this);
-                _gridBlock = ResolveGridBlock();
-                GridGasNetwork.Instance?.SetDirty();
-            }
-
-            if (VoxelEngine.Building.BuildSystem.IsCreatingGhost) return;
-            GasNetwork.EnsureInstance();
-            GasNetwork.Instance?.Register(this);
+            SyncCollider();
+            // Use the same registration seam as liquid pipes: ghosts stay unregistered,
+            // while a real pipe notifies snap, network and manifold owners immediately.
+            EnsureRegistered();
         }
 
         /// <summary>
@@ -131,24 +121,42 @@ namespace VoxelEngine.Gas
         {
             if (VoxelEngine.Building.BuildSystem.IsCreatingGhost) return;
             if (VoxelEngine.Building.BuildSystem.IsGhostHierarchy(transform)) return;
-            if (!All.Contains(this))
+            bool registeredNow = !All.Contains(this);
+            if (registeredNow)
             {
                 All.Add(this);
                 GridGasNetwork.Instance?.SetDirty();
-                VoxelEngine.Fluids.PipeSnap.NotifyTopologyChanged();
             }
             if (_gridBlock == null) _gridBlock = ResolveGridBlock();
             GasNetwork.EnsureInstance();
             GasNetwork.Instance?.Register(this);
+            if (registeredNow) NotifyPlumbingChanged();
+        }
+
+        private void NotifyPlumbingChanged()
+        {
+            if (!isActiveAndEnabled
+                || VoxelEngine.Building.BuildSystem.IsCreatingGhost
+                || VoxelEngine.Building.BuildSystem.IsGhostHierarchy(transform)) return;
+            VoxelEngine.Fluids.PipeSnap.NotifyTopologyChanged();
+            GridGasNetwork.Instance?.SetDirty();
+            GridCustomEngine.NotifyPlumbingTopologyChanged(transform.position,
+                GridSize.Small.CellSize() * 5.15f + 0.25f);
+            if (All.Contains(this)) ManifoldBundles.NotifyPipeChanged(this);
         }
 
         private void OnDisable()
         {
+            Collider[] removedColliders = GetComponentsInChildren<Collider>(true);
+            for (int i = 0; i < removedColliders.Length; i++)
+                if (removedColliders[i] != null) removedColliders[i].enabled = false;
             All.Remove(this);
             GasNetwork.Instance?.Unregister(this);
             GridGasNetwork.Instance?.SetDirty();
             VoxelEngine.Maritime.ManifoldBundles.NotifySevered(this);
             VoxelEngine.Fluids.PipeSnap.NotifyTopologyChanged();
+            GridCustomEngine.NotifyPlumbingTopologyChanged(transform.position,
+                GridSize.Small.CellSize() * 5.15f + 0.25f);
         }
 
         private void OnDestroy()
@@ -177,9 +185,7 @@ namespace VoxelEngine.Gas
             EnsureBody();
             PurgeLegacyVisuals();
             RebuildVisuals();
-            // One seam for placement, rotation and restore: the bundle owner is told here, not
-            // by the retired PipeVisualBuilder that PurgeLegacyVisuals destroys.
-            VoxelEngine.Maritime.ManifoldBundles.NotifyPipeChanged(this);
+            // RebuildVisuals owns the single placement/rotation/restore notification.
         }
 
         /// <summary>
@@ -197,10 +203,12 @@ namespace VoxelEngine.Gas
             ApplyCore();
             SyncCollider();
             SyncInstrument();
+            if (All.Contains(this)) NotifyPlumbingChanged();
         }
 
         private void EnsureBody()
         {
+            EnsureBodyCollider();
             if (_body != null && _filter != null && _renderer != null) return;
 
             _body = transform.Find(BodyName);
@@ -217,8 +225,15 @@ namespace VoxelEngine.Gas
             _renderer = _body.GetComponent<MeshRenderer>();
             if (_renderer == null) _renderer = _body.gameObject.AddComponent<MeshRenderer>();
             _body.gameObject.layer = gameObject.layer;
+        }
 
+        /// <summary>The one physical body collider owned by the pipe. Visual primitives and
+        /// retired pipe arms may have their own colliders, but those are not pipe bodies and
+        /// must never be re-enabled by OnEnable.</summary>
+        private void EnsureBodyCollider()
+        {
             if (_box == null) _box = GetComponent<BoxCollider>();
+            if (_box == null) _box = gameObject.AddComponent<BoxCollider>();
         }
 
         /// <summary>
@@ -590,7 +605,12 @@ namespace VoxelEngine.Gas
         /// <summary>The hit box follows the body, so a run is as long as the run.</summary>
         private void SyncCollider()
         {
-            if (_box == null || _filter == null || _filter.sharedMesh == null) return;
+            EnsureBodyCollider();
+            if (_filter == null || _filter.sharedMesh == null)
+            {
+                _box.enabled = isActiveAndEnabled;
+                return;
+            }
 
             Bounds b = _filter.sharedMesh.bounds;
             _box.center = b.center;
@@ -599,7 +619,7 @@ namespace VoxelEngine.Gas
                 Mathf.Max(0.20f, b.size.y),
                 Mathf.Max(0.20f, b.size.z));
             _box.isTrigger = false;
-            _box.enabled = true;
+            _box.enabled = isActiveAndEnabled;
         }
     }
 }

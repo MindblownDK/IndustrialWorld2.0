@@ -97,20 +97,11 @@ namespace VoxelEngine.Fluids
                 PurgeLegacyVisuals();
                 RebuildVisuals();
             }
-            // A placement ghost is a preview, not a pipe: it must not be a snap target, a
-            // block target or a cargo reader. Everything that walks All would otherwise be
-            // fighting the preview that is following the player's crosshair.
-            if (!VoxelEngine.Building.BuildSystem.IsCreatingGhost
-                && !VoxelEngine.Building.BuildSystem.IsGhostHierarchy(transform)
-                && !All.Contains(this))
-            {
-                All.Add(this);
-                // The hull this pipe plugs into, cached once and told the reachability owner
-                // so a plumbing walk never has to scan a child hierarchy to find a pipe.
-                GridLiquidNetwork.Instance?.SetDirty();
-                _gridBlock = ResolveGridBlock();
-                if (_gridBlock != null) GridLiquidNetwork.NotePipe(_gridBlock, this);
-            }
+            SyncCollider();
+            // Registration and its topology notification share one seam. A placement ghost
+            // returns immediately; a real pipe is visible to snap/network/manifold owners now,
+            // rather than waiting for Start to make good a missed registration.
+            EnsureRegistered();
         }
 
         /// <summary>
@@ -127,26 +118,44 @@ namespace VoxelEngine.Fluids
         {
             if (VoxelEngine.Building.BuildSystem.IsCreatingGhost) return;
             if (VoxelEngine.Building.BuildSystem.IsGhostHierarchy(transform)) return;
-            if (!All.Contains(this))
+            bool registeredNow = !All.Contains(this);
+            if (registeredNow)
             {
                 All.Add(this);
                 GridLiquidNetwork.Instance?.SetDirty();
-                PipeSnap.NotifyTopologyChanged();
             }
             if (_gridBlock == null) _gridBlock = ResolveGridBlock();
             if (_gridBlock != null) GridLiquidNetwork.NotePipe(_gridBlock, this);
             FluidNetworkManager.EnsureInstance();
             FluidNetworkManager.Instance?.Register(this);
+            if (registeredNow) NotifyPlumbingChanged();
+        }
+
+        private void NotifyPlumbingChanged()
+        {
+            if (!isActiveAndEnabled
+                || VoxelEngine.Building.BuildSystem.IsCreatingGhost
+                || VoxelEngine.Building.BuildSystem.IsGhostHierarchy(transform)) return;
+            PipeSnap.NotifyTopologyChanged();
+            GridLiquidNetwork.Instance?.SetDirty();
+            GridCustomEngine.NotifyPlumbingTopologyChanged(transform.position,
+                GridSize.Small.CellSize() * 5.15f + 0.25f);
+            if (All.Contains(this)) ManifoldBundles.NotifyPipeChanged(this);
         }
 
         protected override void OnDisable()
         {
             base.OnDisable();
+            Collider[] removedColliders = GetComponentsInChildren<Collider>(true);
+            for (int i = 0; i < removedColliders.Length; i++)
+                if (removedColliders[i] != null) removedColliders[i].enabled = false;
             All.Remove(this);
             if (_gridBlock != null) GridLiquidNetwork.ForgetPipe(_gridBlock);
             GridLiquidNetwork.Instance?.SetDirty();
             VoxelEngine.Maritime.ManifoldBundles.NotifySevered(this);
             PipeSnap.NotifyTopologyChanged();
+            GridCustomEngine.NotifyPlumbingTopologyChanged(transform.position,
+                GridSize.Small.CellSize() * 5.15f + 0.25f);
         }
 
         private void OnDestroy()
@@ -176,11 +185,8 @@ namespace VoxelEngine.Fluids
             EnsureBody();
             PurgeLegacyVisuals();
             RebuildVisuals();
-            // Placement, rotation and restore all land here, and this is the seam the bundle
-            // owner listens on: it used to hang off the retired PipeVisualBuilder that
-            // PurgeLegacyVisuals destroys on the same call, so a shaped run never asked for
-            // its mounting hardware at all.
-            VoxelEngine.Maritime.ManifoldBundles.NotifyPipeChanged(this);
+            // RebuildVisuals is the single notification seam for placement, rotation and
+            // restore; it also invalidates the cached PipePose clearance verdict.
         }
 
         /// <summary>
@@ -198,10 +204,12 @@ namespace VoxelEngine.Fluids
             ApplyCore();
             SyncCollider();
             SyncInstrument();
+            if (All.Contains(this)) NotifyPlumbingChanged();
         }
 
         private void EnsureBody()
         {
+            EnsureBodyCollider();
             if (_body != null && _filter != null && _renderer != null) return;
 
             _body = transform.Find(BodyName);
@@ -218,8 +226,15 @@ namespace VoxelEngine.Fluids
             _renderer = _body.GetComponent<MeshRenderer>();
             if (_renderer == null) _renderer = _body.gameObject.AddComponent<MeshRenderer>();
             _body.gameObject.layer = gameObject.layer;
+        }
 
+        /// <summary>The one physical body collider owned by the pipe. Visual primitives and
+        /// retired pipe arms may have their own colliders, but those are not pipe bodies and
+        /// must never be re-enabled by OnEnable.</summary>
+        private void EnsureBodyCollider()
+        {
             if (_box == null) _box = GetComponent<BoxCollider>();
+            if (_box == null) _box = gameObject.AddComponent<BoxCollider>();
         }
 
         /// <summary>
@@ -582,7 +597,12 @@ namespace VoxelEngine.Fluids
         /// </summary>
         private void SyncCollider()
         {
-            if (_box == null || _filter == null || _filter.sharedMesh == null) return;
+            EnsureBodyCollider();
+            if (_filter == null || _filter.sharedMesh == null)
+            {
+                _box.enabled = isActiveAndEnabled;
+                return;
+            }
 
             Bounds b = _filter.sharedMesh.bounds;
             _box.center = b.center;
@@ -591,7 +611,7 @@ namespace VoxelEngine.Fluids
                 Mathf.Max(0.22f, b.size.y),
                 Mathf.Max(0.22f, b.size.z));
             _box.isTrigger = false;
-            _box.enabled = true;
+            _box.enabled = isActiveAndEnabled;
         }
     }
 }

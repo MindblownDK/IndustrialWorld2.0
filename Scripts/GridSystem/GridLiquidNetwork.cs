@@ -641,7 +641,10 @@ namespace VoxelEngine.GridSystem
                     fallback.sqrMagnitude > 1e-6f ? fallback.normalized : Vector3.up);
                 // An authored facing that came out inverted would make a correctly seated
                 // pipe read as "not mated" and silently starve the machine it feeds.
-                if (fallback.sqrMagnitude > 1e-6f && Vector3.Dot(outward, fallback) < 0f)
+                // Tanks retain their legacy position-based facing correction. Engine ports
+                // are authored with MaritimePortFacing and must keep that published normal.
+                if (target is not VoxelEngine.Maritime.GridCustomEngine
+                    && fallback.sqrMagnitude > 1e-6f && Vector3.Dot(outward, fallback) < 0f)
                     outward = -outward;
                 // 21.7.1 — the mouth the seat used, or the answer would differ from the snap.
                 Vector3 mouth = VoxelEngine.Maritime.MaritimePorts.SocketMouth(target, child, outward);

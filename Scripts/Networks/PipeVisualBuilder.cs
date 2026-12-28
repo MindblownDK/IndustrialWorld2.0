@@ -86,6 +86,7 @@ namespace VoxelEngine.Networks
                 if (pair.Key != null) s_builderScratch.Add(pair.Key);
             for (int i = 0; i < s_builderScratch.Count; i++)
                 s_builderScratch[i].RequestTopologyRefresh();
+            VoxelEngine.Maritime.GridCustomEngine.NotifyPlumbingTopologyChanged();
         }
 
         /// <summary>
@@ -119,6 +120,8 @@ namespace VoxelEngine.Networks
             // topology event, one owner for each answer.
             VoxelEngine.Fluids.PipeSnap.NotifyTopologyChanged();
             VoxelEngine.Maritime.ManifoldBundles.NotifyTopologyChanged(changedPosition,
+                influenceRadius > 0f ? influenceRadius : DefaultTopologyInfluenceRadius);
+            VoxelEngine.Maritime.GridCustomEngine.NotifyPlumbingTopologyChanged(changedPosition,
                 influenceRadius > 0f ? influenceRadius : DefaultTopologyInfluenceRadius);
         }
 

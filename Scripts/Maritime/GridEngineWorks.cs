@@ -381,8 +381,23 @@ namespace VoxelEngine.Maritime
         }
 
         /// <summary>Collects rotated non-anchor grid cell offsets for a placed custom engine.</summary>
+        /// <summary>Anchor-relative centre of the canonical footprint in BLOCK-LOCAL grid cells.
+        /// This centre is intentionally unrotated: callers convert it with the block transform,
+        /// while grid registration rotates <c>AppendFootprintOffsets</c> separately.
+        /// Even-sized tiers deliberately use the same offset list as grid registration; do
+        /// not replace this with a separate half-size formula (their anchor is a corner cell).</summary>
+        public static Vector3 GetFootprintCenterOffset(EngineScale scale)
+        {
+            var offsets = new List<Vector3Int>(15);
+            AppendFootprintOffsets(scale, Quaternion.identity, offsets);
+            Vector3 sum = Vector3.zero;
+            for (int i = 0; i < offsets.Count; i++) sum += (Vector3)offsets[i];
+            return sum / (offsets.Count + 1); // the anchor itself is the remaining cell
+        }
+
         public static void AppendFootprintOffsets(EngineScale scale, Quaternion localRotation, List<Vector3Int> offsets)
         {
+            if (offsets == null) return;
             var sz = GetFootprintSize(scale);
             int halfX = sz.x / 2;
             int minX = -halfX;

@@ -368,8 +368,9 @@ namespace VoxelEngine.Maritime
 
             // Footprint cells run X/Z centred on the anchor cell and Y upward from it, so
             // the exterior face centres are half a cell outside the outermost cell row.
-            float cx = (-sz.x / 2 + (sz.x - 1) * 0.5f) * cellSize;
-            float cz = (-sz.z / 2 + (sz.z - 1) * 0.5f) * cellSize;
+            Vector3 footprintCentre = GridEngineWorks.GetFootprintCenterOffset(engine.Scale) * cellSize;
+            float cx = footprintCentre.x;
+            float cz = footprintCentre.z;
             float cy = (sz.y - 1) * 0.5f * cellSize;
             // Mount the sockets on the crankshaft, not on the middle of the bounding box.
             // The rig grounds itself on the deck, so the hub ends up wherever the model's

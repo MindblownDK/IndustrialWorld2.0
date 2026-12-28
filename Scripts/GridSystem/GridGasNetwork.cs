@@ -692,7 +692,7 @@ namespace VoxelEngine.GridSystem
         /// port within 2.5 cells, a body within 3) let a pipe that merely lay against a tank
         /// pull gas out of it, which is the sideways siphon this replaces.
         /// </summary>
-        private static bool BlocksAreGasLinked(GridBlock endpoint, GridBlock pipe, float cs)
+        internal static bool BlocksAreGasLinked(GridBlock endpoint, GridBlock pipe, float cs)
         {
             if (endpoint == null || pipe == null) return false;
 

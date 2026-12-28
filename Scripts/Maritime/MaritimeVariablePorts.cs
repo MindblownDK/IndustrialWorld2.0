@@ -238,6 +238,9 @@ namespace VoxelEngine.Maritime
 
         public bool HasAny(PortService s) => Count(s) > 0;
 
+        /// <summary>Record count without allocating a capture list for editor diagnostics.</summary>
+        public int RecordCount => _records.Count;
+
         public bool CanAdd(PortService s) => Count(s) < MaxFor(s);
 
         /// <summary>The transform of an already-installed dynamic port of this
@@ -272,7 +275,9 @@ namespace VoxelEngine.Maritime
             Vector3 outward = facing != null
                 ? port.parent.TransformDirection(facing.localOutward).normalized
                 : port.transform.forward;
-            Vector3 seat = port.position + outward * (radius * 0.9f);
+            var owner = port.GetComponentInParent<VoxelEngine.GridSystem.GridBlock>();
+            Vector3 mouth = MaritimePorts.SocketMouth(owner, port, outward);
+            Vector3 seat = mouth + outward * (radius * 0.9f);
             int hits = UnityEngine.Physics.OverlapSphereNonAlloc(seat, radius, s_portProbe, ~0,
                 UnityEngine.QueryTriggerInteraction.Collide);
             for (int i = 0; i < hits; i++)
@@ -313,8 +318,31 @@ namespace VoxelEngine.Maritime
             _records.Add(record);
             var port = BuildPortObject(record);
             if (port != null) _runtimePorts.Add(port);
+            else _records.RemoveAt(_records.Count - 1);
             VoxelEngine.Fluids.PipeSnap.InvalidateSocketCache();
             return port;
+        }
+
+        /// <summary>Roll back one just-created port without disturbing any other fitting.</summary>
+        public bool RemovePort(Transform port)
+        {
+            if (port == null) return false;
+            int runtimeIndex = _runtimePorts.IndexOf(port);
+            if (runtimeIndex < 0) return false;
+            _runtimePorts.RemoveAt(runtimeIndex);
+            PortService service = ServiceOf(port);
+            for (int i = _records.Count - 1; i >= 0; i--)
+            {
+                VariablePortRecord record = _records[i];
+                if (record == null || record.Service != service) continue;
+                if ((record.localPos - port.localPosition).sqrMagnitude > 0.000001f) continue;
+                _records.RemoveAt(i);
+                break;
+            }
+            DisablePortColliders(port);
+            Destroy(port.gameObject);
+            VoxelEngine.Fluids.PipeSnap.InvalidateSocketCache();
+            return true;
         }
 
         /// <summary>Rebuild every dynamic port from saved records (save/load). Clears
@@ -356,8 +384,28 @@ namespace VoxelEngine.Maritime
         private void ClearDynamicObjects()
         {
             for (int i = 0; i < _runtimePorts.Count; i++)
-                if (_runtimePorts[i] != null) Destroy(_runtimePorts[i].gameObject);
+            {
+                Transform port = _runtimePorts[i];
+                if (port == null) continue;
+                DisablePortColliders(port);
+                Destroy(port.gameObject);
+            }
             _runtimePorts.Clear();
+        }
+
+        private static void DisablePortColliders(Transform port)
+        {
+            if (port == null) return;
+            Collider[] colliders = port.GetComponentsInChildren<Collider>(true);
+            for (int i = 0; i < colliders.Length; i++)
+                if (colliders[i] != null) colliders[i].enabled = false;
+        }
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetStatics()
+        {
+            s_matCache.Clear();
+            for (int i = 0; i < s_portProbe.Length; i++) s_portProbe[i] = null;
         }
 
         // ── Physical port object ──────────────────────────────────────
@@ -422,7 +470,7 @@ namespace VoxelEngine.Maritime
         private static void ApplyVisual(GameObject go, Material mat)
         {
             var col = go.GetComponent<Collider>();
-            if (col != null) Object.Destroy(col);
+            if (col != null) { col.enabled = false; Object.Destroy(col); }
             var rend = go.GetComponent<Renderer>();
             if (rend != null) rend.sharedMaterial = mat;
         }
@@ -462,7 +510,8 @@ namespace VoxelEngine.Maritime
             public PortService service;
             public Vector3 portLocal;     // engine-local dynamic-port position
             public Vector3 outLocal;      // engine-local outward (for MaritimePortFacing)
-            public Vector3 seatGridLocal; // grid-local pipe-hub seat (snapped to the detail lattice by the caller)
+            public Vector3 seatGridLocal; // grid-local occupancy cell (snapped to the detail lattice)
+            public Vector3 anchorGridLocal; // exact socket-mouth pose; may differ from the occupancy cell
             public Vector3Int faceAxis;   // grid-space outward face axis
             public Transform existing;    // existing port transform when reusesExisting
         }
@@ -474,16 +523,11 @@ namespace VoxelEngine.Maritime
             var plan = new Plan();
             if (grid == null || engine == null) return plan;
 
-            // A custom engine only grows this component the first time a pipe is
-            // actually installed on it, so aiming at a fresh engine - or at its
-            // placement ghost - handed ResolveService a null and the whole pipe snap
-            // died with a NullReferenceException before it could resolve anything.
-            // Resolve it exactly the way the placement path does, creating it when the
-            // engine has never been plumbed, so aiming, ghosting and placing all see
-            // one real port set on every tier.
+            // Planning is deliberately side-effect free. In particular, do not AddComponent
+            // here: previewing, cancelling and changing the held shape must leave no empty
+            // port registry or variable-port record on the engine.
             var vports = engine.GetComponent<MaritimeVariablePorts>();
             if (vports == null) vports = engine.GetComponentInChildren<MaritimeVariablePorts>(true);
-            if (vports == null) vports = engine.gameObject.AddComponent<MaritimeVariablePorts>();
             float reach = detailCell * 1.5f;
             PortService service = ResolveService(family, grid, vports, engine.Scale, hitPointWorld, engine, reach);
             plan.service = service;
@@ -502,23 +546,29 @@ namespace VoxelEngine.Maritime
             // that is a reuse, not a duplicate. An AUTHORED port (no `_V`) is not a dynamic
             // socket at all, so a fresh run may always claim it; refusing those is what made
             // the second gas pipe on an engine look like it "connected to oxygen instead".
-            var existing = vports.FindExistingNear(hitPointWorld, reach, service) ?? vports.FindExisting(service);
-            bool authored = existing != null && !existing.name.EndsWith("_V", System.StringComparison.Ordinal);
-            if (existing != null && !authored && MaritimeVariablePorts.IsPortOccupied(existing, detailCell))
+            var existing = vports != null
+                ? vports.FindExistingNear(hitPointWorld, reach, service) ?? vports.FindExisting(service)
+                : null;
+            bool occupied = existing != null && MaritimeVariablePorts.IsPortOccupied(existing, detailCell);
+            plan.existing = existing;
+            if (existing != null && occupied)
             {
+                plan.reusesExisting = true;
                 FillSeatFromPort(grid, engine, existing, detailCell, ref plan);
                 plan.atCap = true;
                 return plan;
             }
-            if (existing != null && authored && MaritimeVariablePorts.IsPortOccupied(existing, detailCell)
-                && !vports.CanAdd(service))
+            if (existing != null)
             {
+                // Reuse the fitting's own published pose. Do not install a second record
+                // merely because the per-service record cap has already been reached.
+                plan.reusesExisting = true;
                 FillSeatFromPort(grid, engine, existing, detailCell, ref plan);
-                plan.atCap = true;
+                plan.ok = true;
                 return plan;
             }
 
-            if (!vports.CanAdd(service))
+            if (vports != null && !vports.CanAdd(service))
             {
                 // Still compute the chassis/grid-bound preview geometry for the red
                 // over-cap ghost. Otherwise callers only had default local positions,
@@ -543,23 +593,25 @@ namespace VoxelEngine.Maritime
         {
             Vector3 outWorld = SnapOutwardToWorld(grid, hitNormalWorld);
 
-            // Snap the pipe seat first, then derive the preview/placed port from that
-            // same lattice cell. This makes the colored port ghost follow the pipe
-            // ghost exactly in GridBuilder instead of floating at the raw collider hit
-            // point. The tiny inward inset keeps the collar visually bolted to the
-            // chassis while remaining fully grid-bound and save-compatible.
+            // Keep the lattice cell for occupancy, but seat the actual pipe on the same
+            // SocketMouth that PipeSnap and the plumbing network will use after the port is
+            // created. A lattice-centre anchor used to sit one stub away from that mouth,
+            // so the pipe looked attached while the network correctly refused the joint.
+            Vector3 rawPortGridLocal = grid.transform.InverseTransformPoint(
+                hitPointWorld - outWorld * 0.02f);
+            Vector3 portWorld = grid.transform.TransformPoint(rawPortGridLocal);
+            Vector3 mouthWorld = MaritimePorts.SocketMouth(engine, portWorld, outWorld);
             Vector3 rawSeatGridLocal = grid.transform.InverseTransformPoint(
-                hitPointWorld + outWorld * (detailCell * 0.55f));
+                mouthWorld + outWorld * (detailCell * 0.55f));
             Vector3 snappedSeatGridLocal = new Vector3(
                 Mathf.Floor(rawSeatGridLocal.x / detailCell + 0.5f) * detailCell,
                 Mathf.Floor(rawSeatGridLocal.y / detailCell + 0.5f) * detailCell,
                 Mathf.Floor(rawSeatGridLocal.z / detailCell + 0.5f) * detailCell);
-            Vector3 seatWorld = grid.transform.TransformPoint(snappedSeatGridLocal);
-            Vector3 portWorld = seatWorld - outWorld * (detailCell * 0.55f + 0.02f);
 
             plan.portLocal = engine.transform.InverseTransformPoint(portWorld);
             plan.outLocal = engine.transform.InverseTransformDirection(outWorld).normalized;
             plan.seatGridLocal = snappedSeatGridLocal;
+            plan.anchorGridLocal = grid.transform.InverseTransformPoint(mouthWorld);
             plan.faceAxis = UnifiedGridTopology.SnapFaceAxis(grid, outWorld);
             if (plan.faceAxis == Vector3Int.zero) plan.faceAxis = Vector3Int.up;
         }
@@ -570,10 +622,16 @@ namespace VoxelEngine.Maritime
             Transform port, float detailCell, ref Plan plan)
         {
             Vector3 outWorld = MaritimePorts.PortOutwardWorld(port, engine.transform.up);
-            Vector3 seatWorld = port.position + outWorld * (detailCell * 0.55f);
+            Vector3 mouthWorld = MaritimePorts.SocketMouth(engine, port, outWorld);
+            Vector3 seatWorld = mouthWorld + outWorld * (detailCell * 0.55f);
+            Vector3 seatGridLocal = grid.transform.InverseTransformPoint(seatWorld);
             plan.portLocal = engine.transform.InverseTransformPoint(port.position);
             plan.outLocal = engine.transform.InverseTransformDirection(outWorld).normalized;
-            plan.seatGridLocal = grid.transform.InverseTransformPoint(seatWorld);
+            plan.seatGridLocal = new Vector3(
+                Mathf.Floor(seatGridLocal.x / detailCell + 0.5f) * detailCell,
+                Mathf.Floor(seatGridLocal.y / detailCell + 0.5f) * detailCell,
+                Mathf.Floor(seatGridLocal.z / detailCell + 0.5f) * detailCell);
+            plan.anchorGridLocal = grid.transform.InverseTransformPoint(mouthWorld);
             plan.faceAxis = UnifiedGridTopology.SnapFaceAxis(grid, outWorld);
             if (plan.faceAxis == Vector3Int.zero) plan.faceAxis = Vector3Int.up;
         }
@@ -630,7 +688,13 @@ namespace VoxelEngine.Maritime
                     net.AvailableLiquidFor(seed, LiquidType.MarineGasOil) > 0.001f ||
                     net.AvailableLiquidFor(seed, LiquidType.LiquidFuel) > 0.001f ||
                     net.AvailableLiquidFor(seed, LiquidType.CrudeOil) > 0.001f ||
-                    net.AvailableLiquidFor(seed, LiquidType.RefinedOil) > 0.001f;
+                    net.AvailableLiquidFor(seed, LiquidType.RefinedOil) > 0.001f ||
+                    net.AvailableLiquidFor(seed, LiquidType.Lpg) > 0.001f ||
+                    net.AvailableLiquidFor(seed, LiquidType.Naphtha) > 0.001f ||
+                    net.AvailableLiquidFor(seed, LiquidType.Kerosene) > 0.001f ||
+                    net.AvailableLiquidFor(seed, LiquidType.Diesel) > 0.001f ||
+                    net.AvailableLiquidFor(seed, LiquidType.Gasoline) > 0.001f ||
+                    net.AvailableLiquidFor(seed, LiquidType.Biofuel) > 0.001f;
                 hasCoolant =
                     net.AvailableLiquidFor(seed, LiquidType.MarineEngineCoolant) > 0.001f ||
                     net.AvailableLiquidFor(seed, LiquidType.Water) > 0.001f;

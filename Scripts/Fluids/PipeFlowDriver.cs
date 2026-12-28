@@ -38,14 +38,9 @@ namespace VoxelEngine.Fluids
         // Play Mode guardrail. Steady state has to stay silent: it only speaks up when a tick
         // both costs real time and hits the physics scene, which is the exact shape of the
         // regression that made the pipe ticker the most expensive Update in the frame.
-        private const int ProbeBudget = 50;
-        private const float TickBudgetMs = 4f;
-        private const float ReportSeconds = 2f;
         private static int s_probes;
-        private static float s_nextReport;
-        private static string s_lastReport;
 
-        /// <summary>Counts one physics query on the fluid path. Editor builds only.</summary>
+        /// <summary>Retained for editor call-site compatibility; deliberately has no output.</summary>
         public static void NoteProbe() => s_probes++;
 #endif
 
@@ -75,8 +70,6 @@ namespace VoxelEngine.Fluids
             s_slowAt = 0f;
 #if UNITY_EDITOR
             s_probes = 0;
-            s_nextReport = 0f;
-            s_lastReport = null;
 #endif
             InstrumentDriver.Reset();
             if (s_runner != null)
@@ -110,7 +103,6 @@ namespace VoxelEngine.Fluids
             {
 #if UNITY_EDITOR
                 s_probes = 0;
-                float startedAt = Time.realtimeSinceStartup;
 #endif
                 float now = Time.unscaledTime;
                 bool slow = false;
@@ -132,23 +124,6 @@ namespace VoxelEngine.Fluids
 
                 if (s_flowing.Count > 0) Scroll(Time.unscaledDeltaTime);
 
-#if UNITY_EDITOR
-                float spentMs = (Time.realtimeSinceStartup - startedAt) * 1000f;
-                if ((s_probes > ProbeBudget || spentMs > TickBudgetMs)
-                    && now >= s_nextReport)
-                {
-                    s_nextReport = now + ReportSeconds;
-                    string report = "PipeFlowDriver slow tick: " + s_probes + " physics queries, "
-                        + spentMs.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)
-                        + " ms";
-                    // Once per report window, and only when the string actually changed shape.
-                    if (report != s_lastReport)
-                    {
-                        s_lastReport = report;
-                        Debug.LogWarning("[21.4.2] " + report + " - plumbing work is running on a frame.");
-                    }
-                }
-#endif
             }
         }
 

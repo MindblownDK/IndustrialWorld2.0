@@ -59,6 +59,8 @@ namespace VoxelEngine.GridSystem
         // for multi-cell blocks without duplicating enumeration, mass, persistence or block count.
         private readonly Dictionary<Vector3Int, GridBlock> _occupiedCells = new();
         public IReadOnlyDictionary<Vector3Int, GridBlock> Blocks => _blocks;
+        // Structural lattice only. Precision attachments use the small-cell lattice and are
+        // enumerated through AllBlocks; their keys must never be aliased into this dictionary.
         public IReadOnlyDictionary<Vector3Int, GridBlock> OccupiedCells => _occupiedCells;
         public GridPrecisionAttachmentLayer PrecisionAttachments => GetComponent<GridPrecisionAttachmentLayer>();
         public int BlockCount => _blocks.Count + (PrecisionAttachments != null ? PrecisionAttachments.Count : 0);

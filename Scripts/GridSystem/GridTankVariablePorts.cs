@@ -101,6 +101,35 @@ namespace VoxelEngine.GridSystem
             return port;
         }
 
+        /// <summary>Roll back the exact record created by AddPort. When AddPort reused an
+        /// existing nearby fitting it returns that fitting and false; callers must then
+        /// leave it alone. Never remove an older fitting because its pose happens to match.</summary>
+        public bool RemovePort(Transform port)
+        {
+            if (port == null) return false;
+            int index = _runtimePorts.IndexOf(port);
+            if (index < 0) return false;
+            GridTankPortFamily family = port.name.StartsWith(PrefixFor(GridTankPortFamily.Gas), System.StringComparison.Ordinal)
+                ? GridTankPortFamily.Gas : GridTankPortFamily.Liquid;
+            int recordIndex = -1;
+            float closest = float.PositiveInfinity;
+            for (int i = _records.Count - 1; i >= 0; i--)
+            {
+                GridTankPortRecord record = _records[i];
+                if (record == null || record.Family != family) continue;
+                float distance = (record.localPos - port.localPosition).sqrMagnitude;
+                if (distance < closest) { closest = distance; recordIndex = i; }
+            }
+            // A reused pre-existing port is not owned by this transaction.
+            if (recordIndex < 0 || closest > 0.000001f) return false;
+            _records.RemoveAt(recordIndex);
+            _runtimePorts.RemoveAt(index);
+            DisablePortColliders(port);
+            Destroy(port.gameObject);
+            VoxelEngine.Fluids.PipeSnap.InvalidateSocketCache();
+            return true;
+        }
+
         public List<GridTankPortRecord> CaptureRecords()
         {
             var copy = new List<GridTankPortRecord>(_records.Count);
@@ -148,8 +177,27 @@ namespace VoxelEngine.GridSystem
         private void ClearDynamicObjects()
         {
             for (int i = 0; i < _runtimePorts.Count; i++)
-                if (_runtimePorts[i] != null) Destroy(_runtimePorts[i].gameObject);
+            {
+                Transform port = _runtimePorts[i];
+                if (port == null) continue;
+                DisablePortColliders(port);
+                Destroy(port.gameObject);
+            }
             _runtimePorts.Clear();
+        }
+
+        private static void DisablePortColliders(Transform port)
+        {
+            if (port == null) return;
+            Collider[] colliders = port.GetComponentsInChildren<Collider>(true);
+            for (int i = 0; i < colliders.Length; i++)
+                if (colliders[i] != null) colliders[i].enabled = false;
+        }
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetStatics()
+        {
+            s_matCache.Clear();
         }
 
         private Transform BuildPortObject(GridTankPortRecord r)
@@ -191,7 +239,7 @@ namespace VoxelEngine.GridSystem
         private static void ApplyVisual(GameObject go, Material mat)
         {
             var col = go.GetComponent<Collider>();
-            if (col != null) Object.Destroy(col);
+            if (col != null) { col.enabled = false; Object.Destroy(col); }
             var rend = go.GetComponent<Renderer>();
             if (rend != null) rend.sharedMaterial = mat;
         }
