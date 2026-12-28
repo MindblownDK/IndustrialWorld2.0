@@ -1,9 +1,26 @@
 # IndustrialCrusaders — Changelog
 
 **Branch:** `Dev`  
-**Current Version:** `21.7.3`
+**Current Version:** `21.7.4`
 
 All release notes are maintained here so `Roadmap.md` remains focused on planned work and execution status.
+
+### [21.7.4] Multi-Cell Engine Pipe Links and Heavy Industrial Manifold Fittings
+
+**Type:** PATCH (save-compatible). Fixes multi-cell `GridCustomEngine` pipe discovery so Medium, Large, and Massive engines resolve liquid and gas links across their full rotated footprint instead of only `OccupiedCells`, upgrades `ManifoldBundleHost` wall-to-pipe and engine harness fittings to bolted heavy industrial spools with matching bores and hex flange bolts, and cleans up the bare variable port stub visual shadows.
+
+#### Fixed
+
+- **Multi-cell engines could miss pipe links on non-anchor cells.** `GridLiquidNetwork.CollectPlumbingPoints` and `GridGasNetwork.PipeReachesTarget` now append `GridEngineWorks.AppendFootprintOffsets(engine.Scale, engine.transform.localRotation, ...)` for `GridCustomEngine` blocks instead of relying solely on `GridEntity.OccupiedCells`.
+- **Offset and bent manifold runs could stop short of the pipe flange.** `ManifoldBundleHost.Build` now sweeps non-straight harnesses directly to `localFlange` along the mating axis instead of terminating on the straight-projected `localPort + localD * collarEnd` point.
+- **Wall-to-pipe adapter read as a thin plunger stack with loose washers.** `ManifoldBundleHost` now builds a heavy bolted bulkhead mounting plate embedded `0.020 m` into the exterior wall with 6 (gas) or 8 (liquid) perimeter hex bolts, a continuous constant-diameter weld-neck spool matched to the pipe family barrel radius, a tight rubber gasket ring, matching mating flange with perimeter bolts, stainless end ferrules, and a flush painted service collar band.
+- **Engine variable port stub cast small-part shadows.** `MaritimeVariablePorts.ApplyVisual` now disables shadow casting and receiving on small collar, eye, and nipple primitives.
+
+#### Changed
+
+- `GridCustomEngine.LogEnginePipeEvent` is guarded by `const bool LogEnginePipeDebug = true` (`#if UNITY_EDITOR`) and logs `tier`, `occCells`, `fpCells`, `fuelTanks`, `coolantTanks`, `linked`, `ports`, `pipes`, and `reason` once per engine instance.
+
+---
 
 ### [21.7.3] Restore Scopes Close Cleanly: Pipe Bodies Stay Live and Failed Placements Roll Back
 

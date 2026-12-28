@@ -578,8 +578,26 @@ namespace VoxelEngine.GridSystem
                 Vector3 cellWorld = grid.GridToWorld(cell.Key);
                 if ((cellWorld - pivot).sqrMagnitude > 0.0001f) points.Add(cellWorld);
             }
+            if (endpoint is VoxelEngine.Maritime.GridCustomEngine engine)
+            {
+                s_footprintOffsets.Clear();
+                VoxelEngine.Maritime.GridEngineWorks.AppendFootprintOffsets(
+                    engine.Scale, engine.transform.localRotation, s_footprintOffsets);
+                Vector3Int anchorCell = engine.GridPos;
+                for (int i = 0; i < s_footprintOffsets.Count; i++)
+                {
+                    Vector3 cellWorld = grid.GridToWorld(anchorCell + s_footprintOffsets[i]);
+                    bool duplicate = false;
+                    for (int j = 0; j < points.Count; j++)
+                    {
+                        if ((points[j] - cellWorld).sqrMagnitude <= 0.0001f) { duplicate = true; break; }
+                    }
+                    if (!duplicate) points.Add(cellWorld);
+                }
+            }
         }
 
+        private static readonly List<Vector3Int> s_footprintOffsets = new(32);
         private static readonly List<Vector3> s_plumbingPoints = new(8);
 
         public static bool BlocksAreLiquidLinked(GridBlock endpoint, GridBlock pipe, float cs)

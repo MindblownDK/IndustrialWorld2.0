@@ -472,7 +472,12 @@ namespace VoxelEngine.Maritime
             var col = go.GetComponent<Collider>();
             if (col != null) { col.enabled = false; Object.Destroy(col); }
             var rend = go.GetComponent<Renderer>();
-            if (rend != null) rend.sharedMaterial = mat;
+            if (rend != null)
+            {
+                rend.sharedMaterial = mat;
+                rend.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                rend.receiveShadows = false;
+            }
         }
 
         // Cached service materials (one per service colour) so we don't allocate

@@ -56,16 +56,17 @@ namespace VoxelEngine.Maritime
         private const string BandName = "ServiceBand";
 
         // Sizing: every radius is taken off the pipe family's own barrel and flange, so a
-        // hose on a main is never a wire and a gas collar is never a liquid plate.
-        private const float PlateOuterOfFlange = 0.78f;   // x the pipe's own flange radius
-        private const float PlateThicknessOfFlange = 0.62f; // x the pipe's own flange thickness
-        private const float PlateBoreOfBarrel = 1.07f;    // x the family barrel radius
-        private const float GasketOuterOfPlate = 0.92f;   // x the plate radius
-        private const float GasketThickness = 0.013f;
-        private const float CollarOuterOfBarrel = 1.10f;
-        private const float CollarBoreOfBarrel = 0.99f;
-        private const float ClampOuterOfBarrel = 1.32f;
-        private const float ClampThickness = 0.026f;
+        // fitting on a main matches the main's bore and flange face-to-face with zero gaps.
+        private const float PlateOuterOfFlange = 0.96f;    // x the pipe's own flange radius
+        private const float PlateThicknessOfFlange = 0.92f; // x the pipe's own flange thickness
+        private const float WallEmbedDepth = 0.020f;        // seats plate solidly into beveled/curved walls
+        private const float PlateBoreOfBarrel = 1.00f;      // x the family barrel radius
+        private const float GasketOuterOfPlate = 0.88f;     // x the plate radius
+        private const float GasketThickness = 0.014f;
+        private const float CollarOuterOfBarrel = 1.14f;
+        private const float CollarBoreOfBarrel = 1.08f;     // solid continuous spool, never a skinny neck
+        private const float ClampOuterOfBarrel = 1.24f;
+        private const float ClampThickness = 0.030f;
 
         // A collar shorter than this is not a span, it is two plates already touching.
         private const float MinCollarLength = 0.004f;
@@ -75,9 +76,10 @@ namespace VoxelEngine.Maritime
         private const float StraightLateralTolerance = 1f; // x the barrel radius
         private const float ApproachLength = 0.42f;
 
-        private const int SweepSteps = 16;
-        private const int SweepSides = 16;
-        private const int PlateSides = 24;
+        private const int SweepSteps = 20;
+        private const int SweepSides = 24;
+        private const int PlateSides = 28;
+        private const int GasPlateSides = 20;
         private const int MaxEndsPerFamily = 6;
 
         private GridBlock _block;
@@ -480,23 +482,32 @@ namespace VoxelEngine.Maritime
             tag.Service = ServiceLabel(family, liquid, gas);
             _lines.Add(line);
 
-            // Block end, always: a dark gasket pressed on the wall or boss, a bolted plate on
-            // top of it, its bore left wide enough that the machine's own service marker still
-            // reads through the hole instead of being buried under hardware.
-            Mesh plates = MakeRing(plateOuter, plateBore, plateThick, PlateSides,
-                seat + localD * (GasketThickness + plateThick * 0.5f), localD);
-            Mesh gaskets = MakeRing(gasketOuter, plateBore, GasketThickness, PlateSides,
-                seat + localD * (GasketThickness * 0.5f), localD);
+            // Block end: heavy bolted bulkhead mounting plate seated solidly into the wall face
+            // (extended WallEmbedDepth into the hull so beveled/curved/tilted faces never show
+            // daylight gaps), with evenly spaced perimeter hex bolts.
+            int plateSides = family == PipeFamily.Gas ? GasPlateSides : PlateSides;
+            int boltCount = family == PipeFamily.Gas ? 6 : 8;
+            float wallPlateThick = plateThick + WallEmbedDepth;
+            Vector3 wallPlateCentre = seat + localD * (wallPlateThick * 0.5f - WallEmbedDepth);
+            Mesh plates = MakeRing(plateOuter, plateBore * 0.92f, wallPlateThick, plateSides,
+                wallPlateCentre, localD);
+            plates = Combine(plates, MakeBoltRing(plateOuter, plateBore, boltCount,
+                seat + localD * (plateThick + 0.004f), localD));
 
-            // Pipe end, only when the span leaves room for a second stack and a collar: the same
-            // gasket onto the pipe's own flange face, the same plate bolted outside it.
+            Mesh gaskets = MakeRing(gasketOuter, plateBore * 0.96f, GasketThickness, plateSides,
+                seat + localD * (plateThick + GasketThickness * 0.5f), localD);
+
+            // Pipe end: matching circular flange & tight rubber gasket seated face-to-face
+            // against the pipe's own rear flange when span allows.
             if (collarEnd < localAlong - 1e-4f)
             {
                 plates = Combine(plates,
-                    MakeRing(plateOuter, plateBore, plateThick, PlateSides,
+                    MakeRing(plateOuter, plateBore * 0.92f, plateThick, plateSides,
                         localFlange + localPipeAxis * (GasketThickness + plateThick * 0.5f), localPipeAxis));
+                plates = Combine(plates, MakeBoltRing(plateOuter, plateBore, boltCount,
+                    localFlange + localPipeAxis * (GasketThickness + plateThick + 0.004f), localPipeAxis));
                 gaskets = Combine(gaskets,
-                    MakeRing(gasketOuter, plateBore, GasketThickness, PlateSides,
+                    MakeRing(gasketOuter, plateBore * 0.96f, GasketThickness, plateSides,
                         localFlange + localPipeAxis * (GasketThickness * 0.5f), localPipeAxis));
             }
 
@@ -506,9 +517,12 @@ namespace VoxelEngine.Maritime
             if (drawCollar)
             {
                 Vector3 from = localPort + localD * collarStart;
-                Vector3 to = localPort + localD * collarEnd;
-                Vector3 offset = localFlange - to;
+                Vector3 straightTo = localPort + localD * collarEnd;
+                Vector3 offset = localFlange - straightTo;
                 bool straightRun = offset.sqrMagnitude <= barrel * barrel * StraightLateralTolerance;
+                Vector3 to = straightRun
+                    ? straightTo
+                    : localFlange + localPipeAxis * (collarEnd < localAlong - 1e-4f ? stackLength : 0f);
                 float straight = collarEnd - collarStart;
                 float span = Vector3.Distance(from, to);
                 Vector3 c1;
@@ -530,27 +544,33 @@ namespace VoxelEngine.Maritime
                     CubicPointTangent(from, c1, c2, to, 0.5f, out midPoint, out midTangent);
                 }
 
-                // Both straight and bent auto-routes use the same constant-section sweep.
+                // Both straight spools and bent harnesses use a constant-diameter sweep matched
+                // to the pipe family's own barrel radius (zero skinny straw neck).
+                int sweepSides = family == PipeFamily.Gas ? GasPlateSides : SweepSides;
                 collar = EngineWorksMeshBuilder.MakeSweptCubic(from, c1, c2, to,
-                    barrel * CollarBoreOfBarrel, SweepSteps, SweepSides, false);
+                    barrel * CollarBoreOfBarrel, SweepSteps, sweepSides, false);
                 if (midTangent.sqrMagnitude < 1e-8f) midTangent = localD;
                 midTangent.Normalize();
-                clamp = MakeRing(barrel * ClampOuterOfBarrel, barrel * CollarOuterOfBarrel * 1.01f,
-                    ClampThickness, PlateSides, midPoint, midTangent);
-                if (span > barrel * 8f)
+
+                // Stainless ferrules / compression collars seated tightly at both ends.
+                clamp = MakeRing(barrel * ClampOuterOfBarrel, barrel * CollarBoreOfBarrel * 0.98f,
+                    ClampThickness, plateSides, from + localD * (ClampThickness * 0.5f), localD);
+                Vector3 endDir = straightRun ? localD : -localPipeAxis;
+                clamp = Combine(clamp, MakeRing(barrel * ClampOuterOfBarrel, barrel * CollarBoreOfBarrel * 0.98f,
+                    ClampThickness, plateSides, to - endDir * (ClampThickness * 0.5f), endDir));
+                if (span > barrel * 5f)
                 {
-                    Vector3 secondPoint = straightRun
-                        ? from + localD * (straight * 0.75f)
-                        : CubicPoint(from, c1, c2, to, 0.75f);
                     clamp = Combine(clamp, MakeRing(barrel * ClampOuterOfBarrel,
-                        barrel * CollarOuterOfBarrel * 1.01f, ClampThickness, PlateSides,
-                        secondPoint, midTangent));
+                        barrel * CollarBoreOfBarrel * 0.98f, ClampThickness, plateSides,
+                        midPoint, midTangent));
                 }
+
+                // Flush painted service collar band wrapped tightly around the spool center.
                 Vector3 bandPoint = straightRun
-                    ? from + localD * (straight * 0.35f)
-                    : CubicPoint(from, c1, c2, to, 0.35f);
-                serviceBand = MakeRing(barrel * 1.36f, barrel * CollarBoreOfBarrel,
-                    0.018f, PlateSides, bandPoint, midTangent);
+                    ? from + localD * (straight * 0.50f)
+                    : CubicPoint(from, c1, c2, to, 0.50f);
+                serviceBand = MakeRing(barrel * 1.17f, barrel * CollarBoreOfBarrel * 0.99f,
+                    Mathf.Clamp(span * 0.28f, 0.024f, 0.085f), plateSides, bandPoint, midTangent);
             }
 
             if (collar != null) Attach(line.transform, CollarName, collar, shellMat, false);
@@ -743,6 +763,28 @@ namespace VoxelEngine.Maritime
             mesh.RecalculateNormals();
             mesh.RecalculateBounds();
             return mesh;
+        }
+
+        private static Mesh MakeBoltRing(float plateOuter, float plateBore, int count,
+            Vector3 centre, Vector3 axis)
+        {
+            if (count <= 0) return null;
+            axis = axis.sqrMagnitude > 1e-5f ? axis.normalized : Vector3.up;
+            Vector3 up = Mathf.Abs(Vector3.Dot(axis, Vector3.up)) > 0.95f ? Vector3.forward : Vector3.up;
+            Vector3 u = Vector3.Cross(axis, up).normalized;
+            Vector3 w = Vector3.Cross(axis, u).normalized;
+            float ringRadius = Mathf.Lerp(plateBore, plateOuter, 0.58f);
+            float boltOuter = Mathf.Clamp((plateOuter - plateBore) * 0.24f, 0.008f, 0.022f);
+            float boltThick = boltOuter * 0.85f;
+
+            Mesh combined = null;
+            for (int i = 0; i < count; i++)
+            {
+                float a = (i / (float)count) * Mathf.PI * 2f;
+                Vector3 pos = centre + (u * Mathf.Cos(a) + w * Mathf.Sin(a)) * ringRadius;
+                combined = Combine(combined, MakeRing(boltOuter, 0.001f, boltThick, 6, pos, axis));
+            }
+            return combined;
         }
 
         private static Mesh Combine(Mesh first, Mesh second)

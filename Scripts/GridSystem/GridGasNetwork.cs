@@ -781,6 +781,8 @@ namespace VoxelEngine.GridSystem
 
         private static readonly System.Collections.Generic.List<Vector3> s_gasFaces =
             new System.Collections.Generic.List<Vector3>(16);
+        private static readonly System.Collections.Generic.List<Vector3Int> s_gasFootprintOffsets =
+            new System.Collections.Generic.List<Vector3Int>(32);
 
         private static bool PipeReachesTarget(GridBlock pipeBlock, GridBlock target, float cs)
         {
@@ -797,9 +799,29 @@ namespace VoxelEngine.GridSystem
                 foreach (var cell in grid.OccupiedCells)
                 {
                     if (cell.Value != target) continue;
-                    s_gasFaces.Add(grid.GridToWorld(cell.Key));
-                    if (VoxelEngine.Fluids.PipeSnap.IsPluggedIntoCell(gasPipe, grid.GridToWorld(cell.Key), cs))
+                    Vector3 cellWorld = grid.GridToWorld(cell.Key);
+                    s_gasFaces.Add(cellWorld);
+                    if (VoxelEngine.Fluids.PipeSnap.IsPluggedIntoCell(gasPipe, cellWorld, cs))
                         return true;
+                }
+                if (target is VoxelEngine.Maritime.GridCustomEngine engine)
+                {
+                    s_gasFootprintOffsets.Clear();
+                    VoxelEngine.Maritime.GridEngineWorks.AppendFootprintOffsets(
+                        engine.Scale, engine.transform.localRotation, s_gasFootprintOffsets);
+                    Vector3Int anchorCell = engine.GridPos;
+                    for (int i = 0; i < s_gasFootprintOffsets.Count; i++)
+                    {
+                        Vector3 cellWorld = grid.GridToWorld(anchorCell + s_gasFootprintOffsets[i]);
+                        bool dup = false;
+                        for (int j = 0; j < s_gasFaces.Count; j++)
+                        {
+                            if ((s_gasFaces[j] - cellWorld).sqrMagnitude <= 0.0001f) { dup = true; break; }
+                        }
+                        if (!dup) s_gasFaces.Add(cellWorld);
+                        if (VoxelEngine.Fluids.PipeSnap.IsPluggedIntoCell(gasPipe, cellWorld, cs))
+                            return true;
+                    }
                 }
                 if (VoxelEngine.Fluids.PipeSnap.FlangeMeetsBlockFace(gasPipe, s_gasFaces, cs)) return true;
             }

@@ -192,14 +192,27 @@ namespace VoxelEngine.Maritime
 
 #if UNITY_EDITOR
         // Editor-only, once per engine instance and play session. No continuous rebuild spam.
+        private const bool LogEnginePipeDebug = true;
         private bool _enginePipeDiagnosticLogged;
         internal void LogEnginePipeEvent(string action)
         {
-            if (!isActiveAndEnabled || string.IsNullOrEmpty(action) || _enginePipeDiagnosticLogged) return;
+            if (!LogEnginePipeDebug || !isActiveAndEnabled || string.IsNullOrEmpty(action) || _enginePipeDiagnosticLogged) return;
             _enginePipeDiagnosticLogged = true;
             var ports = GetComponent<MaritimeVariablePorts>();
             int portCount = ports != null ? ports.RecordCount : 0;
-            Debug.Log($"[EnginePipe] {action} | engine={instanceId} | tier={spec.scale} | ports={portCount} | pipes={WaterPipe.All.Count + VoxelEngine.Gas.GasPipe.All.Count}");
+            int occCells = 0;
+            int fpCells = 0;
+            var grid = Grid;
+            if (grid != null)
+            {
+                foreach (var kv in grid.OccupiedCells)
+                    if (kv.Value == this) occCells++;
+                var offsets = new List<Vector3Int>(16);
+                GridEngineWorks.AppendFootprintOffsets(spec.scale, transform.localRotation, offsets);
+                fpCells = offsets.Count;
+            }
+            bool linked = _pipedFuelTanks.Count > 0 || _pipedCoolantTanks.Count > 0;
+            Debug.Log($"[EnginePipe] tier={spec.scale} occCells={occCells} fpCells={fpCells} fuelTanks={_pipedFuelTanks.Count} coolantTanks={_pipedCoolantTanks.Count} linked={linked} ports={portCount} pipes={WaterPipe.All.Count + VoxelEngine.Gas.GasPipe.All.Count} reason={action}");
         }
 #endif
         public bool OutOfFuel => _outOfFuel;
