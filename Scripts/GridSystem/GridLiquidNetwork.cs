@@ -193,7 +193,12 @@ namespace VoxelEngine.GridSystem
                 if (drawn >= litres) break;
                 GridLiquidTank tank = tanks[i];
                 if (!IsDrawableNow(tank, type, requireType: true)) continue;
-                drawn += tank.Remove(litres - drawn);
+                // 21.7.0 — a cold residual fuel pours at a trickle through the same valve,
+                // so a piped main feels the tank's temperature instead of the tank being a
+                // bottomless bucket. Every other liquid answers 1 and nothing changes.
+                float cap = tank.FlowCap01;
+                if (cap <= 0f) continue;
+                drawn += tank.Remove((litres - drawn) * cap);
             }
             if (drawn < litres)
             {

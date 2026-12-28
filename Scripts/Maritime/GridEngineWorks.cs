@@ -155,6 +155,11 @@ namespace VoxelEngine.Maritime
         public float fuelRpmMul;
         public float fuelTorqueMul;
         public float fuelHeatMul;
+        // 21.7.0 — what the bore buys back besides size: a large slow-turning block squeezes
+        // more kW out of a litre and tolerates a coarser fuel against the same compression.
+        public float sfcScaleMul;       // tier economy: <1 means fewer kg of fuel per kWh
+        public float knockMargin;       // tier knock margin added to the fuel's own ceiling
+        public float thermalInertiaMul; // casing heat capacity multiplier for this tier
 
         /// <summary>Combined live output fraction: heat-soak ceiling times casing temperature.</summary>
         public float OutputFactor01 => Mathf.Max(0f, powerDerate01) * Mathf.Max(0f, thermalDerate01);
@@ -316,6 +321,64 @@ namespace VoxelEngine.Maritime
             EngineScale.Massive => 16.00f,
             _                   => 1.00f,
         };
+
+        // ── 21.7.0 tier payoff ───────────────────────────────────────────────
+        // Size is not only more of the same. A long-stroke, slow-turning block has a lower
+        // surface-to-volume ratio, less pumping loss per litre and a far heavier casing, so
+        // the same fuel buys more shaft work and a coarser grade can be burned against the
+        // same compression. These three numbers are the whole reward; nothing else about a
+        // tier changed.
+
+        /// <summary>Specific-consumption multiplier for a tier. Below 1 is economy won by size.</summary>
+        public static float GetScaleSfcMul(EngineScale scale) => scale switch
+        {
+            EngineScale.Small   => 1.08f,
+            EngineScale.Medium  => 1.00f,
+            EngineScale.Large   => 0.92f,
+            EngineScale.Massive => 0.85f,
+            _                   => 1.00f,
+        };
+
+        /// <summary>Extra compression ceiling a tier's thermal inertia and bore allow.</summary>
+        public static float GetScaleKnockMargin(EngineScale scale) => scale switch
+        {
+            EngineScale.Small   => 0.0f,
+            EngineScale.Medium  => 0.4f,
+            EngineScale.Large   => 0.9f,
+            EngineScale.Massive => 1.5f,
+            _                   => 0.0f,
+        };
+
+        /// <summary>Casing heat-capacity multiplier: the bigger the block, the slower it moves.</summary>
+        public static float GetScaleThermalInertiaMul(EngineScale scale) => scale switch
+        {
+            EngineScale.Small   => 1.00f,
+            EngineScale.Medium  => 1.05f,
+            EngineScale.Large   => 1.15f,
+            EngineScale.Massive => 1.30f,
+            _                   => 1.00f,
+        };
+
+        /// <summary>Short economy caption for a tier, e.g. "SFC -15%".</summary>
+        public static string GetScaleEconomyTag(EngineScale scale)
+        {
+            float mul = GetScaleSfcMul(scale);
+            int pct = Mathf.RoundToInt((mul - 1f) * 100f);
+            if (pct == 0) return "SFC BASE";
+            return pct < 0 ? "SFC -" + (-pct).ToString(CultureInfo.InvariantCulture) + "%"
+                           : "SFC +" + pct.ToString(CultureInfo.InvariantCulture) + "%";
+        }
+
+        /// <summary>The one studio line that states a tier's payoff, and nothing else.</summary>
+        public static string GetScalePayoffTag(EngineScale scale)
+        {
+            string tag = GetScaleEconomyTag(scale);
+            float knock = GetScaleKnockMargin(scale);
+            if (knock > 0f) tag += " · KNOCK +" + Fmt(knock, "0.#") + ":1";
+            float inertia = GetScaleThermalInertiaMul(scale);
+            if (inertia > 1.001f) tag += " · INERTIA ×" + Fmt(inertia, "0.00");
+            return tag;
+        }
 
         /// <summary>Collects rotated non-anchor grid cell offsets for a placed custom engine.</summary>
         public static void AppendFootprintOffsets(EngineScale scale, Quaternion localRotation, List<Vector3Int> offsets)
@@ -994,25 +1057,44 @@ namespace VoxelEngine.Maritime
         }
 
         /// <summary>
-        /// The fuel ladder, ordered by what it does rather than by name: residual fuel pulls
-        /// hard and turns slow, marine distillate is the balanced workhorse, and light refined
-        /// fractions turn fast and make more power at the cost of real heat. The strings are
-        /// literals on purpose - a studio row never formats one into existence.
+        /// The fuel ladder, ordered by what it does rather than by name. 21.7.0 gave every
+        /// grade a job that no other grade does better:
+        /// <list type="bullet">
+        /// <item>Marine gas oil is the premier marine distillate - the most clean sustained
+        /// power, the fastest response for a heavy fuel, and the best burn efficiency per kW,
+        /// so refining all the way up to it is the expensive way to stop thinking about fuel.</item>
+        /// <item>Diesel is the dependable workhorse one step behind it: nearly the output, a
+        /// little more low-end pull, a little more consumption.</item>
+        /// <item>Heavy fuel oil is the bulk residual: the hardest low-end torque in the game,
+        /// the best specific consumption, the highest compression tolerance - and the only
+        /// grade that has to be warmed before it pumps at full flow (see
+        /// <see cref="LiquidTypeExt.RequiresHeating"/>). Cheap, and it asks to be plumbed
+        /// into a big slow engine with a heated tank.</item>
+        /// <item>The light fractions - gasoline, LPG, kerosene - are the small, fast, hot
+        /// grades: the highest RPM and the sharpest response, and a knock ceiling low enough
+        /// that no giant high-compression block will take them.</item>
+        /// <item>Liquid fuel stays the refined baseline every other grade is described
+        /// against, and biofuel is the lean, cool-burning renewable.</item>
+        /// </list>
+        /// The strings are literals on purpose - a studio row never formats one into existence.
         /// </summary>
         public static EngineFuelProfile GetFuelProfile(LiquidType fuel) => fuel switch
         {
+            // Bulk residual. Slow, torquey, thirsty for warm-up and stingy everywhere else.
             LiquidType.HeavyFuelOil => new EngineFuelProfile
             {
-                powerMul = 0.88f, rpmMul = 0.74f, torqueMul = 1.22f, heatMul = 1.24f,
-                burnMul = 0.96f, knockLimit = 22.0f, responseMul = 0.55f,
-                tag = "-12% PWR · Heavy Torque",
+                powerMul = 0.90f, rpmMul = 0.72f, torqueMul = 1.30f, heatMul = 1.22f,
+                burnMul = 0.87f, knockLimit = 22.5f, responseMul = 0.55f,
+                tag = "-10% PWR · Bulk Torque · Needs Heat",
             },
+            // Lean, cool renewable for mid-size work.
             LiquidType.Biofuel => new EngineFuelProfile
             {
-                powerMul = 0.92f, rpmMul = 0.92f, torqueMul = 1.06f, heatMul = 0.96f,
-                burnMul = 1.05f, knockLimit = 17.5f, responseMul = 0.85f,
-                tag = "-8% PWR · Lean Burn",
+                powerMul = 0.93f, rpmMul = 0.92f, torqueMul = 1.06f, heatMul = 0.96f,
+                burnMul = 1.02f, knockLimit = 17.5f, responseMul = 0.85f,
+                tag = "-7% PWR · Lean Burn",
             },
+            // Small-engine gas: quick, light on torque, hot.
             LiquidType.Lpg => new EngineFuelProfile
             {
                 powerMul = 0.94f, rpmMul = 1.14f, torqueMul = 0.90f, heatMul = 0.94f,
@@ -1027,27 +1109,30 @@ namespace VoxelEngine.Maritime
             },
             LiquidType.Kerosene => new EngineFuelProfile
             {
-                powerMul = 1.03f, rpmMul = 1.12f, torqueMul = 0.94f, heatMul = 1.06f,
-                burnMul = 1.04f, knockLimit = 14.0f, responseMul = 1.15f,
-                tag = "+3% PWR · High RPM · Hot",
+                powerMul = 1.04f, rpmMul = 1.12f, torqueMul = 0.94f, heatMul = 1.06f,
+                burnMul = 1.03f, knockLimit = 14.0f, responseMul = 1.15f,
+                tag = "+4% PWR · High RPM · Hot",
             },
+            // The dependable mid-tier: nearly MGO's output, more low-end pull, cheaper.
             LiquidType.Diesel => new EngineFuelProfile
             {
-                powerMul = 1.05f, rpmMul = 0.96f, torqueMul = 1.12f, heatMul = 1.00f,
-                burnMul = 0.98f, knockLimit = 20.0f, responseMul = 0.95f,
-                tag = "+5% PWR · Torque Grade",
+                powerMul = 1.06f, rpmMul = 0.96f, torqueMul = 1.14f, heatMul = 1.00f,
+                burnMul = 0.96f, knockLimit = 20.0f, responseMul = 0.95f,
+                tag = "+6% PWR · Torque Grade",
             },
+            // Premier marine distillate: most power, best economy, no warm-up, ever.
             LiquidType.MarineGasOil => new EngineFuelProfile
             {
-                powerMul = 1.10f, rpmMul = 1.00f, torqueMul = 1.10f, heatMul = 1.04f,
-                burnMul = 0.97f, knockLimit = 21.0f, responseMul = 0.90f,
-                tag = "+10% PWR · Clean Marine",
+                powerMul = 1.12f, rpmMul = 1.02f, torqueMul = 1.12f, heatMul = 1.00f,
+                burnMul = 0.93f, knockLimit = 21.5f, responseMul = 1.00f,
+                tag = "+12% PWR · Clean Marine · Flows Cold",
             },
+            // Spark-ignition grade: fastest of all, weakest low-end, hottest, lowest ceiling.
             LiquidType.Gasoline => new EngineFuelProfile
             {
-                powerMul = 1.07f, rpmMul = 1.22f, torqueMul = 0.88f, heatMul = 1.10f,
+                powerMul = 1.08f, rpmMul = 1.22f, torqueMul = 0.88f, heatMul = 1.10f,
                 burnMul = 1.06f, knockLimit = 11.5f, responseMul = 1.25f,
-                tag = "+7% PWR · High RPM · Hot",
+                tag = "+8% PWR · High RPM · Hot",
             },
             _ => new EngineFuelProfile
             {
@@ -1274,7 +1359,14 @@ namespace VoxelEngine.Maritime
 
             b.airDemandLps = b.displacementL * (turbine ? 18f : 7.5f) * Mathf.Max(0.6f, intakeRatio);
             b.heatRejectionKw = b.ratedPowerKw * 0.54f * configHeatMul * fuelH * (0.85f + (s.compressionRatio - 6f) * 0.024f);
-            b.sfcKgPerKwh = Mathf.Clamp((0.26f / (compMul * fuelE)) * fuelProfile.burnMul * (turbine ? 1.18f : 1.0f), 0.14f, 0.58f);
+            // 21.7.0 — the bore pays for itself twice: a big slow-turning block burns less of
+            // the same fuel per kWh, and its heavier casing tolerates a coarser grade against
+            // the same compression. Both are tier terms, so a fuel's own character is intact.
+            b.sfcScaleMul = GetScaleSfcMul(s.scale);
+            b.knockMargin = GetScaleKnockMargin(s.scale);
+            b.thermalInertiaMul = GetScaleThermalInertiaMul(s.scale);
+            b.sfcKgPerKwh = Mathf.Clamp((0.26f / (compMul * fuelE)) * fuelProfile.burnMul
+                * b.sfcScaleMul * (turbine ? 1.18f : 1.0f), 0.14f, 0.58f);
 
             // The sustained ceiling: a loop holds rated power only while the engine's own
             // heat per kW stays inside the tier's band. Cold-start headroom cannot buy this
@@ -1301,7 +1393,7 @@ namespace VoxelEngine.Maritime
             if (s.cooling == EngineCooling.Air) b.coolingCapKw *= Mathf.Lerp(0.55f, 1f, airQ);
             b.coolingAvailKw = b.coolingCapKw;
             b.powerDerate01 = 1f;
-            b.knockLimitRatio = GetFuelKnockLimit(s.fuel);
+            b.knockLimitRatio = GetFuelKnockLimit(s.fuel) + b.knockMargin;
             b.massKg = (160f + refDisp * 64f * configMassMul + (s.cooling == EngineCooling.ClosedLoop ? 90f : s.cooling == EngineCooling.RawWater ? 42f : 0f)) * scaleMass;
 
             var flags = EngineRefusalFlags.None;

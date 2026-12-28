@@ -135,6 +135,37 @@ namespace VoxelEngine.GridSystem.UI
             p.Add(T.StatRow("⚖", "Stored Mass", MassFormat.Format(tank.ContentMass), T.AccentCyan));
             p.Add(T.Spacer(4));
 
+            // 21.7.0 — a residual fuel is the only liquid with a state to show. Any other
+            // tank grows no control at all: its contents pour at 100% at any temperature, so
+            // there is nothing here a player would ever want to touch.
+            if (tank.NeedsHeating)
+            {
+                static string F(float v, string fmt) => VoxelEngine.Maritime.GridEngineWorks.Fmt(v, fmt);
+                p.Add(GridUIHelpers.SectionTitle("Residual Fuel"));
+                bool fullFlow = tank.FlowPercent >= 100;
+                string tempLine = F(tank.LiquidTemperatureC, "0.0") + " °C · " + tank.ThermalStateWord
+                    + " (" + F(tank.FlowPercent, "0") + "% FLOW)";
+                p.Add(T.StatRow("🌡", "Fluid Temp", tempLine, fullFlow ? T.AccentGreen : T.AccentAmber));
+
+                var heatRow = Row();
+                heatRow.Add(T.SmallButton(tank.ImmersionHeaterEnabled ? "◉ Immersion Heater ON" : "○ Immersion Heater OFF", () =>
+                {
+                    tank.SetImmersionHeater(!tank.ImmersionHeaterEnabled);
+                    VoxelEngine.UI.GameUIController.Instance?.RefreshCurrentPanel();
+                }, tank.ImmersionHeaterEnabled ? T.AccentAmber : T.BgSlot));
+                p.Add(heatRow);
+
+                if (!tank.ImmersionHeaterEnabled)
+                    p.Add(T.Muted("Cold residual fuel still pours at "
+                        + F(LiquidTypeExt.HfoColdFlow01 * 100f, "0")
+                        + "% — warm the tank for full flow and full power."));
+                else if (!tank.HeaterRunning)
+                    p.Add(T.Muted(F(tank.HeaterWatts, "0") + " W element idle — no power on this hull."));
+                else
+                    p.Add(T.Muted(F(tank.HeaterWatts, "0") + " W element · thermostats off at "
+                        + F(LiquidTypeExt.HfoHeatedTargetC, "0") + " °C."));
+            }
+
             // Liquid type selector (only while empty).
             p.Add(GridUIHelpers.SectionTitle("Liquid Type"));
             var typeRow = Row(); typeRow.style.flexWrap = Wrap.Wrap;
@@ -4506,6 +4537,10 @@ namespace VoxelEngine.GridSystem.UI
             specCard.style.display = _ewTab == 0 ? DisplayStyle.Flex : DisplayStyle.None;
             grid.style.display = _ewTab == 0 ? DisplayStyle.Flex : DisplayStyle.None;
             grid.Add(MetricCard("MASS / SFC", $"{F(b.massKg, "0")} kg · {F(b.sfcKgPerKwh, "0.00")}", new Color(0.45f, 0.65f, 0.86f)));
+            // 21.7.0 — what the tier itself buys: economy, knock margin, thermal inertia.
+            // One card, three numbers, no second panel and no tooltip to go and find.
+            grid.Add(MetricCard("TIER ECONOMY", VoxelEngine.Maritime.GridEngineWorks.GetScalePayoffTag(s.scale),
+                new Color(0.42f, 0.62f, 0.88f)));
             scroll.Add(grid);
 
             // Bill of Materials & Internal Parts Bay (shown cleanly on MATERIALS & BAY tab)

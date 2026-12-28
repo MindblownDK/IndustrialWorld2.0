@@ -319,6 +319,13 @@ namespace VoxelEngine.Thermal
                 // Visible heat: glow from ~450 °C upward. Reporting a cooled block once
                 // more with "no glow" lets its visual fade out and go to sleep.
                 BlockDamageVisual.ReportTemperature(block, next);
+
+                // 21.7.0 — a tank's contents follow its steel: this tick already knows the
+                // tank's own temperature and the air around it, so the residual-fuel soak
+                // (and the heater, if one is running) is stepped here instead of on a new
+                // loop of its own. One call per tank per resolve, no allocation.
+                if (block is VoxelEngine.GridSystem.GridLiquidTank tank)
+                    tank.StepFluidTemperature(dt, localAmbient, next);
             }
 
             // Drop cold (or destroyed) blocks so the table only carries what matters,

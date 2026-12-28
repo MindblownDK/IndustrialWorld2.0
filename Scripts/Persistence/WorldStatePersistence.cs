@@ -2948,6 +2948,11 @@ namespace VoxelEngine.Persistence
                 savedBlock.liquidTankType = (int)liquidTankBlock.liquidType;
                 savedBlock.liquidTankStored = liquidTankBlock.stored;
                 savedBlock.liquidTankMode = (int)liquidTankBlock.mode;
+                // 21.7.0 — a residual fuel's temperature and its heater switch travel with the
+                // tank, so a loaded ship does not go cold the moment it is reloaded.
+                savedBlock.hasLiquidTankHeatState = true;
+                savedBlock.liquidTankTemperatureC = liquidTankBlock.LiquidTemperatureC;
+                savedBlock.liquidTankHeaterEnabled = liquidTankBlock.ImmersionHeaterEnabled;
             }
 
             if (block is VoxelEngine.Thermal.GridHeatshield heatshield)
@@ -3086,6 +3091,10 @@ namespace VoxelEngine.Persistence
                 if (System.Enum.IsDefined(typeof(GridTankMode), saved.liquidTankMode))
                     restoredGridLiquid.mode = (GridTankMode)saved.liquidTankMode;
                 restoredGridLiquid.stored = Mathf.Clamp(saved.liquidTankStored, 0f, restoredGridLiquid.capacity);
+                // Additive: a save from before 21.7.0 carries no heat flag, so the fluid is
+                // simply seeded to the world's ambient on its first tick. Nothing freezes.
+                if (saved.hasLiquidTankHeatState)
+                    restoredGridLiquid.RestoreThermalState(saved.liquidTankTemperatureC, saved.liquidTankHeaterEnabled);
             }
 
             if (saved.hasHeatshieldState && block is VoxelEngine.Thermal.GridHeatshield restoredShield)
@@ -6481,6 +6490,11 @@ namespace VoxelEngine.Persistence
             public int liquidTankType;
             public float liquidTankStored;
             public int liquidTankMode;
+            // Additive fluid-heat state (21.7.0). Legacy saves leave the flag false and the
+            // tank seeds itself to ambient, which is exactly how it behaved before heating.
+            public bool hasLiquidTankHeatState;
+            public float liquidTankTemperatureC;
+            public bool liquidTankHeaterEnabled;
             // Additive grid-battery state. Stored charge is required for autonomous
             // dampeners to hold a restored ship still before a generator spins up.
             // Additive heat-shield ablator charge. Legacy saves leave the flag false and

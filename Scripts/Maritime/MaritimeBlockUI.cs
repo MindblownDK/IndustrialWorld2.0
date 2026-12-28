@@ -671,6 +671,12 @@ namespace VoxelEngine.Maritime
                 fuelBody.Add(Text($"+{eng.PipedFuelTanks.Count - fuelShown} more piped", 9, txtFaint));
             if (eng.PipedFuelTanks.Count == 0)
                 fuelBody.Add(Text("No piped tank connected", 9, ledAmber));
+
+            // 21.7.0 — a residual fuel too cold to pump at full flow says so once, quietly.
+            // The tank panel is where it gets fixed; this is where it gets noticed.
+            if (eng.FuelViscous)
+                fuelBody.Add(Text("COLD HFO — HEAT TANK · " + F(eng.PipedFuelTempC, "0.0") + " °C · "
+                    + GridEngineWorks.Fmt(eng.FuelSupplyPercent, "0") + "% FLOW", 9, ledAmber));
             bay.Add(fuelCol);
 
             // ── Coolant column ──

@@ -800,7 +800,7 @@ namespace VoxelEngine.GridSystem.UI
                 if (_diagLabel != null)
                 {
                     string dims = GridEngineWorks.GetScaleDimsLabel(spec.scale);
-                    _diagLabel.text = $"{GridEngineWorks.GetScaleLabel(spec.scale)}  {dims}  ·  {GridEngineWorks.GetLayoutNote(spec.config, spec.cylinders)}  ·  {GridEngineWorks.Fmt(sheet.displacementL, "0.#")} L  ·  {GridEngineWorks.Fmt(sheet.ratedPowerKw, "0")} kW";
+                    _diagLabel.text = $"{GridEngineWorks.GetScaleLabel(spec.scale)}  {dims}  ·  {GridEngineWorks.GetLayoutNote(spec.config, spec.cylinders)}  ·  {GridEngineWorks.Fmt(sheet.displacementL, "0.#")} L  ·  {GridEngineWorks.Fmt(sheet.ratedPowerKw, "0")} kW  ·  {GridEngineWorks.GetScaleEconomyTag(spec.scale)}";
                 }
             }
             else

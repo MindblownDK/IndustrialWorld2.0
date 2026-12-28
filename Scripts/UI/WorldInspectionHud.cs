@@ -1091,7 +1091,16 @@ namespace VoxelEngine.UI
             if (block is VoxelEngine.Gas.GridFlareStack flare)
                 status = AppendStatus(status, $"Flare {(flare.OxygenStarved ? "NO AIR" : flare.IsOpen ? "OPEN" : "SHUT")} · burn {flare.BurnLoad01 * 100f:0}% · gas {flare.TotalGasBurned:0} L");
             if (block is GridLiquidTank liquid)
+            {
                 status = AppendStatus(status, $"{liquid.liquidType.DisplayName()} {liquid.stored:0.#}/{liquid.capacity:0.#} L");
+                // 21.7.0 — a residual fuel carries its temperature too, because "why is this
+                // hull slow" is answered by the tank rather than by the engine.
+                if (liquid.NeedsHeating)
+                    status = AppendStatus(status,
+                        VoxelEngine.Maritime.GridEngineWorks.Fmt(liquid.LiquidTemperatureC, "0.0")
+                        + " °C · " + liquid.ThermalStateWord + " ("
+                        + VoxelEngine.Maritime.GridEngineWorks.Fmt(liquid.FlowPercent, "0") + "% flow)");
+            }
             if (block is GridGasTank gas)
                 status = AppendStatus(status, $"{gas.gasType} {gas.stored:0}/{gas.capacity:0} units");
             if (block is IGridItemStore store && store.ItemStore != null)

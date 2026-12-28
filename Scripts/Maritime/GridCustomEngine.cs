@@ -160,6 +160,9 @@ namespace VoxelEngine.Maritime
         private readonly List<GridLiquidTank> _pipedCoolantTanks = new(4);
         private int _unpipedFuelTanks;
         private int _unpipedCoolantTanks;
+        // 21.7.0 — how much of its demand the fuel actually reaches the engine at. 1 for every
+        // liquid that pours cold; the viscous trickle of an unwarmed residual fuel below it.
+        private float _pipedFuelCap01 = 1f;
         private float _overheatSeconds;
         private bool _coolantStarved;
         private bool _returnedOnDismantle;
@@ -176,6 +179,28 @@ namespace VoxelEngine.Maritime
         public float FuelBufferL => _fuelBufferL;
         public float CoolantBufferL => _coolantBufferL;
         public float GridFuelAvailableL => _gridFuelAvailL;
+        /// <summary>Fraction of demand the piped fuel can deliver right now (1 = full flow).</summary>
+        public float FuelSupplyCap01 => _pipedFuelCap01;
+        /// <summary>True when the piped fuel is too cold to pump at full flow.</summary>
+        public bool FuelViscous => _pipedFuelCap01 < 0.999f;
+        /// <summary>Flow cap as a whole percentage, for a panel that has to print it.</summary>
+        public int FuelSupplyPercent => Mathf.RoundToInt(_pipedFuelCap01 * 100f);
+        /// <summary>Temperature of the warmest piped fuel tank, in °C. Ambient when there is none.</summary>
+        public float PipedFuelTempC
+        {
+            get
+            {
+                float best = _pipedFuelTanks.Count > 0 ? -200f : AmbientTemperatureC;
+                for (int i = 0; i < _pipedFuelTanks.Count; i++)
+                {
+                    var tank = _pipedFuelTanks[i];
+                    if (tank == null) continue;
+                    float t = tank.LiquidTemperatureC;
+                    if (t > best) best = t;
+                }
+                return best;
+            }
+        }
         public float FuelAvailableL => _fuelBufferL + _gridFuelAvailL;
         public float LiveFuelBurnLps => _liveFuelLps;
         public float CurrentTorque => _currentTorque;
@@ -757,11 +782,32 @@ namespace VoxelEngine.Maritime
             float spoolTarget = Running ? 1f : 0f;
             float spoolSeconds = Mathf.Max(0.2f, SpoolSecondsBase
                 / Mathf.Max(0.2f, GridEngineWorks.GetFuelResponseFactor(spec.fuel)));
+
+            // 21.7.0 — a cold residual fuel does not stop the engine, it slows it down. The
+            // supply cap is what the tank actually delivers, so the demand is trimmed to it:
+            // the shaft gives what the fuel can support, the spool is sluggish, and a cold
+            // tank reads as a heavy, lazy main instead of a dead one.
+            float supplyCap01 = Mathf.Clamp(_pipedFuelCap01, 0.05f, 1f);
+            spoolSeconds /= Mathf.Lerp(0.60f, 1f, supplyCap01);
+            spoolSeconds = Mathf.Max(0.2f, spoolSeconds);
             _spool01 = Mathf.MoveTowards(_spool01, spoolTarget, dt / spoolSeconds);
+
+            // A residual fuel is the only thing that cares about a warm hull, and the casing
+            // it sits against is the only heat source it needs: the same throttled step the
+            // grid's thermal solve calls, driven here so a tank in an engine bay warms even on
+            // a hull with no thermal system authored on it.
+            if (spec.fuel.RequiresHeating())
+            {
+                for (int i = 0; i < _pipedFuelTanks.Count; i++)
+                {
+                    var tank = _pipedFuelTanks[i];
+                    if (tank != null) tank.StepFluidTemperature(dt, AmbientTemperatureC, _casingTempC);
+                }
+            }
 
             if (_running && Enabled && _sheet.CanRun)
             {
-                float burnLps = _sheet.fuelBurnLps * _spool01;
+                float burnLps = _sheet.fuelBurnLps * _spool01 * supplyCap01;
                 if (NetworkSession.Mode != SessionMode.Client)
                 {
                     float wantL = Mathf.Max(0.0005f, burnLps) * dt;
@@ -784,8 +830,9 @@ namespace VoxelEngine.Maritime
                     {
                         _outOfFuel = false;
                         _liveFuelLps = burnLps;
-                        _currentTorque = _sheet.actualTorqueNm;
-                        _currentRpm = _sheet.peakRpm;
+                        // What the fuel can support, not what the nameplate promises.
+                        _currentTorque = _sheet.actualTorqueNm * supplyCap01;
+                        _currentRpm = _sheet.peakRpm * Mathf.Lerp(0.62f, 1f, supplyCap01);
                     }
                 }
                 else
@@ -857,7 +904,10 @@ namespace VoxelEngine.Maritime
 
             // Thermal inertia is the engine's own mass: a massive block heats slowly, a
             // small one climbs quickly, and neither figure is a per-tier magic number.
-            float capacityKjPerK = Mathf.Max(40f, _sheet.massKg * CasingHeatCapacityKjPerKgK);
+            // 21.7.0 — the tier's inertia term rides on the same mass figure: a Large or
+            // Massive casing holds its heat through a load swing instead of chasing it.
+            float capacityKjPerK = Mathf.Max(40f,
+                _sheet.massKg * CasingHeatCapacityKjPerKgK * Mathf.Max(1f, _sheet.thermalInertiaMul));
             float netKw = _sheet.heatRejectionKw * _spool01 - _sheet.coolingAvailKw;
             float kps = Mathf.Clamp(netKw / capacityKjPerK * ThermalTimeCompression, -MaxCasingRateKps, MaxCasingRateKps);
             _casingTempC = Mathf.Clamp(_casingTempC + kps * dt, AmbientTemperatureC, MaxTemperatureC);
@@ -963,6 +1013,9 @@ namespace VoxelEngine.Maritime
             _pipedCoolantTanks.Clear();
             _unpipedFuelTanks = 0;
             _unpipedCoolantTanks = 0;
+            // One cap for the whole fuel line, reset here so an engine with no piped supply
+            // (or no grid at all) is never left throttled by a tank it no longer has.
+            _pipedFuelCap01 = 1f;
             if (Grid == null) return;
 
             var net = GridLiquidNetwork.Instance;
@@ -971,6 +1024,23 @@ namespace VoxelEngine.Maritime
             {
                 net.CollectConnectedTanks(this, spec.fuel, _pipedFuelTanks);
                 if (HasCoolantTank) net.CollectConnectedTanks(this, CoolantLiquid, _pipedCoolantTanks);
+            }
+
+            // 21.7.0 — one cap for the whole fuel line: the warmest piped tank decides, so a
+            // single heated tank saves a hull whose second one is still cold. No piped tank at
+            // all means the engine is running on its own internal buffer, which is already
+            // warm, and nothing is throttled.
+            if (spec.fuel.RequiresHeating() && _pipedFuelTanks.Count > 0)
+            {
+                float best = 0f;
+                for (int i = 0; i < _pipedFuelTanks.Count; i++)
+                {
+                    var tank = _pipedFuelTanks[i];
+                    if (tank == null) continue;
+                    float cap = tank.FlowCap01;
+                    if (cap > best) best = cap;
+                }
+                _pipedFuelCap01 = Mathf.Clamp(best, 0f, 1f);
             }
 
             // Count matching tanks on the hull that are not in the piped set, without allocating.

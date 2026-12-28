@@ -120,6 +120,45 @@ namespace VoxelEngine.Items
             _                              => 0f,
         };
 
+        // ── Residual-fuel viscosity (21.7.0) ────────────────────────────────────
+        // One fraction in the game will not pump cold: a heavy residual fuel sets solid
+        // around 55 °C and has to be warmed in its tank before it feeds a main at full
+        // flow. Everything a hull actually burns - MGO, diesel, kerosene, gasoline, LPG,
+        // biofuel, water, coolant - pours at 100% at any temperature, so the mechanic can
+        // never surprise a player who did not choose the cheap stuff.
+
+        /// <summary>Pour point of a heavy residual fuel, in °C.</summary>
+        public const float HfoPourPointC = 55f;
+
+        /// <summary>Temperature at which a warmed residual fuel reaches full flow.</summary>
+        public const float HfoFullFlowC = 64f;
+
+        /// <summary>The trickle a cold residual fuel still delivers. Never zero.</summary>
+        public const float HfoColdFlow01 = 0.30f;
+
+        /// <summary>Where a tank heater takes the fluid; it thermostats off here.</summary>
+        public const float HfoHeatedTargetC = 68f;
+
+        /// <summary>The hottest anything here drives a tank's fluid - it never boils.</summary>
+        public const float HfoMaxTemperatureC = 90f;
+
+        /// <summary>Only a residual fuel needs warming. One line, one owner.</summary>
+        public static bool RequiresHeating(this LiquidType t) => t == LiquidType.HeavyFuelOil;
+
+        /// <summary>
+        /// How much of a requested draw this liquid delivers at <paramref name="temperatureC"/>:
+        /// full flow for every fraction that pours cold, and a viscous 30% trickle at a cold
+        /// residual, rising to full flow at <see cref="HfoFullFlowC"/>. Never zero, so a cold
+        /// tank slows a ship down instead of stranding it.
+        /// </summary>
+        public static float Pumpable01(this LiquidType t, float temperatureC)
+        {
+            if (!t.RequiresHeating()) return 1f;
+            if (temperatureC <= HfoPourPointC) return HfoColdFlow01;
+            return Mathf.Lerp(HfoColdFlow01, 1f,
+                Mathf.InverseLerp(HfoPourPointC, HfoFullFlowC, temperatureC));
+        }
+
         /// <summary>True if this liquid is combustible and can be burned in engines, generators, or flare stacks.</summary>
         public static bool IsCombustible(this LiquidType t) => t switch
         {
