@@ -177,6 +177,9 @@ namespace VoxelEngine.Gas
             EnsureBody();
             PurgeLegacyVisuals();
             RebuildVisuals();
+            // One seam for placement, rotation and restore: the bundle owner is told here, not
+            // by the retired PipeVisualBuilder that PurgeLegacyVisuals destroys.
+            VoxelEngine.Maritime.ManifoldBundles.NotifyPipeChanged(this);
         }
 
         /// <summary>
@@ -447,6 +450,8 @@ namespace VoxelEngine.Gas
             carriedGas = gas;
             flowing = moving;
             if (isGlass) ApplyCore();
+            // A service change re-tints the hardware on this run in place. No mesh work.
+            VoxelEngine.Maritime.ManifoldBundles.NotifyServiceChanged(this);
         }
 
         /// <summary>True when this run is holding live cargo - the rupture precondition.</summary>

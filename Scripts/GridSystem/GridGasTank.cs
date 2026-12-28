@@ -34,6 +34,14 @@ namespace VoxelEngine.GridSystem
             base.OnPlaced();
             EnsureContainers();
             blockName = $"{gasType} Tank";
+            // Placing a tank beside a plumbed run re-dresses that run's joint immediately (21.6.4).
+            VoxelEngine.Maritime.ManifoldBundles.NotifyTopologyChanged(transform.position, 3.5f);
+        }
+
+        public override void OnRemoved()
+        {
+            base.OnRemoved();
+            VoxelEngine.Maritime.ManifoldBundles.Release(this);
         }
 
         private float _tickAccum;

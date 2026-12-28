@@ -1,9 +1,9 @@
 # 🏭 IndustrialCrusaders — Factory-Forward Development Roadmap
 
 **Branch:** `Dev`  
-**Current Version:** `21.6.3`
-**Roadmap Version:** `21.6.3`
-**Date:** 27-12-2026
+**Current Version:** `21.6.4`
+**Roadmap Version:** `21.6.4`
+**Date:** 28-12-2026
 **Status:** Working dev version.
 **Release Notes:** [`Changelog.md`](Changelog.md)
 
@@ -30,6 +30,15 @@
 
 ## 0. Recently Done
 
+### 21.6.4 - The Span Was Never The Problem: Plated Bosses, a Signal That Fires, and a Bend That Stops Striping
+
+**Status:** Shipped (code + docs). **Type:** PATCH (save-compatible).
+
+- **Done — the hardware drew on nothing, because its signal lived on the component a placed pipe destroys.** `ManifoldBundles.NotifyPipeChanged` is now called from `WaterPipe.ApplyShape` / `GasPipe.ApplyShape` (placement, rotation, restore, replication), and `GridLiquidTank` / `GridGasTank` report their own `OnPlaced` and `Release` from `OnRemoved`; the owner still has no `Update()`, no collider and no physics query. The stale grey tube near the tank was the one line drawn in the frame before `PurgeLegacyVisuals` removed the only caller 21.6.0 had.
+- **Done — the joint is decided by aim, not by a cell-face test.** `ManifoldBundles.Aims` links an open flange that lies in front of a named `Port_LiquidIO_*` / `Port_GasIO_*` socket (0-0.90 m along its axis, 0.24 m lateral) and faces it; hardware is sized from the family's own barrel and flange (`FlangeOuterFor` / `FlangeThicknessFor`), the block-side plate stack is anchored on the block's exterior wall (`WallStandOff`) so nothing is buried and no air gap survives, a straight collar bridges a collinear span and `MakeSweptCubic` sweeps an offset one, and a fluid-type change re-tints the shared materials without touching geometry.
+- **Done — the glass bend stops striping, and the cargo column is concentric again.** The bend's sight glass is one swept wall instead of two in a `Cull Off` / `ZWrite`-off material, and `BuildCoreMesh` takes its arc from the family instead of guessing a tier from the cargo radius, which had run the column up to 34 mm off the shell centreline mid-bend. Winding, normals, ports, flanges and `GetLocalEndpoints` were not touched.
+- **Still open — play confirmation.** That a run piped into a tank now shows a bolted plate and gasket on the wall with a collar reaching its own flange and no gap; that an engine, a biofarm or an exhaust port dresses the same way; that a bend in a glass run no longer bands; and that 21.6.3 pipe-to-pipe snap and overlap refusal are unchanged.
+
 ### 21.6.3 - A Joint Is A Property Of The Pair: Bends Seat, Tanks Stay Closed
 
 **Status:** Shipped (code + docs). **Type:** PATCH (save-compatible).
@@ -53,16 +62,6 @@
 - `Fluids/PipeSnap` accepts exactly two contacts - a butt joint (collinear, under 2 cm of shared axial length) or a flange seam (both ports carry an index, opposing normals) - so a collinear half-cell-shifted run, a side stab and a T-penetration are all refused; the tank-socket ghost branch now asks the same test and refuses with `BLOCKED - PIPE OVERLAP` instead of drawing green
 - `Maritime/ManifoldBundles` is the one owner of the bundle that dresses a joint the pipe system already made: a swept cubic hose between the pipe's open flange and the machine's own port, a bolted plate and gasket ring at both ends, a clamp at each shoulder, service-tinted (fuel amber-ochre, water steel-blue, coolant desaturated teal, gas slate-cyan), lanes offset when several lines converge on one block
 - bundles rebuild only on the `Networks/PipeVisualBuilder` topology seam, a fluid-type change or a block release, one rebuild per block per event; a severed pipe tears down only its own line, a dismantled block takes its host with it, and clearance answers are memoised per quantised pose so no tick and no frame gained a query or an allocation
-
-### 21.5.0 - Fluid-Driven Engine Power: Fuel Grades, Coolant Bands and a Real Thermal Ceiling
-- `Maritime/GridEngineWorks` holds one fuel table with power, RPM, torque, heat, burn, knock and response per grade - residual fuel pulls hard and turns slow, distillate is the workhorse, light fractions turn fastest and run hottest - and `peakRpm`, `ratedTorqueNm`, `heatRejectionKw`, `sfcKgPerKwh` and burn all read it
-- `GetCoolingSustainRatio` gives each loop a sustained band (Air 0.55, RawWater 0.95, ClosedLoop 1.45 heat kW per shaft kW), so `thermalDerate01` / `sustainPowerKw` cap what an engine can HOLD; tier capacities are unchanged, so nothing buildable became refused
-- `Maritime/GridCustomEngine` ramps on load at the fuel's own response and publishes the ramped torque and RPM limits, the studio fuel dial and hero readout plus the placed engine nameplate state the grade caption and the held power or derate percentage, and fuel and coolant still draw pipe-only
-
-### 21.4.2 - Plumbing Off the Frame: One Walk per Run, Physics Only on Placement
-- `GridSystem/GridLiquidNetwork` answers plumbing reachability once per run and holds it until `SetDirty()` - no time-to-live left in either service - so a tick reads a list instead of re-walking the hull
-- Empty in the tick: no overlap query, no component lookup, no lambda, no iterator and no per-call list, because a pipe resolves its `GridBlock` on wake and registers itself in the block-to-pipe cache (`NotePipe` / `ForgetPipe`)
-- `Fluids/PipeFlowDriver` carries an editor-only guardrail that reports a tick only if it both exceeds 4 ms and issues more than 50 physics queries, at most once per two seconds
 
 ### Locked Decisions
 - **Networking stack:** Fish-Net (free, MIT, actively maintained, better performance headroom than Mirror, cleaner API than NGO for this scale).

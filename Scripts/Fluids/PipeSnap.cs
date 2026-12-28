@@ -822,10 +822,12 @@ namespace VoxelEngine.Fluids
         /// verdict - never once a frame. Compiled out of player builds, so the only cost in a
         /// build is nothing at all and the only cost in the editor is a field compare per frame.
         /// Flip <see cref="LogPipeSnapDebug"/> to silence it without touching a call site.
+        /// Silent since 21.6.4: the 21.6.3 seat refusal it was built to catch is closed and
+        /// confirmed in play, so the line ships off and the toggle stays for the next hunt.
         /// </summary>
         public static class PipeSnapDiagnostics
         {
-            public const bool LogPipeSnapDebug = true;
+            public const bool LogPipeSnapDebug = false;
 
             /// <summary>
             /// Runtime mirror of <see cref="LogPipeSnapDebug"/>. The guard reads this, not the

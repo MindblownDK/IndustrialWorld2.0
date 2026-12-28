@@ -195,6 +195,15 @@ namespace VoxelEngine.Fluids
         public static float BarrelRadiusFor(PipeFamily family)
             => family == PipeFamily.Gas ? GasBarrelRadius : LiquidBarrelRadius;
 
+        /// <summary>Machined flange plate radius for a family. Site hardware bolted onto a
+        /// pipe's own flange sizes itself from this, never from a hose radius.</summary>
+        public static float FlangeOuterFor(PipeFamily family)
+            => family == PipeFamily.Gas ? GasDims.FlangeOuter : LiquidDims.FlangeOuter;
+
+        /// <summary>Flange plate thickness for a family.</summary>
+        public static float FlangeThicknessFor(PipeFamily family)
+            => family == PipeFamily.Gas ? GasDims.FlangeThick : LiquidDims.FlangeThick;
+
         /// <summary>Body tint for a family, solid or glass. Both tiers are declared here.</summary>
         public static Color ShellColorFor(PipeFamily family, bool glass)
         {
@@ -583,7 +592,7 @@ namespace VoxelEngine.Fluids
             if (s_coreMeshCache.TryGetValue(key, out Mesh cached) && cached != null) return cached;
 
             float radius = BarrelRadiusFor(family) * (family == PipeFamily.Gas ? 0.62f : 0.66f);
-            Mesh mesh = BuildCoreMesh(variant, step, radius);
+            Mesh mesh = BuildCoreMesh(variant, step, radius, family);
             mesh.name = "LiquidPipeCore_" + family + "_" + variant + "_" + step + "m";
             s_coreMeshCache[key] = mesh;
             return mesh;
@@ -1511,7 +1520,14 @@ namespace VoxelEngine.Fluids
 
             if (glass)
             {
-                SweepShell(body, path, Vector3.up, d.GlassInner, d.GlassOuter, d.Sides);
+                // One wall, not two. The borosilicate material is Cull Off and ZWrite Off, so a
+                // single swept wall already reads as a clear tube from both sides; the second
+                // (inner bore) wall added nothing a viewer could see and cost four blended
+                // layers per pixel. On a straight bay those layers stay depth-ordered; around
+                // an arc the fixed triangle order and the changing depth disagree, which is
+                // what striped the bend bright/dark. The ends stay buried in the PTFE seals,
+                // exactly as before, so nothing is left open.
+                SweepWall(body, FramesAlong(path, Vector3.up), d.GlassOuter, 1f, d.Sides);
                 AddGlassSeal(seal, d, Vector3.forward * t, Vector3.forward);
                 AddGlassSeal(seal, d, exitPort - bendAxis * t, -bendAxis);
             }
@@ -2077,11 +2093,16 @@ namespace VoxelEngine.Fluids
         }
 
         /// <summary>Cargo core: a tube along the centreline, no trim, V running the whole run.</summary>
-        public static Mesh BuildCoreMesh(LiquidPipeVariant variant, int straightLength, float coreRadius)
+        public static Mesh BuildCoreMesh(LiquidPipeVariant variant, int straightLength, float coreRadius,
+            PipeFamily family)
         {
             var g = new Group();
             float length = LiquidPipeDefinition.StraightLengthFor(straightLength);
-            Dims d = DimsForRadius(coreRadius);
+            // The column follows the SHELL's own bend geometry, never a tier guessed from the
+            // cargo radius: a liquid sight glass core is 0.076 m, which fell under the gas
+            // threshold, took the gas flange thickness and the gas arc, and so ran up to 34 mm
+            // off the shell centreline inside every bend instead of concentric with the bore.
+            Dims d = DimsFor(family);
             float t = d.FlangeThick;
 
             switch (variant)

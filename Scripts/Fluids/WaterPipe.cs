@@ -176,6 +176,11 @@ namespace VoxelEngine.Fluids
             EnsureBody();
             PurgeLegacyVisuals();
             RebuildVisuals();
+            // Placement, rotation and restore all land here, and this is the seam the bundle
+            // owner listens on: it used to hang off the retired PipeVisualBuilder that
+            // PurgeLegacyVisuals destroys on the same call, so a shaped run never asked for
+            // its mounting hardware at all.
+            VoxelEngine.Maritime.ManifoldBundles.NotifyPipeChanged(this);
         }
 
         /// <summary>
@@ -362,6 +367,9 @@ namespace VoxelEngine.Fluids
             carriedFluid = fluid;
             flowing = moving;
             if (isGlass) ApplyCore();
+            // A service change re-tints the hardware plugged onto this run and rebuilds no
+            // geometry: the shared material cache answers, so this costs three references.
+            VoxelEngine.Maritime.ManifoldBundles.NotifyServiceChanged(this);
         }
 
         /// <summary>True when this run is holding live cargo - the rupture precondition.</summary>

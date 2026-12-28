@@ -38,6 +38,9 @@ namespace VoxelEngine.GridSystem
             base.OnPlaced();
             if (Grid != null && GridLiquidNetwork.Instance != null)
                 GridLiquidNetwork.Instance.RegisterTank(Grid, this);
+            // A tank dropped beside a run that is already plumbed re-dresses that joint now,
+            // instead of waiting for the pipe to be placed or rotated again (21.6.4).
+            VoxelEngine.Maritime.ManifoldBundles.NotifyTopologyChanged(transform.position, 3.5f);
         }
 
         public override void OnRemoved()
@@ -45,6 +48,7 @@ namespace VoxelEngine.GridSystem
             base.OnRemoved();
             if (Grid != null && GridLiquidNetwork.Instance != null)
                 GridLiquidNetwork.Instance.UnregisterTank(Grid, this);
+            VoxelEngine.Maritime.ManifoldBundles.Release(this);
         }
 
         /// <summary>Add up to capacity. Returns the litres actually accepted.</summary>
