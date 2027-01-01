@@ -1,9 +1,30 @@
 # IndustrialCrusaders — Changelog
 
 **Branch:** `Dev`  
-**Current Version:** `21.7.4`
+**Current Version:** `21.7.5`
 
 All release notes are maintained here so `Roadmap.md` remains focused on planned work and execution status.
+
+### [21.7.5] One Engine, One Fitting: Duplicate Engines, Stranded Ports and the Plunger Stack Are Gone
+
+**Type:** PATCH (save-compatible). Four playtest-confirmed roots fixed in their owning scripts: a duplicated engine spawning beside the original on save/load, a struck-through variable port staying locked red after its pipe was removed, engine rebuilds and diagnostics firing on placement ghosts and half-registered clones before the spec or footprint existed, and the tank/engine wall adapter reading as a fat plate, a black slit and a skinny straw between two floating rings. No saved record shape changes; saves written before this round reload and self-heal.
+
+#### Fixed
+
+- **An engine could restore twice.** `WorldStatePersistence.RestoreOneGridBlock` instantiated the prefab first and only refused an exact anchor-cell repeat afterwards, while `GridEntity.TryAddSavedBlock` deliberately allows legacy footprint overlap - so a record anchored on an alias cell of the already-registered engine (or a redelivered network build through `ApplyGridBlockAddJson`, which shares this path) spawned a twin engine beside the original on every load. The restore now refuses BEFORE instantiate when a structural engine record's anchor cell is already occupied, when its `AppendFootprintOffsets` footprint at the saved tier and rotation overlaps a different registered engine, or when its `ceInstanceId` already lives on any grid. Legitimately separate engines (fresh GUID, free cells) are untouched, and reload stays at exactly one copy however often it repeats.
+- **Removing a pipe stranded its variable port.** `MaritimeVariablePorts.RemovePort` and `GridTankVariablePorts.RemovePort` were only ever called by failed-placement rollback; a live pipe removal/dismantle never released the port, and the unfiltered capture wrote the orphan into every future save - the stuck red circle that then refused every new pipe until the host was re-placed. `WaterPipe.OnDestroy` and `GasPipe.OnDestroy` now release the port the pipe was seated on (only when no other live flange is mated to it), destroying the marker and refreshing the engine plumbing cache and manifold host. Capture writes only ports a live pipe is mated to (`CaptureAttachedRecords`), and one post-restore reconciliation in `WorldStatePersistence` prunes any orphan a pre-patch save still carries. Authored `MaritimePortFacing` ports are never pruned.
+- **The engine rebuilt and logged on ghosts.** `GridCustomEngine.OnEnable` rebuilt the visual, refreshed the caches and fired the `[EnginePipe]` diagnostic at `Instantiate` time - before `ApplyPayload` installed the real scale/spec, before footprint registration, and on `GridBuilder.ShowGhost` clones whose `GridBlock` is destroyed a frame later - freezing an `occCells=0 linked=False` read that the once-per-instance guard then made permanent. `OnEnable` now only rebuilds an engine that is already registered; the visual waits for `OnPlaced` (grid set, cells registered) or `RestoreState`, `ApplyPayload` only rebuilds once registered, and `Start` covers scene-authored engines. The diagnostic fires from the post-register, post-restore and pipe-change barriers instead, with `nearPipeDist`, `lateral`, `dot`, `port` and `bundle` fields, and never on a ghost or during a restore scope.
+- **The wall adapter was a plunger stack.** `ManifoldBundleHost.Build` seated the wall plate at the measured wall stand-off and drew the spool only when the flange span survived the double-stack guard, so a normally seated pipe got bare plate and gasket rings with the marker nipple floating between them; the variable-port markers themselves (a 0.12 disc and eye on tanks, a washer, a glowing eye and a 35 mm nipple on engines) never matched the spool they were meant to dress. The seat is now clamped so the spool always has room whenever the flange stands clear of the plate stack, and the joint is one heavy standard assembly on tanks and engines alike: bolted wall plate sunk into the wall, gasket, constant-diameter spool at 1.10x the family barrel radius (24 sides liquid, 20 gas) swept with `EngineWorksMeshBuilder.MakeSweptCubic`, stainless ferrule clamps and a muted service band, closing face-to-face on the pipe flange. `MaritimeVariablePorts.BuildPortObject` and `GridTankVariablePorts.BuildPortObject` now build the mating half of the same standard - a heavy bolted bulkhead boss (plate, perimeter bolts, 1.12x weld-neck barrel, service band, gasket face) in the shared opaque PBR materials, replacing both marker stacks outright.
+
+#### Changed
+
+- `GridCustomEngine.LogEnginePipeEvent` format: `[EnginePipe] tier=<Scale> occCells=<n> fpCells=<n> fuelTanks=<n> coolantTanks=<n> linked=<bool> ports=<n> pipes=<n> nearPipeDist=<m> lateral=<m> dot=<f> port=<name|none> bundle=<Port|Wall|None> reason=<text>`, invariants formatted, at most once per real lifecycle event.
+
+#### Verification
+
+- Static pass only (no Unity compile or Play Mode run in this export): brace/paren balance, symbol and signature checks against every owning file, and duplicate-method scans on all eight edited scripts. Unity compilation and the play checks in the release notes remain with Thomas.
+
+---
 
 ### [21.7.4] Multi-Cell Engine Pipe Links and Heavy Industrial Manifold Fittings
 

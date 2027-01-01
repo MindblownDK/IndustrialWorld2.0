@@ -165,6 +165,11 @@ namespace VoxelEngine.Gas
             All.Remove(this);
             DestroyInstrument();
             PipeRupture.NotifySevered(this);
+            // 21.7.5 - OnDestroy is the one seam every removal path passes through
+            // (dismantle, delete, grid teardown). Release a variable port this pipe
+            // was seated on when no other live pipe is mated to it, so its marker
+            // can never strand the port locked (the stuck red circle bug).
+            VoxelEngine.Maritime.MaritimeVariablePorts.ReleaseOrphanedPortsFor(this);
         }
 
         /// <summary>Play Mode without domain reload must not keep the registry alive.</summary>

@@ -88,6 +88,21 @@ namespace VoxelEngine.Maritime
         [SerializeField] private List<VariablePortRecord> _records = new List<VariablePortRecord>();
         private readonly List<Transform> _runtimePorts = new List<Transform>(4);
 
+        // 21.7.5 - live-instance registry (same pattern as GridCustomEngine.Active):
+        // the ONE post-restore orphan prune walks this list instead of a scene scan,
+        // so placed (non-grid) hosts are covered as well as grid blocks.
+        internal static readonly List<MaritimeVariablePorts> Live = new List<MaritimeVariablePorts>(8);
+
+        private void Awake()
+        {
+            if (!Live.Contains(this)) Live.Add(this);
+        }
+
+        private void OnDestroy()
+        {
+            Live.Remove(this);
+        }
+
         // ── Per-service configuration ─────────────────────────────────
         /// <summary>Maximum dynamic ports of a service allowed on one engine.</summary>
         public static int MaxFor(PortService s)
@@ -379,6 +394,161 @@ namespace VoxelEngine.Maritime
             return copy;
         }
 
+        /// <summary>True when a live pipe flange sits at this port's mouth - the seat the
+        /// snap and the plumbing network both measure. Proximity-only on purpose: a
+        /// capture/prune filter must never drop a port whose pipe merely seats a little
+        /// off the lattice centre.</summary>
+        public bool IsPortAttached(Transform port)
+        {
+            if (port == null) return false;
+            if (ServiceOf(port) == PortService.Item) return true; // item pipes are not flange-scanned here
+            var owner = port.GetComponentInParent<GridBlock>();
+            if (owner == null) return false;
+            Vector3 outward = MaritimePorts.PortOutwardWorld(port, transform.forward);
+            Vector3 mouth = MaritimePorts.SocketMouth(owner, port, outward);
+            return HasLiveFlangeNear(mouth, port.position, null);
+        }
+
+        /// <summary>Shared attachment probe (also used by the tank port registry): any
+        /// live water/gas pipe flange within 0.40 m of the mouth or the port origin,
+        /// optionally ignoring one pipe (the one being removed).</summary>
+        internal static bool HasLiveFlangeNear(Vector3 mouth, Vector3 portPos, Object excludePipe)
+        {
+            const float nearSqr = 0.40f * 0.40f;
+            for (int i = 0; i < VoxelEngine.Fluids.WaterPipe.All.Count; i++)
+            {
+                var pipe = VoxelEngine.Fluids.WaterPipe.All[i];
+                if (pipe == null || ReferenceEquals(pipe, excludePipe) || !pipe.isActiveAndEnabled) continue;
+                if (FlangeNearWater(pipe, mouth, portPos, nearSqr)) return true;
+            }
+            for (int i = 0; i < VoxelEngine.Gas.GasPipe.All.Count; i++)
+            {
+                var pipe = VoxelEngine.Gas.GasPipe.All[i];
+                if (pipe == null || ReferenceEquals(pipe, excludePipe) || !pipe.isActiveAndEnabled) continue;
+                if (FlangeNearGas(pipe, mouth, portPos, nearSqr)) return true;
+            }
+            return false;
+        }
+
+        private static bool FlangeNearWater(VoxelEngine.Fluids.WaterPipe pipe, Vector3 mouth, Vector3 portPos, float nearSqr)
+        {
+            for (int p = 0; p < VoxelEngine.Fluids.PipeSnap.MaxPorts; p++)
+            {
+                if (!VoxelEngine.Fluids.PipeSnap.TryGetPortPose(pipe, p, out Vector3 pos, out _, out _)) continue;
+                if ((pos - mouth).sqrMagnitude <= nearSqr || (pos - portPos).sqrMagnitude <= nearSqr) return true;
+            }
+            return false;
+        }
+
+        private static bool FlangeNearGas(VoxelEngine.Gas.GasPipe pipe, Vector3 mouth, Vector3 portPos, float nearSqr)
+        {
+            for (int p = 0; p < VoxelEngine.Fluids.PipeSnap.MaxPorts; p++)
+            {
+                if (!VoxelEngine.Fluids.PipeSnap.TryGetPortPose(pipe, p, out Vector3 pos, out _, out _)) continue;
+                if ((pos - mouth).sqrMagnitude <= nearSqr || (pos - portPos).sqrMagnitude <= nearSqr) return true;
+            }
+            return false;
+        }
+
+        /// <summary>Records whose port still carries a live pipe - the only records the
+        /// save system may write. An orphaned port left by a disconnect is dropped at
+        /// capture instead of being carried into every future save.</summary>
+        public List<VariablePortRecord> CaptureAttachedRecords()
+        {
+            var copy = new List<VariablePortRecord>(_records.Count);
+            if (_runtimePorts.Count != _records.Count)
+                return CaptureRecords(); // ports not materialised this session: cannot judge, keep all
+            for (int i = 0; i < _records.Count; i++)
+            {
+                var r = _records[i];
+                if (r == null) continue;
+                var port = i < _runtimePorts.Count ? _runtimePorts[i] : null;
+                if (port != null && !IsPortAttached(port)) continue;
+                copy.Add(new VariablePortRecord(r.Service, r.localPos, r.localOutward));
+            }
+            return copy;
+        }
+
+        /// <summary>Destroy every variable port no live pipe is mated to (post-restore
+        /// self-healing pass and live disconnect cleanup share this one rule).</summary>
+        public int PruneOrphanedPorts()
+        {
+            int removed = 0;
+            for (int i = _runtimePorts.Count - 1; i >= 0; i--)
+            {
+                var port = _runtimePorts[i];
+                if (port == null) { _runtimePorts.RemoveAt(i); continue; }
+                if (IsPortAttached(port)) continue;
+                if (RemovePort(port)) removed++;
+            }
+            return removed;
+        }
+
+        /// <summary>Release the variable port this removed pipe was seated on, when no
+        /// other live pipe is mated to it. Called from the pipes' OnDestroy - the one
+        /// seam every removal path (dismantle, delete, grid teardown) passes through.</summary>
+        internal void ReleaseOrphanedNear(List<Vector3> removedFlanges, Object removedPipe, GridBlock hostBlock)
+        {
+            if (removedFlanges == null || removedFlanges.Count == 0 || hostBlock == null) return;
+            const float nearSqr = 0.35f * 0.35f;
+            for (int i = _runtimePorts.Count - 1; i >= 0; i--)
+            {
+                var port = _runtimePorts[i];
+                if (port == null) continue;
+                Vector3 outward = MaritimePorts.PortOutwardWorld(port, transform.forward);
+                Vector3 mouth = MaritimePorts.SocketMouth(hostBlock, port, outward);
+                bool near = false;
+                for (int f = 0; f < removedFlanges.Count; f++)
+                {
+                    Vector3 flange = removedFlanges[f];
+                    if ((flange - mouth).sqrMagnitude <= nearSqr || (flange - port.position).sqrMagnitude <= nearSqr) { near = true; break; }
+                }
+                if (!near) continue;
+                if (HasLiveFlangeNear(mouth, port.position, removedPipe)) continue;
+                Vector3 freedPos = port.position;
+                if (!RemovePort(port)) continue;
+                if (hostBlock is GridCustomEngine)
+                {
+                    GridCustomEngine.NotifyPlumbingTopologyChanged(freedPos, 1f);
+                    ManifoldBundles.NotifyBlockChanged(hostBlock);
+                }
+            }
+        }
+
+        /// <summary>Pipe-removal entry point: find this pipe's grid, then release its
+        /// orphaned variable port on any engine/tank host standing on that grid.</summary>
+        internal static void ReleaseOrphanedPortsFor(Object removedPipe)
+        {
+            if (removedPipe == null) return;
+            var water = removedPipe as VoxelEngine.Fluids.WaterPipe;
+            var gas = removedPipe as VoxelEngine.Gas.GasPipe;
+            GridBlock pipeBlock = water != null ? water.GetGridBlock() : gas != null ? gas.GetGridBlock() : null;
+            var grid = pipeBlock != null ? pipeBlock.Grid : null;
+            if (grid == null) return;
+
+            var flanges = new List<Vector3>(4);
+            if (water != null)
+            {
+                for (int p = 0; p < VoxelEngine.Fluids.PipeSnap.MaxPorts; p++)
+                    if (VoxelEngine.Fluids.PipeSnap.TryGetPortPose(water, p, out Vector3 pos, out _, out _)) flanges.Add(pos);
+            }
+            else if (gas != null)
+            {
+                for (int p = 0; p < VoxelEngine.Fluids.PipeSnap.MaxPorts; p++)
+                    if (VoxelEngine.Fluids.PipeSnap.TryGetPortPose(gas, p, out Vector3 pos, out _, out _)) flanges.Add(pos);
+            }
+            if (flanges.Count == 0) return;
+
+            foreach (var block in grid.AllBlocks)
+            {
+                if (block == null) continue;
+                var vports = block.GetComponent<MaritimeVariablePorts>();
+                if (vports != null) vports.ReleaseOrphanedNear(flanges, removedPipe, block);
+                var tankPorts = block.GetComponent<GridTankVariablePorts>();
+                if (tankPorts != null) tankPorts.ReleaseOrphanedNear(flanges, removedPipe, block);
+            }
+        }
+
         public bool HasRecords => _records != null && _records.Count > 0;
 
         private void ClearDynamicObjects()
@@ -404,7 +574,7 @@ namespace VoxelEngine.Maritime
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void ResetStatics()
         {
-            s_matCache.Clear();
+            Live.Clear();
             for (int i = 0; i < s_portProbe.Length; i++) s_portProbe[i] = null;
         }
 
@@ -415,6 +585,16 @@ namespace VoxelEngine.Maritime
         // snapping / network code discovers it like an authored port.
         private Transform BuildPortObject(VariablePortRecord r)
         {
+            // 21.7.5 - the old colour-coded collar/eye/nipple stack is deleted. It read as
+            // a loose washer, a glowing dot and a 35 mm straw (the cylinder primitives are
+            // 1 m across, so the ".035" nipple was 35 mm, not the 70 mm the comment claimed)
+            // and the manifold plate that later dressed the joint was sized from a totally
+            // different stack, so the two never met. A variable port is now ONE heavy
+            // bolted bulkhead boss: flush mounting plate with a perimeter bolt ring, a
+            // full-diameter weld-neck barrel (1.12x the family barrel radius, never a
+            // pinch), a muted service band and a dark gasket face the mating flange
+            // presses against. The manifold spool sleeves over the neck when piped.
+            // Authored Port_LiquidIO_*/Port_GasIO_* sockets are never touched here.
             var service = r.Service;
             var container = new GameObject(PrefixFor(service) + "_V");
             container.transform.SetParent(transform, false);
@@ -429,73 +609,78 @@ namespace VoxelEngine.Maritime
             var facing = container.AddComponent<MaritimePortFacing>();
             facing.localOutward = dir;
 
-            Color col = ColorFor(service);
-            var ringMat = PortMaterial(col, emissive: col * 0.40f);
-            var eyeMat = PortMaterial(col, emissive: col * 0.95f);
+            bool isGas = service == PortService.Oxygen || service == PortService.Exhaust;
+            PipeFamily family = isGas ? PipeFamily.Gas : PipeFamily.Liquid;
+            float barrel = VoxelEngine.Fluids.LiquidPipeMeshBuilder.BarrelRadiusFor(family);
+            float flangeOuter = VoxelEngine.Fluids.LiquidPipeMeshBuilder.FlangeOuterFor(family);
+            Color bandColor = service switch
+            {
+                PortService.Fuel => VoxelEngine.Fluids.LiquidPipeDefinition.BandColorFor(VoxelEngine.Items.LiquidType.HeavyFuelOil),
+                PortService.Coolant => VoxelEngine.Fluids.LiquidPipeDefinition.BandColorFor(VoxelEngine.Items.LiquidType.MarineEngineCoolant),
+                PortService.Oxygen => VoxelEngine.Fluids.LiquidPipeDefinition.BandColorFor(PipeFamily.Gas),
+                PortService.Exhaust => VoxelEngine.Fluids.LiquidPipeDefinition.BandColorFor(PipeFamily.Gas),
+                _ => VoxelEngine.Fluids.LiquidPipeDefinition.BandColorFor(PipeFamily.Liquid),
+            };
+            var shared = VoxelEngine.Fluids.LiquidPipeMeshBuilder.GetSharedMaterials(
+                new Color(0.52f, 0.54f, 0.57f), bandColor, false, family);
+            Material shellMat = shared[VoxelEngine.Fluids.LiquidPipeMeshBuilder.ShellSubmesh];
+            Material trimMat = shared[VoxelEngine.Fluids.LiquidPipeMeshBuilder.TrimSubmesh];
+            Material gasketMat = shared[VoxelEngine.Fluids.LiquidPipeMeshBuilder.GasketSubmesh];
+            Material bandMat = shared[VoxelEngine.Fluids.LiquidPipeMeshBuilder.BandSubmesh];
 
-            // Low-profile color-coded collar that sits FLUSH on the hull (the
-            // container itself is inset slightly into the surface by the planner, so
-            // this disc reads as mounted on the engine — never floating off it).
-            // Kept deliberately small so it doesn't swallow a thin gas pipe.
-            var collar = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-            collar.name = "Collar";
-            collar.transform.SetParent(container.transform, false);
-            collar.transform.localPosition = new Vector3(0f, 0f, 0.005f);
-            collar.transform.localRotation = Quaternion.Euler(90f, 0f, 0f); // cylinder axis → +Z
-            collar.transform.localScale = new Vector3(0.12f, 0.02f, 0.12f); // ~0.24 m disc, 0.04 m thick
-            ApplyVisual(collar, ringMat);
+            // Cylinder primitives are 1 m in diameter and 1 m tall: localScale.x/z is the
+            // DIAMETER and localScale.y (after the 90-degree X rotation) is the length
+            // along the container's +Z. Every radius below is taken from the pipe family.
+            float plateFrontZ = 0.021f;
+            AddBossPart(container.transform, "BulkheadPlate", flangeOuter * 2f * 0.96f, 0.034f, 0.004f, shellMat);
+            float neckFrontZ = plateFrontZ - 0.005f + 0.062f;
+            AddBossPart(container.transform, "WeldNeck", barrel * 2f * 1.12f, 0.062f,
+                plateFrontZ - 0.005f + 0.031f, trimMat);
+            AddBossPart(container.transform, "ServiceBand", barrel * 2f * 1.19f, 0.022f,
+                neckFrontZ - 0.013f, bandMat);
+            AddBossPart(container.transform, "GasketFace", barrel * 2f * 1.04f, 0.012f,
+                neckFrontZ - 0.002f, gasketMat);
 
-            // Small glowing centre eye the player aims at (sphere primitive is 1 m
-            // across, so this is a ~0.09 m dot).
-            var eye = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-            eye.name = "Eye";
-            eye.transform.SetParent(container.transform, false);
-            eye.transform.localPosition = new Vector3(0f, 0f, 0.016f);
-            eye.transform.localScale = new Vector3(0.09f, 0.09f, 0.05f);
-            ApplyVisual(eye, eyeMat);
-
-            // Short, thin coupling nipple the pipe plugs onto — slim enough that a
-            // gas pipe stays clearly visible around it (~0.07 m dia × 0.07 m long).
-            var nipple = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-            nipple.name = "Nipple";
-            nipple.transform.SetParent(container.transform, false);
-            nipple.transform.localPosition = new Vector3(0f, 0f, 0.04f);
-            nipple.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
-            nipple.transform.localScale = new Vector3(0.035f, 0.035f, 0.035f);
-            ApplyVisual(nipple, ringMat);
+            int boltCount = isGas ? 6 : 8;
+            float boltDia = Mathf.Clamp(barrel * 0.24f, 0.016f, 0.028f);
+            float boltRingR = flangeOuter * 0.74f;
+            for (int i = 0; i < boltCount; i++)
+            {
+                float a = (i / (float)boltCount) * Mathf.PI * 2f;
+                var bolt = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                bolt.name = "BulkheadBolt";
+                bolt.transform.SetParent(container.transform, false);
+                bolt.transform.localPosition = new Vector3(
+                    Mathf.Cos(a) * boltRingR, Mathf.Sin(a) * boltRingR, plateFrontZ + 0.004f);
+                bolt.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+                bolt.transform.localScale = new Vector3(boltDia, 0.020f, boltDia);
+                ApplyVisual(bolt, trimMat);
+            }
 
             return container.transform;
         }
 
-        private static void ApplyVisual(GameObject go, Material mat)
+        private static void AddBossPart(Transform parent, string partName, float diameter,
+            float length, float z, Material mat)
         {
-            var col = go.GetComponent<Collider>();
-            if (col != null) { col.enabled = false; Object.Destroy(col); }
-            var rend = go.GetComponent<Renderer>();
-            if (rend != null)
-            {
-                rend.sharedMaterial = mat;
-                rend.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-                rend.receiveShadows = false;
-            }
+            var part = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            part.name = partName;
+            part.transform.SetParent(parent, false);
+            part.transform.localPosition = new Vector3(0f, 0f, z);
+            part.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+            part.transform.localScale = new Vector3(diameter, length, diameter);
+            ApplyVisual(part, mat);
         }
 
-        // Cached service materials (one per service colour) so we don't allocate
-        // fresh materials for every port we spawn.
-        private static readonly Dictionary<int, Material> s_matCache = new Dictionary<int, Material>();
-        private static Material PortMaterial(Color c, Color emissive)
+        private static void ApplyVisual(GameObject part, Material mat)
         {
-            int key = (Mathf.RoundToInt(c.r * 255) << 16) | (Mathf.RoundToInt(c.g * 255) << 8) | Mathf.RoundToInt(c.b * 255);
-            if (s_matCache.TryGetValue(key, out var cached) && cached != null) return cached;
-            var sh = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
-            var m = new Material(sh) { color = c };
-            if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", c);
-            if (m.HasProperty("_Metallic")) m.SetFloat("_Metallic", 0.35f);
-            if (m.HasProperty("_Smoothness")) m.SetFloat("_Smoothness", 0.6f);
-            if (m.HasProperty("_EmissionColor")) { m.EnableKeyword("_EMISSION"); m.SetColor("_EmissionColor", emissive); }
-            s_matCache[key] = m;
-            return m;
+            part.GetComponent<Renderer>().sharedMaterial = mat;
+            part.GetComponent<Renderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            part.GetComponent<Renderer>().receiveShadows = false;
+            var col = part.GetComponent<Collider>();
+            if (col != null) Destroy(col);
         }
+
     }
 
     // ════════════════════════════════════════════════════════════════════

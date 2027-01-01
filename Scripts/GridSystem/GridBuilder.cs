@@ -2124,9 +2124,6 @@ namespace VoxelEngine.GridSystem
                 VoxelEngine.Networks.PipeVisualBuilder.NotifyTopologyChanged(
                     topologyPosition, GridSize.Small.CellSize() * 5.15f + 0.25f);
                 inventory.container.Remove(item, 1);
-#if UNITY_EDITOR
-                engine.LogEnginePipeEvent("placement:" + block.GetEntityId());
-#endif
                 VoxelEngine.UI.BuildFeedbackHud.Show("Pipe Attached",
                     commitFeedback ?? $"{item.displayName} · {MaritimeVariablePorts.LabelFor((PortService)cPortService)}",
                     item.icon, item.iconTint);

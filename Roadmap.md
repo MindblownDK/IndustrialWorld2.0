@@ -1,9 +1,9 @@
 # 🏭 IndustrialCrusaders — Factory-Forward Development Roadmap
 
 **Branch:** `Dev`  
-**Current Version:** `21.7.3`  
-**Roadmap Version:** `21.7.3`
-**Date:** 28-12-2026
+**Current Version:** `21.7.5`  
+**Roadmap Version:** `21.7.5`
+**Date:** 29-12-2026
 **Status:** Working dev version.
 **Release Notes:** [`Changelog.md`](Changelog.md)
 
@@ -30,6 +30,23 @@
 
 ## 0. Recently Done
 
+### 21.7.5 - One Engine, One Fitting: Duplicate Engines, Stranded Ports and the Plunger Stack Are Gone
+
+**Status:** Shipped (code + docs; Unity Play Mode confirmation open). **Type:** PATCH (save-compatible).
+
+- **Done - an engine restores exactly once.** `WorldStatePersistence.RestoreOneGridBlock` refuses a structural engine record before instantiate when its anchor cell is occupied, its saved footprint overlaps a different registered engine, or its engine instance id already lives on a grid (the same guard covers the network build path); repeated reloads stay at one copy.
+- **Done - a removed pipe frees its port, live and on load.** `WaterPipe` / `GasPipe` `OnDestroy` release the seated variable port when no other live flange is mated to it, capture writes only mated ports, and one post-restore prune removes orphans older saves still carry; authored sockets are never touched.
+- **Done - rebuilds wait for registration, and the adapter is one heavy fitting.** `GridCustomEngine` builds and logs only after `OnPlaced` / `RestoreState` (never on ghosts or suspended restores), and `ManifoldBundleHost` plus both variable-port bosses now form one bolted standard joint - wall plate, gasket, full-diameter spool - on tanks and engines alike.
+- **Still open - play confirmation.** That a saved ship reloads with one engine however often it is loaded, that removing a seated pipe frees the port immediately and after reload, and that tank and engine joints show the heavy spool with no floating rings.
+
+### 21.7.4 - Multi-Cell Engine Pipe Links and Heavy Industrial Manifold Fittings
+
+**Status:** Shipped (code + docs). **Type:** PATCH (save-compatible).
+
+- **Done - multi-cell engines resolve pipes across their full footprint.** `GridLiquidNetwork` and `GridGasNetwork` append `GridEngineWorks.AppendFootprintOffsets` cells for custom engines instead of relying on `OccupiedCells` alone, and bent manifold runs sweep to the pipe flange.
+- **Done - manifold fittings sized from the pipe family.** `ManifoldBundleHost` builds bolted wall plates and mating flanges with perimeter bolts, ferrule clamps and service bands from `LiquidPipeMeshBuilder` dimensions; variable-port stub shadows turned off.
+- **Still open - superseded in part by 21.7.5.** The plunger-stack geometry and the once-per-instance diagnostic from this round are replaced there; the footprint link rule stands.
+
 ### 21.7.3 - Restore Scopes Close Cleanly: Pipe Bodies Stay Live and Failed Placements Roll Back
 
 **Status:** Shipped (code + docs; Unity Play Mode confirmation open). **Type:** PATCH (save-compatible).
@@ -55,23 +72,7 @@
 - **Done - a reload comes back plumbed.** `WorldStatePersistence` captures and restores `MaritimeVariablePorts` records as well as tank ones, saves a pipe's carried liquid or gas behind `hasPipeCargo`, and runs one `ManifoldBundles.RebuildAll` pass at the end of `RestorePlacedBlocks`.
 - **Still open - play confirmation.** That a pipe aimed at an engine fitting snaps to it and the harness appears on the hull face, that a reloaded hull keeps the joint and the cargo, and that the tank's plates sit on its wall rather than inside it.
 
-### 21.7.0 - Eight Grades, One Ladder: A Fuel That Has To Be Warmed, and a Bore That Pays For Itself
 
-**Status:** Shipped (code + docs). **Type:** MINOR (save-compatible).
-
-- **Done — all eight fuels have a job and the numbers are in one table.** `GridEngineWorks.GetFuelProfile`: marine gas oil `1.12 / 1.02 / 1.12 / 1.00 / 0.93 / 21.5 / 1.00` (power, rpm, torque, heat, burn, knock, response), diesel `1.06 / 0.96 / 1.14 / 1.00 / 0.96 / 20.0 / 0.95`, heavy fuel oil `0.90 / 0.72 / 1.30 / 1.22 / 0.87 / 22.5 / 0.55`, biofuel `0.93 / 0.92 / 1.06 / 0.96 / 1.02 / 17.5 / 0.85`, kerosene `1.04 / 1.12 / 0.94 / 1.06 / 1.03 / 14.0 / 1.15`, gasoline `1.08 / 1.22 / 0.88 / 1.10 / 1.06 / 11.5 / 1.25`, liquid fuel and LPG unchanged. No fuel added, none removed, no enum touched.
-- **Done — a residual fuel is warmed, not needed.** `LiquidTypeExt.RequiresHeating` / `Pumpable01` (0.30 at the 55 °C pour point, 1.00 from 64 °C, never 0) is the one rule; `GridLiquidTank` owns the fluid temperature, steps it on the existing `GridThermalSystem` 0.25 s resolve and the engine's 0.2 s accumulator, soaks heat from its own steel, and offers a 3 W/L element (400 W - 6 kW) that ramps at 0.60 K/s to a 68 °C thermostat behind a 90 °C ceiling, fed by `GridEntity.PowerAvailability01` so it ramps instead of chattering; `GridLiquidNetwork.DrawLiquidFor` multiplies every draw by the cap; `GridCustomEngine` applies it to burn, torque (`x0.30`), RPM (`x0.78`) and spool (`/0.72`), so a cold hull is slow, never stopped. Tank panel grows `HFO · 64.5 °C · HEATED (100% FLOW)` plus the switch only when that grade is in the tank, `MaritimeBlockUI` prints `COLD HFO - HEAT TANK`, `WorldInspectionHud` appends the temperature, and `WorldStatePersistence` writes the pair behind `hasLiquidTankHeatState`.
-- **Done — size pays off.** `GetScaleSfcMul` `1.08 / 1.00 / 0.92 / 0.85`, `GetScaleKnockMargin` `+0.0 / +0.4 / +0.9 / +1.5`, `GetScaleThermalInertiaMul` `x1.00 / x1.05 / x1.15 / x1.30`, all on `EngineBalanceSheet` and folded into `Evaluate`'s `sfcKgPerKwh` and knock ceiling; the spec grid prints one `TIER ECONOMY` card and the studio chip ends with the same caption. Displacement, power, cooling, mass and cost multipliers untouched.
-- **Still open — play confirmation.** That cold HFO pours a visible trickle and the engine is sluggish rather than dead; that the heater lights, lifts the tank to `HEATED (100% FLOW)` in about 80 s and holds there without flicker; that a hot engine bay warms a tank with no element switched on; that the switch only appears on a residual tank and drops when the tank is changed; that a reloaded ship keeps its tank temperature; and that a Massive block visibly burns less fuel than a Small one at the same power.
-
-### 21.6.4 - The Span Was Never The Problem: Plated Bosses, a Signal That Fires, and a Bend That Stops Striping
-
-**Status:** Shipped (code + docs). **Type:** PATCH (save-compatible).
-
-- **Done — the hardware drew on nothing, because its signal lived on the component a placed pipe destroys.** `ManifoldBundles.NotifyPipeChanged` is now called from `WaterPipe.ApplyShape` / `GasPipe.ApplyShape` (placement, rotation, restore, replication), and `GridLiquidTank` / `GridGasTank` report their own `OnPlaced` and `Release` from `OnRemoved`; the owner still has no `Update()`, no collider and no physics query. The stale grey tube near the tank was the one line drawn in the frame before `PurgeLegacyVisuals` removed the only caller 21.6.0 had.
-- **Done — the joint is decided by aim, not by a cell-face test.** `ManifoldBundles.Aims` links an open flange that lies in front of a named `Port_LiquidIO_*` / `Port_GasIO_*` socket (0-0.90 m along its axis, 0.24 m lateral) and faces it; hardware is sized from the family's own barrel and flange (`FlangeOuterFor` / `FlangeThicknessFor`), the block-side plate stack is anchored on the block's exterior wall (`WallStandOff`) so nothing is buried and no air gap survives, a straight collar bridges a collinear span and `MakeSweptCubic` sweeps an offset one, and a fluid-type change re-tints the shared materials without touching geometry.
-- **Done — the glass bend stops striping, and the cargo column is concentric again.** The bend's sight glass is one swept wall instead of two in a `Cull Off` / `ZWrite`-off material, and `BuildCoreMesh` takes its arc from the family instead of guessing a tier from the cargo radius, which had run the column up to 34 mm off the shell centreline mid-bend. Winding, normals, ports, flanges and `GetLocalEndpoints` were not touched.
-- **Still open — play confirmation.** That a run piped into a tank now shows a bolted plate and gasket on the wall with a collar reaching its own flange and no gap; that an engine, a biofarm or an exhaust port dresses the same way; that a bend in a glass run no longer bands; and that 21.6.3 pipe-to-pipe snap and overlap refusal are unchanged.
 
 ### Locked Decisions
 - **Networking stack:** Fish-Net (free, MIT, actively maintained, better performance headroom than Mirror, cleaner API than NGO for this scale).
@@ -86,6 +87,7 @@
 
 ### Open Scope (named with the version that deferred it)
 
+- **21.7.5 - duplicate-engine, stranded-port and heavy-fitting acceptance.** Confirm in Unity that a saved engine-plus-pipe ship reloads with exactly one engine at its anchor across repeated loads, that removing the seated pipe frees the variable port at once (and that a pre-21.7.5 save with a stranded port heals on load), that `[EnginePipe]` prints only on place / post-restore / pipe-change with real counts, and that tank and engine joints show the bolted plate, gasket and full-diameter spool with no floating rings or bare stub. The UI overflows (21.7.3), Pic 3 buried authored markers (21.7.2), barrel ring/clamp polish (21.7.2) and the 20.0.x shaft/exhaust items below stay queued untouched.
 - **21.7.3 - Engine Works Studio and MaritimeBlockUI layout overflows.** Queued from the 21.7.2 visual audit and deliberately NOT in 21.7.2; the studio and block-panel overflow fixes land as their own PATCH right after.
 - **21.7.2 visual audit - Pic 3 tank face (glass runs stopping short of the wall, half-buried `Port_LiquidIO_*` / `Port_GasIO_*` markers, a bolted flange hovering on thin tie-rods with no pipe).** Root causes located: the markers are authored onto the tank prefab by `Editor/Core/VoxelEngineSetupWindow.EnsureGridTankPorts` at `0.52 / 0.55` local m against a `cs * 0.49` wall (`GridBlockMeshBuilder.BuildTank`), so re-seating them is an editor/setup action, not a runtime edit; the hovering plate/collar is the `Maritime/ManifoldBundles` wall-fitting stack drawn for a flange that is not truly seated (`ManifoldBundleHost.Build` / `TryChooseWallFitting`). Pending in-editor verification.
 - **21.7.2 visual audit - Pic 4 engine flank (missing manifold harness, a dark ring forward of the left flange on the glass barrel, a sideways worm-gear clamp on the lower copper transfer pipe, a yellow flanged stub).** Root causes located in `Maritime/ManifoldBundles` joint selection (`Aims` / `ManifoldBundleHost.Rebuild`) and `Maritime/EngineWorksMeshBuilder` (`DetailBatch.AddHoseClamp` radial basis and the oil-transfer `AddClampOnCubic` call sites). Pending Play Mode confirmation before any geometry change, because `Fluids/LiquidPipeMeshBuilder.GetLocalEndpoints` / `CapsuleSet` feed the 21.6.3 snap contract and must not be altered blind.

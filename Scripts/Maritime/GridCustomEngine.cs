@@ -159,6 +159,11 @@ namespace VoxelEngine.Maritime
         private EngineWorksRig _rig;
         private GameObject _colliderHolder;
         private GameObject _outputBridge;
+        // 21.7.5 - registration barrier: the visual (and manifold/log) may only build
+        // once GridEntity has registered this engine (OnPlaced / RestoreState), never
+        // from the bare Instantiate OnEnable a ghost or a pre-registration clone fires.
+        private bool _lifecycleReady;
+        private bool _visualBuilt;
         private float _tickAccum;
         private float _airAccum;
         private float _gridFuelAvailL;
@@ -191,28 +196,99 @@ namespace VoxelEngine.Maritime
         public CombustionAir LastAir => _lastAir;
 
 #if UNITY_EDITOR
-        // Editor-only, once per engine instance and play session. No continuous rebuild spam.
+        // Editor-only diagnostic, fired at most once per real lifecycle event:
+        // post-register ("place"), post-restore barrier ("post-restore") and pipe
+        // attach/remove ("pipe-change" / "placement:<id>"). It never fires from
+        // OnEnable, on a placement ghost, or while a restore scope is suspended -
+        // those are exactly the empty reads the old once-per-instance guard froze in.
         private const bool LogEnginePipeDebug = true;
-        private bool _enginePipeDiagnosticLogged;
         internal void LogEnginePipeEvent(string action)
         {
-            if (!LogEnginePipeDebug || !isActiveAndEnabled || string.IsNullOrEmpty(action) || _enginePipeDiagnosticLogged) return;
-            _enginePipeDiagnosticLogged = true;
-            var ports = GetComponent<MaritimeVariablePorts>();
-            int portCount = ports != null ? ports.RecordCount : 0;
+            if (!LogEnginePipeDebug || !isActiveAndEnabled || string.IsNullOrEmpty(action)) return;
+            if (Grid == null || s_restoreSuspended) return;
+            if (VoxelEngine.Building.BuildSystem.IsCreatingGhost) return;
+            if (VoxelEngine.Building.BuildSystem.IsGhostHierarchy(transform)) return;
+
             int occCells = 0;
-            int fpCells = 0;
-            var grid = Grid;
-            if (grid != null)
-            {
-                foreach (var kv in grid.OccupiedCells)
-                    if (kv.Value == this) occCells++;
-                var offsets = new List<Vector3Int>(16);
-                GridEngineWorks.AppendFootprintOffsets(spec.scale, transform.localRotation, offsets);
-                fpCells = offsets.Count;
-            }
+            foreach (var kv in Grid.OccupiedCells)
+                if (kv.Value == this) occCells++;
+            var offsets = new List<Vector3Int>(16);
+            GridEngineWorks.AppendFootprintOffsets(spec.scale, transform.localRotation, offsets);
+            int fpCells = offsets.Count;
+
+            var portsComp = GetComponent<MaritimeVariablePorts>();
+            int portCount = portsComp != null ? portsComp.RecordCount : 0;
             bool linked = _pipedFuelTanks.Count > 0 || _pipedCoolantTanks.Count > 0;
-            Debug.Log($"[EnginePipe] tier={spec.scale} occCells={occCells} fpCells={fpCells} fuelTanks={_pipedFuelTanks.Count} coolantTanks={_pipedCoolantTanks.Count} linked={linked} ports={portCount} pipes={WaterPipe.All.Count + VoxelEngine.Gas.GasPipe.All.Count} reason={action}");
+
+            // Nearest live pipe flange to any published port mouth on this engine:
+            // the distance/lateral/dot the manifold joint test actually judged.
+            float nearDist = -1f, lateral = -1f, dot = 0f;
+            string portName = "none";
+            float bestDist = float.MaxValue;
+            Transform root = transform;
+            var children = root.GetComponentsInChildren<Transform>(true);
+            for (int c = 0; c < children.Length; c++)
+            {
+                Transform child = children[c];
+                if (child == null || child == root) continue;
+                bool isLiquid = false, isGas = false;
+                for (int i = 0; i < MaritimePorts.LiquidPrefixes.Length; i++)
+                    if (child.name.StartsWith(MaritimePorts.LiquidPrefixes[i], System.StringComparison.Ordinal)) { isLiquid = true; break; }
+                if (!isLiquid)
+                    for (int i = 0; i < MaritimePorts.GasPrefixes.Length; i++)
+                        if (child.name.StartsWith(MaritimePorts.GasPrefixes[i], System.StringComparison.Ordinal)) { isGas = true; break; }
+                if (!isLiquid && !isGas) continue;
+                Vector3 fallback = child.position - root.position;
+                Vector3 outward = MaritimePorts.PortOutwardWorld(child,
+                    fallback.sqrMagnitude > 1e-6f ? fallback.normalized : Vector3.up);
+                Vector3 mouth = MaritimePorts.SocketMouth(this, child, outward);
+                if (isLiquid)
+                {
+                    for (int i = 0; i < WaterPipe.All.Count; i++)
+                    {
+                        var pipe = WaterPipe.All[i];
+                        if (pipe == null || !pipe.isActiveAndEnabled) continue;
+                        if (pipe.GetGridBlock() == null || pipe.GetGridBlock().Grid != Grid) continue;
+                        for (int pp = 0; pp < PipeSnap.MaxPorts; pp++)
+                        {
+                            if (!PipeSnap.TryGetPortPose(pipe, pp, out Vector3 pos, out Vector3 normal, out _)) continue;
+                            float d = (pos - mouth).magnitude;
+                            if (d >= bestDist) continue;
+                            bestDist = d; nearDist = d;
+                            Vector3 delta = pos - mouth;
+                            lateral = (delta - outward * Vector3.Dot(delta, outward)).magnitude;
+                            dot = Vector3.Dot(normal.normalized, outward);
+                            portName = child.name;
+                        }
+                    }
+                }
+                else
+                {
+                    for (int i = 0; i < VoxelEngine.Gas.GasPipe.All.Count; i++)
+                    {
+                        var pipe = VoxelEngine.Gas.GasPipe.All[i];
+                        if (pipe == null || !pipe.isActiveAndEnabled) continue;
+                        if (pipe.GetGridBlock() == null || pipe.GetGridBlock().Grid != Grid) continue;
+                        for (int pp = 0; pp < PipeSnap.MaxPorts; pp++)
+                        {
+                            if (!PipeSnap.TryGetPortPose(pipe, pp, out Vector3 pos, out Vector3 normal, out _)) continue;
+                            float d = (pos - mouth).magnitude;
+                            if (d >= bestDist) continue;
+                            bestDist = d; nearDist = d;
+                            Vector3 delta = pos - mouth;
+                            lateral = (delta - outward * Vector3.Dot(delta, outward)).magnitude;
+                            dot = Vector3.Dot(normal.normalized, outward);
+                            portName = child.name;
+                        }
+                    }
+                }
+            }
+
+            var host = GetComponent<ManifoldBundleHost>();
+            int lineCount = host != null ? host.LineCount : 0;
+            string bundle = lineCount <= 0 ? "None" : (nearDist >= 0f ? "Port" : "Wall");
+            int pipes = WaterPipe.All.Count + VoxelEngine.Gas.GasPipe.All.Count;
+            Debug.Log($"[EnginePipe] tier={spec.scale} occCells={occCells} fpCells={fpCells} fuelTanks={_pipedFuelTanks.Count} coolantTanks={_pipedCoolantTanks.Count} linked={linked} ports={portCount} pipes={pipes} nearPipeDist={GridEngineWorks.Fmt(nearDist, "0.00")} lateral={GridEngineWorks.Fmt(lateral, "0.00")} dot={GridEngineWorks.Fmt(dot, "0.00")} port={portName} bundle={bundle} reason={action}");
         }
 #endif
         public bool OutOfFuel => _outOfFuel;
@@ -400,7 +476,10 @@ namespace VoxelEngine.Maritime
             RecomputeSheet();
             blockName = GridEngineWorks.BuildDisplayName(in spec, in _sheet);
             BlockMass = Mathf.Max(100f, _sheet.massKg);
-            RebuildVisualAndCollider();
+            // 21.7.5 - the spec must land before footprint registration (TryPlaceBlock
+            // calls this first, deliberately), but the visual rebuild waits until
+            // OnPlaced reports the engine registered on its grid.
+            if (Grid != null || _lifecycleReady) RebuildVisualAndCollider();
             _statusDirty = true;
             Grid?.RecalculateMass();
         }
@@ -498,6 +577,25 @@ namespace VoxelEngine.Maritime
 
         private void OnEnable()
         {
+            // 21.7.5 - OnEnable is not a registration barrier. Instantiate fires it before
+            // the spec lands (TryPlaceBlock ApplyPayload / restore PrepareFootprintRestore),
+            // before GridEntity registers the footprint, and on placement ghosts whose
+            // GridBlock behaviour GridBuilder destroys a moment later. Building (and
+            // logging / notifying manifolds) here froze an empty engine in stone: the
+            // once-per-instance diagnostic was spent on occCells=0 and no later event
+            // could ever re-stated it. The visual now waits for OnPlaced / RestoreState;
+            // a re-enabled engine that is already on a grid rebuilds here when its
+            // OnDisable teardown took the rig away.
+            if (Grid == null && !_lifecycleReady) return;
+            if (!Active.Contains(this)) Active.Add(this);
+            if (!_visualBuilt) RebuildVisualAndCollider();
+        }
+
+        private void Start()
+        {
+            // Scene-authored engines registered after OnEnable still get their rig.
+            if (Grid == null || _lifecycleReady || _visualBuilt) return;
+            _lifecycleReady = true;
             if (!Active.Contains(this)) Active.Add(this);
             RefreshAir();
             RecomputeSheet();
@@ -520,12 +618,20 @@ namespace VoxelEngine.Maritime
         public override void OnPlaced()
         {
             base.OnPlaced();
+            // GridEntity registers cells + Grid BEFORE OnPlaced (TryAddBlockInternal /
+            // precision AddBlock), so this is the first moment the real footprint,
+            // spec and grid are all true at once.
+            _lifecycleReady = true;
+            if (!Active.Contains(this)) Active.Add(this);
             RefreshAir();
             RecomputeSheet();
             if (string.IsNullOrEmpty(instanceId)) instanceId = Guid.NewGuid().ToString("N");
             blockName = GridEngineWorks.BuildDisplayName(in spec, in _sheet);
             RebuildVisualAndCollider();
             _statusDirty = true;
+#if UNITY_EDITOR
+            LogEnginePipeEvent("place");
+#endif
         }
 
         public override void OnRemoved()
@@ -542,6 +648,7 @@ namespace VoxelEngine.Maritime
 
         private void DestroyVisual()
         {
+            _visualBuilt = false;
             MaritimePorts.InvalidateBlock(this);
             // Tear down port physics without destroying live port transforms. FinishRebuild
             // re-enables the socket triggers; OnDisable/OnRemoved leaves them disabled.
@@ -695,12 +802,13 @@ namespace VoxelEngine.Maritime
             for (int i = 0; i < facings.Length; i++)
                 if (facings[i] != null) facings[i].EnsureSocketCollider();
 
+            _visualBuilt = true;
             PipeSnap.InvalidateSocketCache();
             MaritimePorts.InvalidateBlock(this);
-            ManifoldBundles.NotifyBlockChanged(this);
-#if UNITY_EDITOR
-            LogEnginePipeEvent("rebuild");
-#endif
+            // No diagnostic here: FinishRebuild also ran from the old OnEnable path on
+            // ghosts and half-registered clones. The [EnginePipe] line fires from the
+            // post-register / post-restore / pipe-change barriers instead.
+            if (Grid != null) ManifoldBundles.NotifyBlockChanged(this);
         }
 
         private bool IsServicePortHierarchy(Transform node)
@@ -1147,7 +1255,7 @@ namespace VoxelEngine.Maritime
                 if (engine == null) continue;
                 engine.RecomputeSheet();
 #if UNITY_EDITOR
-                engine.LogEnginePipeEvent("reload");
+                engine.LogEnginePipeEvent("post-restore");
 #endif
             }
         }
@@ -1157,7 +1265,13 @@ namespace VoxelEngine.Maritime
         {
             if (s_restoreSuspended) return;
             for (int i = Active.Count - 1; i >= 0; i--)
-                if (Active[i] != null) Active[i].RecomputeSheet();
+            {
+                if (Active[i] == null) continue;
+                Active[i].RecomputeSheet();
+#if UNITY_EDITOR
+                Active[i].LogEnginePipeEvent("pipe-change");
+#endif
+            }
         }
 
         /// <summary>Positioned form limits the refresh to engines whose footprint can reach the edit.</summary>
@@ -1179,6 +1293,9 @@ namespace VoxelEngine.Maritime
                     if ((centre - position).sqrMagnitude > reach * reach) continue;
                 }
                 engine.RecomputeSheet();
+#if UNITY_EDITOR
+                engine.LogEnginePipeEvent("pipe-change");
+#endif
             }
         }
 
@@ -1307,6 +1424,8 @@ namespace VoxelEngine.Maritime
             _running = running && !outOfFuel && !thermalTrip;
             RefreshAir();
             RecomputeSheet();
+            _lifecycleReady = true;
+            if (!Active.Contains(this)) Active.Add(this);
             blockName = GridEngineWorks.BuildDisplayName(in spec, in _sheet);
             BlockMass = Mathf.Max(100f, _sheet.massKg);
             RebuildVisualAndCollider();

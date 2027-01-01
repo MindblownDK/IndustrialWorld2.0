@@ -64,7 +64,7 @@ namespace VoxelEngine.Maritime
         private const float GasketOuterOfPlate = 0.88f;     // x the plate radius
         private const float GasketThickness = 0.014f;
         private const float CollarOuterOfBarrel = 1.14f;
-        private const float CollarBoreOfBarrel = 1.08f;     // solid continuous spool, never a skinny neck
+        private const float CollarBoreOfBarrel = 1.10f;     // solid continuous spool, never a skinny neck
         private const float ClampOuterOfBarrel = 1.24f;
         private const float ClampThickness = 0.030f;
 
@@ -420,6 +420,23 @@ namespace VoxelEngine.Maritime
         private void Build(Object owner, PipeFamily family, LiquidType? liquid, GasType? gas,
             Vector3 portPos, Vector3 portOut, Vector3 flangePos, Vector3 flangeOut)
         {
+            // 21.7.5 - the plunger stack is deleted. The old build seated the wall
+            // plate at WallStandOff(portPos) and only drew the spool when the flange
+            // span happened to survive the double-stack guard, so a normally seated
+            // pipe got two floating plate rings, a black gasket slit and the bare
+            // marker nipple between them (the tank playtest shot). The joint is now
+            // ONE heavy standard assembly, identical on tanks and engines:
+            //   bolted wall plate (sunk 0.020 m into the wall) + gasket + a
+            //   constant-diameter spool at 1.10x the family barrel radius +
+            //   stainless ferrule clamps + muted service band, closing face-to-face
+            //   on the pipe's own flange (with its own bolted plate + gasket when
+            //   the span has room for a second stack).
+            // The variable-port boss (MaritimeVariablePorts / GridTankVariablePorts)
+            // is the mating half of the same standard: its 1.12x weld-neck sleeves
+            // the spool start, so boss and bundle read as one fitting, never two
+            // mechanisms colliding. The seat is clamped so the spool ALWAYS has
+            // room whenever the flange stands clear of the plate stack - a drawn
+            // joint can never degrade to floating rings again.
             if (_block == null) return;
             Transform host = _block.transform;
             if (host == null) return;
@@ -430,8 +447,6 @@ namespace VoxelEngine.Maritime
             float along = Vector3.Dot(flangePos - portPos, d);
             if (along > ManifoldBundles.BridgeLimit) return;
 
-            // The plate stands proud of the block wall and never inside it: a recessed socket
-            // pushes the whole stack out to the exterior face instead of burying it.
             float wall = WallStandOff(portPos, d);
 
             // Everything below is authored in the block's own space, so a rotated or tilted
@@ -442,9 +457,6 @@ namespace VoxelEngine.Maritime
             Vector3 localPipeAxis = host.InverseTransformDirection(pipeAxis).normalized;
 
             float localAlong = Vector3.Dot(localFlange - localPort, localD);
-            // The plate hugs the block it bolts to: it sits on the exterior wall, or on the
-            // socket boss when that boss stands proud of it, and never inside the hull.
-            float localSeatDist = Mathf.Max(wall, ManifoldBundles.WallClearance);
 
             float barrel = LiquidPipeMeshBuilder.BarrelRadiusFor(family);
             float plateOuter = LiquidPipeMeshBuilder.FlangeOuterFor(family) * PlateOuterOfFlange;
@@ -452,13 +464,21 @@ namespace VoxelEngine.Maritime
             float plateThick = LiquidPipeMeshBuilder.FlangeThicknessFor(family) * PlateThicknessOfFlange;
             float gasketOuter = plateOuter * GasketOuterOfPlate;
 
-            Vector3 seat = localPort + localD * localSeatDist;
             float stackLength = GasketThickness + plateThick;
+            // The plate hugs the block it bolts to: it sits on the exterior wall, or on the
+            // socket boss when that boss stands proud of it, and never inside the hull -
+            // clamped so the plate stack can never push the spool out of existence.
+            float localSeatDist = Mathf.Max(wall, ManifoldBundles.WallClearance);
+            float maxSeat = localAlong - stackLength - MinCollarLength;
+            if (maxSeat > ManifoldBundles.WallClearance)
+                localSeatDist = Mathf.Min(localSeatDist, maxSeat);
+
+            Vector3 seat = localPort + localD * localSeatDist;
             float collarStart = localSeatDist + stackLength;
             float collarEnd = localAlong;
             // A second plate stack only goes on the pipe's own flange when there is room for it
-            // AND for a collar beyond it; otherwise the collar runs to the flange and the joint
-            // closes with metal on metal instead of leaving an air gap.
+            // AND for a collar beyond it; otherwise the spool runs straight to the flange and
+            // the joint closes face-to-face with no air gap.
             if (collarEnd - collarStart - stackLength >= MinCollarLength + DoubleStackGuard)
                 collarEnd -= stackLength;
             bool drawCollar = collarEnd - collarStart >= MinCollarLength;

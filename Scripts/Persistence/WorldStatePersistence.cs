@@ -1714,7 +1714,7 @@ namespace VoxelEngine.Persistence
             var enginePorts = go.GetComponentInChildren<VoxelEngine.Maritime.MaritimeVariablePorts>(true);
             if (enginePorts != null && enginePorts.HasRecords)
             {
-                var engineRecords = enginePorts.CaptureRecords();
+                var engineRecords = enginePorts.CaptureAttachedRecords(); // 21.7.5 - orphans never reach the save file
                 if (engineRecords != null && engineRecords.Count > 0)
                 {
                     var engineSaved = new SavedMaritimePorts();
@@ -1740,7 +1740,7 @@ namespace VoxelEngine.Persistence
             // Reuse the same additive port payload for grid tank variable ports.
             var tankPorts = go.GetComponentInChildren<VoxelEngine.GridSystem.GridTankVariablePorts>(true);
             if (tankPorts == null || !tankPorts.HasRecords) return;
-            var tankRecords = tankPorts.CaptureRecords();
+            var tankRecords = tankPorts.CaptureAttachedRecords(); // 21.7.5 - orphans never reach the save file
             if (tankRecords == null || tankRecords.Count == 0) return;
             var tankSaved = new SavedMaritimePorts();
             for (int i = 0; i < tankRecords.Count; i++)
@@ -3698,6 +3698,38 @@ namespace VoxelEngine.Persistence
             }
         }
 
+        /// <summary>True while an engine carrying this saved instance id already lives on
+        /// any grid - the identity check behind the duplicate-engine guard.</summary>
+        private static bool EngineInstanceAlreadyRestored(string instanceId)
+        {
+            if (string.IsNullOrEmpty(instanceId)) return false;
+            for (int g = 0; g < GridEntity.Active.Count; g++)
+            {
+                var grid = GridEntity.Active[g];
+                if (grid == null) continue;
+                foreach (var block in grid.AllBlocks)
+                {
+                    var engine = block as VoxelEngine.Maritime.GridCustomEngine;
+                    if (engine != null && engine.instanceId == instanceId) return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>21.7.5 - ONE post-restore reconciliation: destroy every variable
+        /// port (engine or tank) that no live pipe is mated to. Saves written before
+        /// the live-disconnect cleanup persisted orphaned ports unfiltered; this pass
+        /// heals them on load instead of stranding the port locked forever.</summary>
+        private static void PruneOrphanedVariablePorts()
+        {
+            var engines = VoxelEngine.Maritime.MaritimeVariablePorts.Live;
+            for (int i = engines.Count - 1; i >= 0; i--)
+                if (engines[i] != null) engines[i].PruneOrphanedPorts();
+            var tanks = VoxelEngine.GridSystem.GridTankVariablePorts.Live;
+            for (int i = tanks.Count - 1; i >= 0; i--)
+                if (tanks[i] != null) tanks[i].PruneOrphanedPorts();
+        }
+
         /// <summary>Rebuild ONE block onto an existing grid from its saved record.
         /// Pulled out of the whole-grid restore loop (14.29.0) so a single block a
         /// CLIENT built can be added to the host's hull through the exact code path
@@ -3707,6 +3739,43 @@ namespace VoxelEngine.Persistence
         private GridBlock RestoreOneGridBlock(GridEntity grid, SavedGridBlock saved)
         {
             if (grid == null || saved == null) return null;
+            // 21.7.5 - duplicate-engine guard, checked BEFORE Instantiate so a second
+            // copy of the same engine can never enter the world (the old code checked
+            // only the anchor cell in _blocks AFTER instantiating, and TryAddSavedBlock
+            // deliberately allows legacy footprint overlap - so a record anchored on
+            // an alias cell of the already-registered engine, or a redelivered network
+            // record, spawned a twin engine beside the original on every load).
+            // Rules: (a) a structural engine record whose anchor cell is already
+            // occupied by ANY registered block is a duplicate; (b) an engine whose
+            // footprint cells (AppendFootprintOffsets at the saved tier/rotation)
+            // overlap a DIFFERENT registered engine is a duplicate - two legitimately
+            // separate engines never share cells, and a fresh client-placed engine
+            // (new GUID, free cells) always passes; (c) the same saved instanceId
+            // already living on any grid is a duplicate, whatever cell it claims.
+            if (!saved.isPrecision && saved.hasCustomEngineState)
+            {
+                if (grid.OccupiedCells.ContainsKey(saved.gridPos)) return null;
+                if (!string.IsNullOrEmpty(saved.ceInstanceId) && EngineInstanceAlreadyRestored(saved.ceInstanceId))
+                    return null;
+                if (!string.IsNullOrEmpty(saved.ceSpecJson))
+                {
+                    try
+                    {
+                        var probeSpec = JsonUtility.FromJson<VoxelEngine.Maritime.EngineWorksSpec>(saved.ceSpecJson);
+                        var probeOffsets = new List<Vector3Int>(16);
+                        VoxelEngine.Maritime.GridEngineWorks.AppendFootprintOffsets(
+                            probeSpec.scale, saved.localRotation, probeOffsets);
+                        for (int i = 0; i < probeOffsets.Count; i++)
+                        {
+                            Vector3Int cell = saved.gridPos + probeOffsets[i];
+                            if (grid.OccupiedCells.TryGetValue(cell, out var occupant)
+                                && occupant is VoxelEngine.Maritime.GridCustomEngine)
+                                return null;
+                        }
+                    }
+                    catch (System.Exception) { /* tier probe is best-effort; anchor + id guards above still apply */ }
+                }
+            }
             {   // body kept at loop depth: lifted verbatim from RestoreGridBlocks
                 if (!_itemById.TryGetValue(saved.itemId, out var sourceItem) || sourceItem == null)
                 {
@@ -4017,6 +4086,7 @@ namespace VoxelEngine.Persistence
                     // 21.7.2 - RestorePlacedBlocks no longer rebuilds bundles itself (the single
                     // post-restore pass lives at the end of RestoreWorldObjects), so a record this
                     // retry just recovered gets its manifold lines restated here, once.
+                    PruneOrphanedVariablePorts();
                     VoxelEngine.Maritime.GridCustomEngine.RefreshRestoredPlumbing();
                     VoxelEngine.Maritime.ManifoldBundles.RebuildAll();
                 }
@@ -4469,6 +4539,10 @@ namespace VoxelEngine.Persistence
                 VoxelEngine.Maritime.ManifoldBundles.EndRestore();
                 VoxelEngine.Maritime.GridCustomEngine.EndRestore();
             }
+
+            // 21.7.5 - orphan prune first, so the refresh below sees only ports a live
+            // pipe actually claims (see PruneOrphanedVariablePorts).
+            PruneOrphanedVariablePorts();
 
             // 21.7.2 - ONE post-restore plumbing pass, strictly after every step above has
             // spawned and restored its blocks, tanks, engines, fittings and pipes (movable
